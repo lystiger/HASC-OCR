@@ -74,6 +74,35 @@ class Parsing(unittest.TestCase):
             make(reply([], layout="other")).read(b"jpg")
         self.assertEqual(caught.exception.kind, "not_form_a")
 
+    def test_prompt_sends_run_subtotal_to_subtotal_note(self):
+        transport = FakeTransport(reply([ROW]))
+        reader.CloudReader(transport, NAMES, model="primary", sleep=lambda s: None).read(b"jpg")
+        text = transport.bodies[0]["messages"][0]["content"][0]["text"]
+        self.assertIn("subtotal_note=363,2", text)
+        self.assertIn("never as thickness_avg", text)
+
+    def test_subtotal_written_as_subtotal_note_is_kept_as_text(self):
+        cells = make(reply([{"thickness_mic": "45", "subtotal_note": "363,2"}])).read(b"jpg")["rows"][0]["cells"]
+        self.assertEqual(cells["subtotal_note"], {"value": "363,2", "doubt": False})
+
+    def test_thickness_avg_far_above_thickness_moves_to_subtotal_note(self):
+        row = {"thickness_mic": "45", "thickness_1": "44", "thickness_2": "46", "thickness_avg": "363,2"}
+        cells = make(reply([row])).read(b"jpg")["rows"][0]["cells"]
+        self.assertNotIn("thickness_avg", cells)
+        self.assertEqual(cells["subtotal_note"], {"value": 363.2, "doubt": True})
+        self.assertEqual(cells["thickness_mic"], {"value": "45", "doubt": False})
+
+    def test_thickness_avg_near_thickness_is_kept(self):
+        row = {"thickness_mic": "45", "thickness_1": "44", "thickness_avg": "45,5"}
+        cells = make(reply([row])).read(b"jpg")["rows"][0]["cells"]
+        self.assertEqual(cells["thickness_avg"], {"value": 45.5, "doubt": False})
+        self.assertNotIn("subtotal_note", cells)
+
+    def test_thickness_avg_without_measured_thickness_is_kept(self):
+        cells = make(reply([{"thickness_avg": "363,2"}])).read(b"jpg")["rows"][0]["cells"]
+        self.assertEqual(cells["thickness_avg"], {"value": 363.2, "doubt": False})
+        self.assertNotIn("subtotal_note", cells)
+
 
 class Retry(unittest.TestCase):
     def test_retries_network_error_then_succeeds(self):

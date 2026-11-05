@@ -14,9 +14,11 @@ import urllib.request
 
 FIELDS = ["machine", "customer", "film_type", "roll_code", "pellet_formula", "mixing_shift_date",
           "thickness_mic", "width_mm", "length_mm", "gross_kg", "core_kg", "cover_kg", "net_kg",
-          *(f"thickness_{i}" for i in range(1, 7)), "thickness_avg", "diameter_a", "diameter_b",
+          *(f"thickness_{i}" for i in range(1, 7)), "thickness_avg", "subtotal_note", "diameter_a", "diameter_b",
           "production_time", "grammage"]
 NUMBERS = {"gross_kg", "core_kg", "cover_kg", "net_kg", *(f"thickness_{i}" for i in range(1, 7)), "thickness_avg"}
+THICKNESS = ["thickness_mic", *(f"thickness_{i}" for i in range(1, 7))]
+SUBTOTAL_RATIO = 2  # a thickness_avg above this multiple of every measured thickness is a subtotal
 PAGE = ["day", "month", "year", "shift", "names"]
 TRIES = 3
 KEY = re.compile(r"\s+(?=[a-z_0-9]+=)")
@@ -25,10 +27,10 @@ PROMPT = """This photo shows a handwritten Vietnamese production sheet. Write it
 First line: layout=form_a for "Báo cáo chi tiết máy thổi" (columns Cả bì, Lõi, Bìa, Sau trừ bì), layout=back for the "Màng ống" side (columns Tổng KL, Lõi, KL đã trừ), layout=other for anything else. On the same line add day= month= year= shift= names= from Ngày, Tháng, Năm, Ca and the staff names in the "Tên Nhân Viên" box, as written; leave out any that is blank.
 Then one line per filled table row, top to bottom, as key=value pairs separated by spaces. Leave out any key whose cell is blank.
 Keys: Khách hàng=customer, Loại màng=film_type, Mã cuộn=roll_code, Dày/mic=thickness_mic, Khổ rộng=width_mm, Dài=length_mm, Cả bì or Tổng KL=gross_kg, Lõi=core_kg, Bìa=cover_kg, Sau trừ bì or KL đã trừ=net_kg.
-These columns are usually blank; add them only when something is written: Máy=machine, Công thức hạt=pellet_formula, Ca/ngày trộn hạt=mixing_shift_date, Thông số độ dày 1-6=thickness_1..thickness_6, Trung bình=thickness_avg, Đường kính cuộn A/B=diameter_a/diameter_b, Thời gian sản xuất=production_time, Định lượng=grammage.
+These columns are usually blank; add them only when something is written: Máy=machine, Công thức hạt=pellet_formula, Ca/ngày trộn hạt=mixing_shift_date, Thông số độ dày 1-6=thickness_1..thickness_6, Trung bình=thickness_avg, Bracketed run subtotal=subtotal_note, Đường kính cuộn A/B=diameter_a/diameter_b, Thời gian sản xuất=production_time, Định lượng=grammage.
 Write values as on paper, with a comma decimal like gross_kg=70,6. A ditto mark (〃, '' or a mark like 11) means the value above: write that value, never 11. A crossed-out value: write only the final one.
 Write customer, film_type, thickness_mic, width_mm and length_mm only on the row where they are written.
-Handwritten subtotals beside the table are not cells: leave them out.
+A bracketed number beside a run on form A, like (363,2), is that run's subtotal: write it as subtotal_note=363,2 on the row beside it, never as thickness_avg. Leave out any other handwritten subtotal.
 Put ~ before a value you are not sure of, like net_kg=~16,8. Write ? for a value that cannot be read.
 Customers are written in shorthand. Write customer as the standard name from this list: {customers}.
 Write film_type as the standard name from this list: {products}.
@@ -147,9 +149,26 @@ class CloudReader:
                 if value:
                     cells[field] = self._cell(field, value, doubt)
             if cells:
+                self._move_subtotal(cells)
                 rows.append({"cells": cells})
         return {"layout": layout, "rows": rows,
                 "page": {k: {"value": (head.get(k) or "").strip() or None, "doubt": False} for k in PAGE}}
+
+    def _move_subtotal(self, cells):
+        """A thickness_avg far above the row's measured thicknesses is a run subtotal, not an average."""
+        avg = cells.get("thickness_avg")
+        measured = [self._measure(cells[f]["value"]) for f in THICKNESS if f in cells]
+        measured = [m for m in measured if m is not None]
+        if avg and isinstance(avg["value"], float) and measured and avg["value"] > SUBTOTAL_RATIO * max(measured):
+            cells["subtotal_note"] = {"value": avg["value"], "doubt": True}
+            del cells["thickness_avg"]
+
+    @staticmethod
+    def _measure(value):
+        """thickness_mic is kept as text, so a plain number string is read here for the guard."""
+        if isinstance(value, str) and re.fullmatch(r"\d+([.,]\d+)?", value):
+            return float(value.replace(",", "."))
+        return value if isinstance(value, float) else None
 
     def _cell(self, field, value, doubt):
         if value == "?":
