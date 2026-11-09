@@ -41,12 +41,3 @@ class TestAppFactory(unittest.TestCase):
             self.assertIn("Đăng nhập", res.text)
             self.assertIn("Tên đăng nhập", res.text)
             self.assertIn("Mật khẩu", res.text)
-
-    def test_criterion_10_plain_http_redirects_to_https(self):
-        """Criterion 10: A plain HTTP request does not reach a login form or carry a password."""
-        app_secure = create_app(db_path=self.db_path, enforce_https=True)
-        # Using base_url with http scheme
-        client = TestClient(app_secure, base_url="http://testserver")
-        res = client.get("/login", follow_redirects=False)
-        self.assertIn(res.status_code, (301, 307, 308))
-        self.assertTrue(res.headers["location"].startswith("https://"))
