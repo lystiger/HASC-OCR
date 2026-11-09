@@ -14,7 +14,6 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from starlette.middleware.httpsredirect import HTTPSRedirectMiddleware
 
 from hasc.db import (
     create_session,
@@ -108,7 +107,6 @@ def vn_date(value) -> str:
 
 def create_app(
     db_path: str | Path | None = None,
-    enforce_https: bool = False,
     secure_cookies: bool = False,
     photos_dir: str | Path | None = None,
 ) -> FastAPI:
@@ -135,11 +133,7 @@ def create_app(
     effective_db_path = db_path if db_path is not None else os.environ.get("HASC_DB_PATH")
     app.state.db_path = effective_db_path
     app.state.photos_dir = get_default_photos_dir(photos_dir=photos_dir, db_path=effective_db_path)
-    app.state.secure_cookies = secure_cookies
-    app.state.enforce_https = enforce_https
-
-    if enforce_https:
-        app.add_middleware(HTTPSRedirectMiddleware)
+    app.state.secure_cookies = secure_cookies or os.environ.get("HASC_HTTPS") == "1"
 
     # Mount static files
     static_dir = Path(__file__).resolve().parent / "static"
