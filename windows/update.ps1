@@ -1,7 +1,7 @@
 # Updates HASC to the latest GitHub release: double-click update.cmd (in C:\HASC\tools, or the
 # "HASC update" shortcut). It downloads the release's Windows bundle and runs that bundle's installer,
-# which keeps the data and settings. The repository is private, so the first run asks for a
-# read-only GitHub token and keeps it, encrypted to this Windows user.
+# which keeps the data and settings. The repository is public, so no token is needed; a token saved
+# earlier (encrypted to this Windows user) or given with -Token is still sent.
 param(
     [string]$InstallDir = "C:\HASC",
     [string]$Repo = "lystiger/HASC-OCR",
@@ -37,24 +37,19 @@ function Save-CheckToken([string]$Plain) {
 }
 
 function Get-Token {
+    # Never asks: the repository is public. Returns the given or saved token, else "" (anonymous).
     if ($Token) { return $Token }
     if (Test-Path $TokenFile) {
         $saved = $null
         try { $saved = Get-Plain (Get-Content $TokenFile | ConvertTo-SecureString) }
-        catch { Remove-Item $TokenFile -Force }  # unreadable (this user's key changed): ask again
+        catch { Remove-Item $TokenFile -Force }  # unreadable (this user's key changed): go without it
         if ($saved) {
             # Installs from before the update check have no copy for it yet.
             if (-not (Test-Path $CheckTokenFile)) { Save-CheckToken $saved }
             return $saved
         }
     }
-    $help = "Updates come from GitHub. Paste a read-only GitHub token (asked once).`n`nTo make one: github.com, Settings, Developer settings, Fine-grained tokens, Generate. Repository access: only HASC-OCR. Permissions: Contents, Read-only."
-    $plain = (Get-Plain (Read-Text $help -Secret)).Trim()
-    if ($plain.Length -eq 0) { throw "No token given." }
-    ConvertTo-SecureString $plain -AsPlainText -Force | ConvertFrom-SecureString | Set-Content $TokenFile -Encoding ASCII
-    Save-CheckToken $plain
-    Protect-TokenFile
-    return $plain
+    return ""
 }
 
 function Update-CheckStatus {
