@@ -238,5 +238,15 @@
     if (box) box.scrollIntoView({ block: "start" });
   });
 
+  // Desktop sidebar: collapse and expand, remembered across pages (the head of base.html applies it early).
+  var sidebarToggles = document.querySelectorAll("[data-sidebar-toggle]");
+  for (var i = 0; i < sidebarToggles.length; i++) {
+    sidebarToggles[i].hidden = false;
+    sidebarToggles[i].addEventListener("click", function () {
+      var collapsed = document.documentElement.classList.toggle("sidebar-collapsed");
+      try { localStorage.setItem("hasc.sidebar", collapsed ? "collapsed" : "open"); } catch (e) {}
+    });
+  }
+
   window.hascUI = { toast: toast, showLoading: showLoading, hideLoading: hideLoading };
 })();

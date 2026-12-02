@@ -79,7 +79,7 @@ An account is **online** when it made a request in the last 5 minutes. The scree
 
 ### Office frame (P124)
 
-- One layout for employee, boss and admin pages: a header with the user's name and log-out, and a sidebar with today's items only: **Hồ sơ** (the sheet list), **Báo cáo ngày**, **Tải ảnh lên** (P128, P145: all three roles), and **Tài khoản** (admins only).
+- One layout for employee, boss and admin pages: a header with the user's name and log-out, and a sidebar with today's items only: **Hồ sơ** (the sheet list, with the daily-report date form), **Tải ảnh lên**, **Biểu mẫu in** (the blank paper forms, one card each, opened to print on A4) (P128, P145: all three roles), and **Tài khoản** (admins only).
 - Tải ảnh lên opens the existing upload screen inside the frame.
 - On a phone the sidebar folds into a menu button.
 - Operators keep their current phone screen, without the frame.
