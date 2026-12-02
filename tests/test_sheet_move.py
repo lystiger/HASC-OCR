@@ -170,13 +170,18 @@ class MovingASheet(OfficeCase):
         self.assertIn("Chưa đổi gì", res.text)
         self.assertEqual(self.snapshot_sheets(), before)
 
-    def test_boss_and_operator_get_403_and_nothing_changes(self):
+    def test_operator_gets_403_and_nothing_changes(self):
         sheet = self.unsure_sheet()
         before = self.snapshot_sheets()
-        for role in ("boss", "operator"):
-            self.assertEqual(self.move(role, sheet).status_code, 403, role)
+        self.assertEqual(self.move("operator", sheet).status_code, 403)
         self.assertEqual(self.snapshot_sheets(), before)
-        self.assertNotIn("Lưu ngày / ca / tờ", self.clients["boss"].get(f"/office/sheets/{sheet}").text)
+
+    def test_a_boss_can_move_a_sheet(self):
+        sheet = self.unsure_sheet()
+        self.assertIn("Lưu ngày / ca / tờ", self.clients["boss"].get(f"/office/sheets/{sheet}").text)
+        self.assertLess(self.move("boss", sheet, date="2026-10-18", shift="2", page="1").status_code, 400)
+        row = self.conn.execute("SELECT production_date, shift, page_no FROM sheets WHERE id = ?", (sheet,)).fetchone()
+        self.assertEqual(tuple(row), ("2026-10-18", 2, 1))
 
     def test_a_reviewed_sheet_cannot_be_moved(self):
         sheet = self.unsure_sheet()
