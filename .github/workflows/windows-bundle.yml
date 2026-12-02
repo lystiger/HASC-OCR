@@ -234,6 +234,32 @@ jobs:
           Check "C:\HASC removed after erase" (-not (Test-Path C:\HASC))
           Check "account removed after erase" (-not (Get-LocalUser hasc -ErrorAction SilentlyContinue))
 
+      - name: Update check without a GitHub token (Windows PowerShell 5.1)
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $b = "$env:RUNNER_TEMP\bundle"
+          function Check([string]$what, [bool]$ok) { if (-not $ok) { throw "FAILED: $what" } ; Write-Host "ok: $what" }
+          # A folder shaped like an install, with no token file: the check must ask GitHub anonymously.
+          $dir = "$env:RUNNER_TEMP\notoken"
+          New-Item -ItemType Directory -Path "$dir\tools" -Force | Out-Null
+          Set-Content "$dir\VERSION.txt" "v0.0.0" -Encoding ASCII
+          Check "no token files present" (-not (Get-ChildItem "$dir\tools" -Filter "github-token*"))
+          & "$b\check_update.ps1" -InstallDir $dir
+          if ($LASTEXITCODE) { throw "check_update.ps1 exit code $LASTEXITCODE" }
+          $st = Get-Content "$dir\tools\update-status.json" -Raw | ConvertFrom-Json
+          Write-Host "status: latest $($st.latest), error $($st.error)"
+          Check "no token error ($($st.error))" (-not ($st.error -match "token"))
+          # The runner's address may be over GitHub's anonymous limit: that error is accepted, a token error is not.
+          if ($st.error) {
+              Check "the only error is GitHub's anonymous limit ($($st.error))" ($st.error -match "HTTP 403")
+          } else {
+              $latest = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+              Check "anonymous check found the latest release ($($st.latest))" (($st.latest -eq $latest) -and $st.available)
+          }
+
       - name: Show permissions
         if: failure()
         shell: powershell

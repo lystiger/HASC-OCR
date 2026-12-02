@@ -22,11 +22,13 @@ $installed = [string](Get-Content (Join-Path $InstallDir "VERSION.txt") -ErrorAc
 $status = [ordered]@{ installed = $installed; latest = $null; available = $false; checked_at = $now; ok_at = $null; error = $null }
 
 try {
-    if (-not $Token) {
-        if (-not (Test-Path $CheckTokenFile)) { throw "No GitHub token yet: run HASC update once as an administrator." }
-        Add-Type -AssemblyName System.Security
-        $bytes = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String((Get-Content $CheckTokenFile -Raw).Trim()), $null, "LocalMachine")
-        $Token = [Text.Encoding]::UTF8.GetString($bytes)
+    # The repository is public: a saved token is used if there is one, else GitHub is asked anonymously.
+    if (-not $Token -and (Test-Path $CheckTokenFile)) {
+        try {
+            Add-Type -AssemblyName System.Security
+            $bytes = [Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String((Get-Content $CheckTokenFile -Raw).Trim()), $null, "LocalMachine")
+            $Token = [Text.Encoding]::UTF8.GetString($bytes)
+        } catch { Remove-Item $CheckTokenFile -Force -ErrorAction SilentlyContinue }  # unreadable: go without it
     }
     # releases/latest never returns a draft or a prerelease.
     $release = Invoke-GitHub "https://api.github.com/repos/$Repo/releases/latest" "application/vnd.github+json" "" $Token @($CheckTokenFile) | ConvertFrom-Json
