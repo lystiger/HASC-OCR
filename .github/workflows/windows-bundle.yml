@@ -260,6 +260,54 @@ jobs:
               Check "anonymous check found the latest release ($($st.latest))" (($st.latest -eq $latest) -and $st.available)
           }
 
+      - name: Autopilot SSH setup, run twice (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $b = "$env:RUNNER_TEMP\bundle"
+          function Check([string]$what, [bool]$ok) { if (-not $ok) { throw "FAILED: $what" } ; Write-Host "ok: $what" }
+          function Run([scriptblock]$block) { & $block; if ($LASTEXITCODE) { throw "exit code $LASTEXITCODE" } }
+          Check "bundle has the autopilot files" ((Test-Path "$b\autopilot.cmd") -and (Test-Path "$b\autopilot.ps1") -and (Test-Path "$b\autopilot_keys.txt"))
+          # Twice: the second run must change nothing that matters.
+          Run { & "$b\autopilot.ps1" -NonInteractive }
+          Run { & "$b\autopilot.ps1" -NonInteractive }
+
+          $sshd = Get-Service sshd
+          Check "sshd is running and starts automatically ($($sshd.Status), $($sshd.StartType))" (($sshd.Status -eq "Running") -and ($sshd.StartType -eq "Automatic"))
+
+          $keysPath = "$env:ProgramData\ssh\administrators_authorized_keys"
+          $want = @(Get-Content "$b\autopilot_keys.txt" | Where-Object { $_.Trim() })
+          $have = @(Get-Content $keysPath | Where-Object { $_.Trim() })
+          Check "exactly one key is bundled" ($want.Count -eq 1)
+          Check "administrators_authorized_keys equals autopilot_keys.txt" (($have -join "`n") -eq ($want -join "`n"))
+          $acl = Get-Acl $keysPath
+          $sids = @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value })
+          Check "keys file ACL has no inheritance" $acl.AreAccessRulesProtected
+          Check "keys file ACL has no Users, Everyone or Authenticated Users ($($sids -join ', '))" `
+            (-not ($sids | Where-Object { $_ -in @("S-1-5-32-545", "S-1-1-0", "S-1-5-11") }))
+          Check "keys file ACL is Administrators and SYSTEM only" (($sids | Where-Object { $_ -notin @("S-1-5-32-544", "S-1-5-18") }).Count -eq 0)
+
+          $config = Get-Content "$env:ProgramData\ssh\sshd_config"
+          Check "sshd_config: PasswordAuthentication no, once" (@($config | Where-Object { $_ -match "^\s*PasswordAuthentication\s" }).Count -eq 1 -and ($config -contains "PasswordAuthentication no"))
+          Check "sshd_config: PubkeyAuthentication yes, once" (@($config | Where-Object { $_ -match "^\s*PubkeyAuthentication\s" }).Count -eq 1 -and ($config -contains "PubkeyAuthentication yes"))
+          $matchAt = 0..($config.Count - 1) | Where-Object { $config[$_] -match "^\s*Match\s" } | Select-Object -First 1
+          Check "sshd_config: the options come before any Match block" (($matchAt -eq $null) -or ([array]::IndexOf($config, "PasswordAuthentication no") -lt $matchAt))
+          Check "sshd_config is valid (sshd -t)" ((& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -t; $LASTEXITCODE) -eq 0)
+
+          # Windows prints 100.64.0.0/10 as 100.64.0.0/255.192.0.0.
+          $okAddress = @("100.64.0.0/10", "100.64.0.0/255.192.0.0")
+          $port22 = @(Get-NetFirewallPortFilter | Where-Object { $_.Protocol -eq "TCP" -and ($_.LocalPort -contains "22") } | Get-NetFirewallRule |
+            Where-Object { $_.Direction -eq "Inbound" -and $_.Enabled -eq "True" -and $_.Action -eq "Allow" })
+          Check "a firewall rule for port 22 exists ($($port22.Count))" ($port22.Count -ge 1)
+          foreach ($r in $port22) {
+            $addr = @(($r | Get-NetFirewallAddressFilter).RemoteAddress)
+            Check "port 22 rule '$($r.DisplayName)' allows only Tailscale ($($addr -join ','))" (($addr.Count -eq 1) -and ($addr[0] -in $okAddress))
+          }
+          Check "running twice left one autopilot rule" (@(Get-NetFirewallRule -DisplayName "HASC autopilot SSH (Tailscale only)").Count -eq 1)
+
+          $shell = (Get-ItemProperty "HKLM:\SOFTWARE\OpenSSH").DefaultShell
+          Check "default SSH shell is Windows PowerShell ($shell)" ($shell -eq "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe")
+
       - name: Show permissions
         if: failure()
         shell: powershell
