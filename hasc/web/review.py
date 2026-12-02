@@ -41,6 +41,8 @@ ACTION_LABELS = {
     "zalo_filed": "Ảnh Zalo được xếp thành biểu mẫu",
     "zalo_resend": "Ảnh Zalo gửi lại",
     "zalo_back": "Ảnh Zalo mặt sau được ghép",
+    "zalo_unsure": "Ảnh Zalo xếp theo giờ gửi (chưa chắc ngày, ca)",
+    "sheet_moved": "Sửa ngày / ca / tờ",
 }
 OTHER_ACTION = "Việc khác"  # never show a raw event name to office staff
 HISTORY_LIMIT = 200
@@ -87,14 +89,16 @@ def review_table(conn: sqlite3.Connection, sheet_id: int) -> dict:
 
 def review_history(conn: sqlite3.Connection, sheet_id: int) -> list[dict]:
     events = conn.execute(f"""
-        SELECT e.at, e.action, e.field, e.old_value, e.new_value, e.row_id, u.username,
+        SELECT e.at, e.action, e.field, e.old_value, e.new_value, e.row_id, e.detail, u.username,
                (SELECT COUNT(*) FROM rows r2 WHERE r2.sheet_id = r.sheet_id AND r2.position <= r.position
                 AND r2.invalid = 0) AS row_number
         FROM events e LEFT JOIN users u ON u.id = e.user_id LEFT JOIN rows r ON r.id = e.row_id
         WHERE e.sheet_id = ? ORDER BY e.id DESC LIMIT {HISTORY_LIMIT}
     """, (sheet_id,)).fetchall()
     return [{**dict(e), "label": ACTION_LABELS.get(e["action"], OTHER_ACTION),
-             "field_label": FIELD_LABELS.get(e["field"], e["field"])} for e in events]
+             "field_label": FIELD_LABELS.get(e["field"], e["field"]),
+             "shows_values": bool(e["field"]) or e["action"] == "sheet_moved",
+             "note": e["detail"] if e["action"] == "zalo_unsure" else None} for e in events]
 
 
 class ReviewRequest(BaseModel):

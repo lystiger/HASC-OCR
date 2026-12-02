@@ -22,6 +22,12 @@
   {% if upload_error %}
   <div class="alert alert--error" role="alert" data-toast="error">{{ upload_error }}</div>
   {% endif %}
+  {% if moved %}
+  <div class="alert alert--success" role="status" data-toast="success" data-toast-only>Đã sửa ngày / ca / trang của biểu mẫu.</div>
+  {% endif %}
+  {% if needs_check %}
+  <div class="alert alert--warn" role="status">Cần kiểm tra ngày/ca: {{ needs_check_reason }}. Ngày và ca đang là ngày và ca đoán theo giờ gửi{% if can_move %}; sửa ở tab Thông tin nếu sai{% endif %}.</div>
+  {% endif %}
   {% if pickup_success %}
   <div class="alert alert--success" role="status" data-toast="success" data-toast-only>Đã nhận kiểm tra biểu mẫu thành công.</div>
   {% endif %}
@@ -36,6 +42,7 @@
         <span class="chip chip--{{ sheet.status }}">{{ status_label }}</span>
         {% if is_overdue %}<span class="chip chip--danger">Quá hạn</span>{% endif %}
         {% if resent %}<span class="chip chip--doubt">gửi lại</span>{% endif %}
+        {% if needs_check %}<span class="chip chip--doubt">cần kiểm tra ngày/ca</span>{% endif %}
         {% if table.flagged and sheet.status != 'reviewed' %}<span class="chip chip--doubt"><span class="num">{{ table.flagged }}</span> ô cần kiểm tra</span>{% endif %}
       </div>
     </div>
@@ -187,6 +194,32 @@
         </div>
         {% endfor %}
 
+        {% if can_move %}
+        {% set mf = move_form or {} %}
+        <form method="post" action="/office/sheets/{{ sheet.id }}/move" class="correction-form" data-loading="Đang lưu...">
+          <h2 class="panel-title">Sửa ngày / ca / tờ</h2>
+          <p class="muted">Chuyển riêng biểu mẫu này sang ngày, ca và trang khác. Tờ n gồm trang 2n−1 (mặt trước) và trang 2n (mặt sau); trang còn lại của tờ phải chuyển riêng.</p>
+          <div class="correction-form__row" style="align-items: flex-end;">
+            <div class="form-field" style="margin-bottom: 0;">
+              <label for="move-date">Ngày sản xuất</label>
+              <input type="date" id="move-date" name="production_date" value="{{ mf.production_date or sheet.production_date }}" required />
+            </div>
+            <div class="form-field" style="margin-bottom: 0;">
+              <label for="move-shift">Ca</label>
+              <select id="move-shift" name="shift">
+                <option value="1" {% if (mf.shift or sheet.shift|string) == '1' %}selected{% endif %}>Ca 1</option>
+                <option value="2" {% if (mf.shift or sheet.shift|string) == '2' %}selected{% endif %}>Ca 2</option>
+              </select>
+            </div>
+            <div class="form-field" style="margin-bottom: 0;">
+              <label for="move-page">Trang</label>
+              <input type="number" id="move-page" name="page_no" min="1" step="1" value="{{ mf.page_no or sheet.page_no }}" required />
+            </div>
+            <button type="submit" class="btn btn--secondary">Lưu ngày / ca / tờ</button>
+          </div>
+        </form>
+        {% endif %}
+
         {% if can_review and sheet.status in ('needs_review', 'in_review', 'reviewed') %}
         <form method="post" action="/office/sheets/{{ sheet.id }}/excel" enctype="multipart/form-data" class="correction-form" data-loading="Đang tải tệp đã sửa...">
           <h2 class="panel-title">Sửa bằng Excel (cách cũ)</h2>
@@ -211,10 +244,10 @@
               <tr>
                 <td class="num">{{ e.at|vntime }}</td>
                 <td>{{ e.username or 'Hệ thống' }}</td>
-                <td>{{ e.label }}</td>
+                <td>{{ e.label }}{% if e.note %} <span class="muted">({{ e.note }})</span>{% endif %}</td>
                 <td>{% if e.field %}Dòng {{ e.row_number }} · {{ e.field_label }}{% endif %}</td>
-                <td class="num">{% if e.field %}{{ e.old_value if e.old_value is not none else '(trống)' }}{% endif %}</td>
-                <td class="num">{% if e.field %}{{ e.new_value if e.new_value is not none else '(trống)' }}{% endif %}</td>
+                <td class="num">{% if e.shows_values %}{{ e.old_value if e.old_value is not none else '(trống)' }}{% endif %}</td>
+                <td class="num">{% if e.shows_values %}{{ e.new_value if e.new_value is not none else '(trống)' }}{% endif %}</td>
               </tr>
               {% endfor %}
             </tbody>
