@@ -292,7 +292,8 @@ jobs:
           Check "sshd_config: PubkeyAuthentication yes, once" (@($config | Where-Object { $_ -match "^\s*PubkeyAuthentication\s" }).Count -eq 1 -and ($config -contains "PubkeyAuthentication yes"))
           $matchAt = 0..($config.Count - 1) | Where-Object { $config[$_] -match "^\s*Match\s" } | Select-Object -First 1
           Check "sshd_config: the options come before any Match block" (($matchAt -eq $null) -or ([array]::IndexOf($config, "PasswordAuthentication no") -lt $matchAt))
-          Check "sshd_config is valid (sshd -t)" ((& "$env:SystemRoot\System32\OpenSSH\sshd.exe" -t; $LASTEXITCODE) -eq 0)
+          & "$env:SystemRoot\System32\OpenSSH\sshd.exe" -t
+          Check "sshd_config is valid (sshd -t)" ($LASTEXITCODE -eq 0)
 
           # Windows prints 100.64.0.0/10 as 100.64.0.0/255.192.0.0.
           $okAddress = @("100.64.0.0/10", "100.64.0.0/255.192.0.0")
