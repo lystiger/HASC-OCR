@@ -23,6 +23,7 @@ from hasc.db import (
 )
 from hasc.excel import build_page_workbook, page_filename
 from hasc.images import display_copy
+from hasc.intake import MOVED_EVENT, UNSURE_UNMOVED, ZALO_FORM, machine_label, needs_check
 from hasc.web.auth import get_active_user, get_db
 from hasc.web.errors import AppError
 from hasc.web.review import review_history, review_table
@@ -100,6 +101,9 @@ def format_time_waited(status_since: str | None, now_dt: datetime | None = None)
     return f"{days} ngày"
 
 
+ZALO_FILTER = "Zalo"  # the machine filter's choice for sheets whose machines are per row
+
+
 def get_office_sheets(
     conn: sqlite3.Connection,
     machine: str | None = None,
@@ -122,7 +126,9 @@ def get_office_sheets(
                p.uploaded_by AS uploader_id,
                u.username AS uploader_username,
                p.uploaded_at AS first_uploaded_at,
-               pu.username AS picked_up_by_username
+               pu.username AS picked_up_by_username,
+               EXISTS (SELECT 1 FROM events e WHERE e.sheet_id = s.id AND e.action = 'zalo_resend') AS resent,
+               """ + needs_check("s.id") + """ AS needs_check
         FROM sheets s
         LEFT JOIN (
             SELECT sheet_id, uploaded_by, uploaded_at
@@ -135,7 +141,10 @@ def get_office_sheets(
     clauses: list[str] = []
     params: list[Any] = []
 
-    if machine:
+    if machine == ZALO_FILTER:
+        clauses.append("s.machine = '' AND s.form = ?")
+        params.append(ZALO_FORM)
+    elif machine:
         clauses.append("s.machine = ?")
         params.append(machine)
     if production_date:
@@ -174,6 +183,9 @@ def get_office_sheets(
             "id": r["id"],
             "form": r["form"],
             "machine": r["machine"],
+            "machine_label": machine_label(r["machine"]),
+            "resent": bool(r["resent"]),
+            "needs_check": bool(r["needs_check"]),
             "production_date": r["production_date"],
             "shift": r["shift"],
             "page_no": r["page_no"],
@@ -325,30 +337,11 @@ def office_sheets_partial(
     )
 
 
-@router.get("/office/sheets/{sheet_id}", response_class=HTMLResponse)
-def office_sheet_detail_page(
-    sheet_id: int,
-    request: Request,
-    confirmed: Optional[int] = None,
-    pickup_success: Optional[int] = None,
-    corrected: Optional[int] = None,
-    saved: Optional[int] = None,
-    upload_error: Optional[str] = None,
-    user: dict = Depends(require_role("view_sheet_numbers")),
-    conn: sqlite3.Connection = Depends(get_db),
-):
+def render_sheet_detail(request: Request, user: dict, conn: sqlite3.Connection, sheet_id: int, status_code: int = 200,
+                        **banners) -> HTMLResponse:
     sheet = get_sheet_by_id(conn, sheet_id)
     if not sheet:
         raise AppError("not_found", "Không tìm thấy biểu mẫu", 404)
-
-    if user.get("role") == "admin":
-        create_event(
-            conn=conn,
-            user_id=user["id"],
-            action="admin_open_sheet",
-            sheet_id=sheet_id,
-            detail="Admin opened sheet",
-        )
 
     photos = [dict(p) for p in get_photos_for_sheet(conn, sheet_id)]
     photos_dir = getattr(request.app.state, "photos_dir", None)
@@ -377,14 +370,22 @@ def office_sheet_detail_page(
     is_overdue = is_sheet_overdue(sheet["status"], status_since, now_dt)
     time_waited = format_time_waited(status_since, now_dt)
     status_label = STATUS_LABELS_VI.get(sheet["status"], sheet["status"])
+    unsure = conn.execute(f"SELECT u.detail FROM events u WHERE u.sheet_id = ? AND {UNSURE_UNMOVED} ORDER BY u.id DESC",
+                          (sheet_id,)).fetchone()
 
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
         name="office_detail.html",
+        status_code=status_code,
         context={
             "user": user,
             "sheet": sheet,
+            "machine_label": machine_label(sheet["machine"]),
+            "resent": conn.execute("SELECT 1 FROM events WHERE sheet_id = ? AND action = 'zalo_resend'",
+                                   (sheet_id,)).fetchone() is not None,
+            "needs_check": unsure is not None,
+            "needs_check_reason": unsure["detail"] if unsure else None,
             "status_label": status_label,
             "is_overdue": is_overdue,
             "time_waited": time_waited,
@@ -392,16 +393,111 @@ def office_sheet_detail_page(
             "picked_up_by_username": picked_up_by_username,
             "photos": photos,
             "can_review": user["role"] in ROLE_PERMISSIONS["review_sheet"],
+            "can_move": user["role"] in ROLE_PERMISSIONS["move_sheet"] and sheet["status"] != "reviewed",
             "table": review_table(conn, sheet_id),
             "history": review_history(conn, sheet_id),
-            "confirmed": bool(confirmed),
-            "pickup_success": bool(pickup_success),
-            "corrected": corrected,
-            "saved": saved,
-            "upload_error": upload_error[:300] if upload_error else None,
-            "error": None,
+            "confirmed": bool(banners.get("confirmed")),
+            "pickup_success": bool(banners.get("pickup_success")),
+            "corrected": banners.get("corrected"),
+            "saved": banners.get("saved"),
+            "moved": bool(banners.get("moved")),
+            "move_form": banners.get("move_form"),
+            "upload_error": banners["upload_error"][:300] if banners.get("upload_error") else None,
+            "error": banners.get("error"),
         },
     )
+
+
+@router.get("/office/sheets/{sheet_id}", response_class=HTMLResponse)
+def office_sheet_detail_page(
+    sheet_id: int,
+    request: Request,
+    confirmed: Optional[int] = None,
+    pickup_success: Optional[int] = None,
+    corrected: Optional[int] = None,
+    saved: Optional[int] = None,
+    moved: Optional[int] = None,
+    upload_error: Optional[str] = None,
+    user: dict = Depends(require_role("view_sheet_numbers")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if not get_sheet_by_id(conn, sheet_id):
+        raise AppError("not_found", "Không tìm thấy biểu mẫu", 404)
+
+    if user.get("role") == "admin":
+        create_event(
+            conn=conn,
+            user_id=user["id"],
+            action="admin_open_sheet",
+            sheet_id=sheet_id,
+            detail="Admin opened sheet",
+        )
+
+    return render_sheet_detail(request, user, conn, sheet_id, confirmed=confirmed, pickup_success=pickup_success,
+                               corrected=corrected, saved=saved, moved=moved, upload_error=upload_error)
+
+
+def _slot(production_date, shift, page_no) -> str:
+    return f"{date.fromisoformat(production_date).strftime('%d/%m/%Y')} · Ca {shift} · Trang {page_no}"
+
+
+@router.post("/office/sheets/{sheet_id}/move", response_class=HTMLResponse)
+def office_sheet_move_html(
+    sheet_id: int,
+    request: Request,
+    production_date: str = Form(""),
+    shift: str = Form(""),
+    page_no: str = Form(""),
+    user: dict = Depends(require_role("move_sheet")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """R8: move one sheet to another date, shift and page. A taken slot is refused and nothing changes."""
+    if not get_sheet_by_id(conn, sheet_id):
+        raise AppError("not_found", "Không tìm thấy biểu mẫu", 404)
+    form = {"production_date": production_date, "shift": shift, "page_no": page_no}
+
+    def refuse(message: str, status_code: int) -> HTMLResponse:
+        return render_sheet_detail(request, user, conn, sheet_id, status_code=status_code, error=message,
+                                   move_form=form)
+
+    try:
+        new_date = date.fromisoformat(production_date).isoformat()
+        new_shift, new_page = int(shift), int(page_no)
+    except ValueError:
+        return refuse("Ngày, ca hoặc trang không hợp lệ.", 422)
+    if new_shift not in (1, 2) or new_page < 1:
+        return refuse("Ca phải là 1 hoặc 2 và trang phải là số từ 1 trở lên.", 422)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        sheet = get_sheet_by_id(conn, sheet_id)
+        if sheet["status"] == "reviewed":
+            conn.rollback()
+            return refuse("Biểu mẫu này đã được xác nhận, không sửa được ngày / ca / trang.", 409)
+        old = _slot(sheet["production_date"], sheet["shift"], sheet["page_no"])
+        new = _slot(new_date, new_shift, new_page)
+        taken = conn.execute("""
+            SELECT id FROM sheets WHERE form = ? AND machine = ? AND production_date = ? AND shift = ? AND page_no = ?
+              AND id != ?
+        """, (sheet["form"], sheet["machine"], new_date, new_shift, new_page, sheet_id)).fetchone()
+        if taken:
+            conn.rollback()
+            return refuse(f"Đã có biểu mẫu số {taken['id']} ở {new}. Chưa đổi gì.", 409)
+        if old != new:
+            conn.execute("UPDATE sheets SET production_date = ?, shift = ?, page_no = ? WHERE id = ?",
+                         (new_date, new_shift, new_page, sheet_id))
+            moved_to = date.fromisoformat(new_date)
+            for field, value in (("day", moved_to.day), ("month", moved_to.month), ("year", moved_to.year),
+                                 ("shift", new_shift)):
+                conn.execute("UPDATE page_values SET value = ?, flag = NULL WHERE sheet_id = ? AND field = ?",
+                             (str(value), sheet_id, field))
+            conn.execute("""
+                INSERT INTO events (at, user_id, action, sheet_id, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)
+            """, (datetime.now(timezone.utc).isoformat(), user["id"], MOVED_EVENT, sheet_id, old, new))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return RedirectResponse(url=f"/office/sheets/{sheet_id}?moved=1", status_code=303)
 
 
 @router.post("/office/sheets/{sheet_id}/pickup")

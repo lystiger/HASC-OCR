@@ -8,6 +8,7 @@ import io
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
@@ -188,10 +189,17 @@ class TestAiStats(unittest.TestCase):
     def test_accuracy_denominator_renders_as_number(self):
         self._reviewed_sheet()
         client = self._client("boss_user")
-        for path in ("/ai", "/ai/partial"):
-            page = client.get(path)
-            self.assertIn("4 / 10 giá trị bị sửa", page.text)
-            self.assertNotIn("built-in method", page.text)
+
+        class InNovember(datetime):  # the seeded sheet is November's; the page shows the month of the clock
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 11, 15, 12, tzinfo=tz or timezone.utc)
+
+        with mock.patch("hasc.web.ai_stats.datetime", InNovember):
+            for path in ("/ai", "/ai/partial"):
+                page = client.get(path)
+                self.assertIn("4 / 10 giá trị bị sửa", page.text)
+                self.assertNotIn("built-in method", page.text)
 
     def test_only_admins_set_the_budget_and_changes_are_logged(self):
         boss = self._client("boss_user")
