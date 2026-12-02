@@ -27,14 +27,18 @@ KEY = re.compile(r"\s+(?=[a-z_0-9]+=)")
 SUBTOTAL_FACTOR = 2  # a thickness_avg above this many times the row's thickest reading is a run subtotal
 SUBTOTAL_FLOOR = 150  # mic; with no thickness on the row, an "average" above the thickest film made (110 mic) is a subtotal
 
+# 2026-12-02: three additions, scored on the 20 labelled October sheets (one run each): hidden 95.3% -> 97.3%,
+# tuning 92.0% -> 97.3%. "Copy exactly": the model had written Cả bì minus Lõi and Bìa in place of a Sau trừ bì
+# that did not add up, so the weight check passed and the wrong value went unflagged. Date boxes and Cộng nhóm
+# are form A rev 3's one-digit date boxes and its subtotal column.
 PROMPT = """This photo shows a handwritten Vietnamese production sheet. Write it as plain text lines and nothing else.
-First line: layout=form_a for "Báo cáo chi tiết máy thổi" (columns Cả bì, Lõi, Bìa, Sau trừ bì), layout=back for the "Màng ống" side (columns Tổng KL, Lõi, KL đã trừ), layout=other for anything else. On the same line add day= month= year= shift= names= from Ngày, Tháng, Năm, Ca and the staff names in the "Tên Nhân Viên" box, as written; leave out any that is blank.
+First line: layout=form_a for "Báo cáo chi tiết máy thổi" (columns Cả bì, Lõi, Bìa, Sau trừ bì), layout=back for the "Màng ống" side (columns Tổng KL, Lõi, KL đã trừ), layout=other for anything else. On the same line add day= month= year= shift= names= from Ngày, Tháng, Năm, Ca and the staff names (when the date is written one digit per box as DD/MM/YYYY, read each box: 2 boxes day, 2 boxes month, 4 boxes year) in the "Tên Nhân Viên" box, as written; leave out any that is blank.
 Then one line per filled table row, top to bottom, as key=value pairs separated by spaces. Leave out any key whose cell is blank.
 Keys: Khách hàng=customer, Loại màng=film_type, Mã cuộn=roll_code, Dày/mic=thickness_mic, Khổ rộng=width_mm, Dài=length_mm, Cả bì or Tổng KL=gross_kg, Lõi=core_kg, Bìa=cover_kg, Sau trừ bì or KL đã trừ=net_kg.
 These columns are usually blank; add them only when something is written: Máy=machine, Công thức hạt=pellet_formula, Ca/ngày trộn hạt=mixing_shift_date, Thông số độ dày 1-6=thickness_1..thickness_6, Trung bình=thickness_avg, Đường kính cuộn A/B=diameter_a/diameter_b, Thời gian sản xuất=production_time, Định lượng=grammage.
-Write values as on paper, with a comma decimal like gross_kg=70,6. A ditto mark (〃, '' or a mark like 11) means the value above: write that value, never 11. A crossed-out value: write only the final one.
+Copy every value exactly as written on paper, with a comma decimal like gross_kg=70,6. Never compute, correct or round a value: if Cả bì minus Lõi and Bìa does not equal the written Sau trừ bì, still write the Sau trừ bì that is written. A ditto mark (〃, '' or a mark like 11) means the value above: write that value, never 11. A crossed-out value: write only the final one.
 Write customer, film_type, thickness_mic, width_mm and length_mm only on the row where they are written.
-A bracketed run subtotal written beside a run in the thickness area, like [363,2], is not a thickness: write it as subtotal_note=363,2 on that run's row, never as thickness_avg. Other handwritten subtotals beside the table are not cells: leave them out.
+The Cộng nhóm column holds a run subtotal, often with a brace spanning the run's rows: write its number as subtotal_note=... on the row where the number is written. Likewise a bracketed run subtotal written beside a run in the thickness area, like [363,2], is not a thickness: write it as subtotal_note=363,2 on that run's row, never as thickness_avg. Other handwritten subtotals beside the table are not cells: leave them out.
 Put ~ before a value you are not sure of, like net_kg=~16,8. Write ? for a value that cannot be read.
 Customers are written in shorthand. Write customer as the standard name from this list: {customers}.
 Write film_type as the standard name from this list: {products}.

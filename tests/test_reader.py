@@ -63,6 +63,19 @@ class Parsing(unittest.TestCase):
         reader.CloudReader(transport, NAMES, model="primary", sleep=lambda s: None).read(b"jpg")
         self.assertEqual(transport.bodies[0]["provider"]["data_collection"], "deny")
 
+    def test_prompt_asks_to_copy_not_compute_and_reads_rev3_boxes(self):
+        # Scored on the labelled October sheets 2026-12-02 (hidden 95.3% -> 97.3%): keep these in the prompt.
+        transport = FakeTransport(reply([ROW]))
+        reader.CloudReader(transport, NAMES, model="primary", sleep=lambda s: None).read(b"jpg")
+        prompt = transport.bodies[0]["messages"][0]["content"][0]["text"]
+        self.assertIn("Never compute, correct or round a value", prompt)
+        self.assertIn("one digit per box as DD/MM/YYYY", prompt)
+        self.assertIn("The Cộng nhóm column holds a run subtotal", prompt)
+
+    def test_subtotal_note_from_the_cong_nhom_column_is_a_number(self):
+        result = make(reply([ROW | {"subtotal_note": "282,8"}])).read(b"jpg")
+        self.assertEqual(result["rows"][0]["cells"]["subtotal_note"]["value"], 282.8)
+
     def test_tilde_marks_doubt_and_names_keep_spaces(self):
         result = make(reply([{"net_kg": "~16,8", "customer": "Toàn Mỹ"}], page="day=1 names=Hà, Bảo")).read(b"jpg")
         self.assertEqual(result["rows"][0]["cells"]["net_kg"], {"value": 16.8, "doubt": True})
