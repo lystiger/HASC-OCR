@@ -38,7 +38,7 @@ $Db = Join-Path $Data "hasc.db"
 $Py = Join-Path $InstallDir "python\python.exe"
 $Code = Join-Path $InstallDir "HASC-OCR"
 $Nssm = Join-Path $InstallDir "bin\nssm.exe"
-$ToolFiles = @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "update.cmd", "delete.cmd")
+$ToolFiles = @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "update.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt")
 
 function Set-Folder([string]$Path, [string]$HascRights) {
     if (-not (Test-Path $Path)) { New-Item -ItemType Directory -Path $Path | Out-Null }
