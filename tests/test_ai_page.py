@@ -53,8 +53,8 @@ class TestAiStats(unittest.TestCase):
         """, (cur.lastrowid, status, iso(started - timedelta(seconds=10)), iso(started), iso(finished), cost))
         self.conn.commit()
 
-    def _reviewed_sheet(self):
-        sheet = create_sheet(self.conn, form="BMMT01-2022/HASC", machine="T1", production_date="2026-11-06",
+    def _reviewed_sheet(self, production_date="2026-11-06"):
+        sheet = create_sheet(self.conn, form="BMMT01-2022/HASC", machine="T1", production_date=production_date,
                              shift=1, page_no=1, status="reviewed", version=2)
         row = create_row(self.conn, sheet, "1", 0)
         # 6 AI values kept: 2 flagged but right (false alarms), 4 plain.
@@ -186,7 +186,8 @@ class TestAiStats(unittest.TestCase):
         self.assertNotIn('href="/ai"', emp.get("/office").text)
 
     def test_accuracy_denominator_renders_as_number(self):
-        self._reviewed_sheet()
+        # The page counts this month's reviewed sheets, so date the sheet today (a fixed date broke on 2026-12-01).
+        self._reviewed_sheet(datetime.now(VN).date().isoformat())
         client = self._client("boss_user")
         for path in ("/ai", "/ai/partial"):
             page = client.get(path)
