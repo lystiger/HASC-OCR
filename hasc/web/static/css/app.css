@@ -118,10 +118,18 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* Big office monitors: every size is in rem, so a larger root scales text, controls and spacing together. */
+@media (min-width: 1600px) {
+  html { font-size: 17px; }
+}
+@media (min-width: 2200px) {
+  html { font-size: 19px; }
+}
+
 body {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.5;
   color: var(--color-text);
   background: var(--color-page);
@@ -453,7 +461,7 @@ th {
 
 .filter-form select,
 .filter-form input[type="date"] {
-  height: 42px;
+  height: 2.625rem;
   box-sizing: border-box;
   margin: 0;
 }
@@ -470,8 +478,8 @@ th {
 }
 
 .filter-form__actions .btn {
-  height: 42px;
-  min-height: 42px;
+  height: 2.625rem;
+  min-height: 2.625rem;
   padding-top: 0;
   padding-bottom: 0;
   display: inline-flex;
@@ -659,7 +667,7 @@ select.is-invalid {
 
 /* App shell for office users (P124, P148): a fixed dark sidebar, the workspace beside it. */
 :root {
-  --sidebar-width: 236px;
+  --sidebar-width: 14.75rem;
   --sidebar-bg: #1E2A33;
   --sidebar-bg-hover: #2A3A46;
   --sidebar-text: #E2E8F0;
@@ -972,7 +980,6 @@ body.app-body {
 
 .office-content {
   padding: 1.5rem 2rem 3rem;
-  max-width: 1400px;
 }
 
 .user-name {
@@ -1475,6 +1482,8 @@ body.app-body {
 
 /* Photo left, table right, both the full height of the window; only the table scrolls. */
 .review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; flex: 1; min-height: 0; }
+/* Wide screens: the table has about 25 columns, so it gets the larger share. */
+@media (min-width: 1800px) { .review { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } }
 .viewer, .review-panel { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-light); min-height: 0; display: flex; flex-direction: column; }
 /* Controls float over the photo's corner, so the photo keeps the whole frame. */
 .viewer { position: relative; }
