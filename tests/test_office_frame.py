@@ -180,12 +180,14 @@ class TestOfficeFrame(unittest.TestCase):
             self.assertNotIn("Quản trị", html)
 
     def test_office_frame_sidebar_items(self):
-        """Sidebar contains Hồ sơ, Báo cáo ngày, Tải ảnh lên, Tài khoản của tôi (and Quản lý tài khoản for admin)."""
+        """Sidebar contains Hồ sơ, Tải ảnh lên, Tài khoản của tôi (and Quản lý tài khoản for admin).
+        The daily report has no sidebar link: Hồ sơ has its date form (Tải báo cáo ngày)."""
         res = self.clients["employee"].get("/office")
         self.assertEqual(res.status_code, 200)
         html = res.text
         self.assertIn("Hồ sơ", html)
-        self.assertIn("Báo cáo ngày", html)
+        self.assertNotIn('href="/office/report"', html)
+        self.assertIn("Tải báo cáo ngày", html)
         self.assertIn("Tải ảnh lên", html)
         self.assertIn("Tài khoản của tôi", html)
         self.assertNotIn("Quản lý tài khoản", html)
@@ -194,7 +196,6 @@ class TestOfficeFrame(unittest.TestCase):
         self.assertEqual(res_admin.status_code, 200)
         html_admin = res_admin.text
         self.assertIn("Hồ sơ", html_admin)
-        self.assertIn("Báo cáo ngày", html_admin)
         self.assertIn("Tải ảnh lên", html_admin)
         self.assertIn("Quản lý tài khoản", html_admin)
 
@@ -205,7 +206,6 @@ class TestOfficeFrame(unittest.TestCase):
         html = res.text
         self.assertIn("emp_user", html)
         self.assertIn("Hồ sơ", html)
-        self.assertIn("Báo cáo ngày", html)
         self.assertIn("Tải ảnh lên", html)
         self.assertIn('href="/logout"', html)
 
@@ -222,7 +222,6 @@ class TestOfficeFrame(unittest.TestCase):
             # Office frame content
             self.assertIn(username, html)
             self.assertIn("Hồ sơ", html)
-            self.assertIn("Báo cáo ngày", html)
             self.assertIn("Tải ảnh lên", html)
             self.assertIn('href="/logout"', html)
 

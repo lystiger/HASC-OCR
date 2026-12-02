@@ -797,6 +797,179 @@ body.app-body {
   display: none;
 }
 
+/* Biểu mẫu in: one card per printable form, with a preview of its front page. */
+.form-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1rem;
+}
+
+.form-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-light);
+  color: inherit;
+  text-decoration: none;
+  overflow: hidden;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.form-card:hover {
+  border-color: var(--color-action);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1);
+}
+
+.form-card:focus-visible {
+  outline: 3px solid var(--color-action);
+  outline-offset: 2px;
+}
+
+.form-card__preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 297 / 210;
+  background: #FFFFFF;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.form-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.9rem 1rem 1rem;
+  flex: 1;
+}
+
+.form-card__title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.form-card__meta,
+.form-card__summary {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+
+.form-card__action {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+/* Desktop collapse: the sidebar folds to a 64px icon rail; labels show as tooltips (title). */
+:root {
+  --sidebar-rail: 64px;
+}
+
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.75rem 0.75rem 0.25rem;
+}
+
+.sidebar-head .sidebar-brand {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.sidebar-collapse {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  background: transparent;
+  color: var(--sidebar-muted);
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.sidebar-collapse:hover {
+  background: var(--sidebar-bg-hover);
+  color: var(--sidebar-text);
+}
+
+.sidebar-collapse:focus-visible {
+  outline: 3px solid #FF7900;
+  outline-offset: 2px;
+}
+
+.office-nav__item,
+.btn-logout {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  white-space: nowrap;
+}
+
+.nav-icon {
+  flex: none;
+}
+
+.btn-logout .nav-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.office-sidebar {
+  overflow-x: hidden;
+  transition: width 0.2s ease;
+}
+
+.app-main {
+  transition: margin-left 0.2s ease;
+}
+
+@media (min-width: 901px) {
+  html.sidebar-collapsed .office-sidebar {
+    width: var(--sidebar-rail);
+  }
+
+  html.sidebar-collapsed .app-main {
+    margin-left: var(--sidebar-rail);
+  }
+
+  html.sidebar-collapsed .sidebar-head {
+    padding: 0.75rem 12px 0.25rem;
+  }
+
+  html.sidebar-collapsed .sidebar-brand,
+  html.sidebar-collapsed .nav-label,
+  html.sidebar-collapsed .office-nav__group,
+  html.sidebar-collapsed .sidebar-user,
+  html.sidebar-collapsed .office-version {
+    display: none;
+  }
+
+  html.sidebar-collapsed .office-nav {
+    padding: 0.75rem 0 0;
+  }
+
+  html.sidebar-collapsed .office-nav__item {
+    justify-content: center;
+    padding: 0.65rem 0;
+    border-radius: 0;
+  }
+
+  html.sidebar-collapsed .sidebar-foot {
+    justify-content: center;
+    padding: 1rem 0;
+  }
+
+  html.sidebar-collapsed .btn-logout {
+    padding: 0.5rem;
+  }
+}
+
 .office-content {
   padding: 1.5rem 2rem 3rem;
   max-width: 1400px;
@@ -1015,6 +1188,10 @@ body.app-body {
 
   .menu-toggle:checked ~ .office-sidebar {
     transform: none;
+  }
+
+  .sidebar-collapse {
+    display: none;
   }
 
   .menu-toggle:checked ~ .sidebar-scrim {

@@ -1,0 +1,30 @@
+{% extends "office_base.html" %}
+
+{% block nav_forms_active %}is-active{% endblock %}
+
+{% block title %}Biểu mẫu in – HASC VN{% endblock %}
+
+{% block content %}
+<div class="page">
+  <div class="page-header">
+    <div>
+      <h1>Biểu mẫu in</h1>
+      <p class="page-header__sub">Chọn biểu mẫu, bấm In. Trong hộp thoại in: khổ A4, tỉ lệ 100%, in 2 mặt lật theo cạnh ngắn.</p>
+    </div>
+  </div>
+
+  <div class="form-gallery">
+    {% for form in forms %}
+    <a class="form-card" href="/office/forms/{{ form.slug }}">
+      <img class="form-card__preview" src="/static/img/forms/{{ form.slug }}.webp" alt="" width="900" height="636" loading="lazy" />
+      <div class="form-card__body">
+        <h2 class="form-card__title">{{ form.title }}</h2>
+        <p class="form-card__meta"><span class="badge badge--off">{{ form.code }}</span> {{ form.paper }}</p>
+        <p class="form-card__summary">{{ form.summary }}</p>
+        <span class="btn btn--small form-card__action">Mở để in</span>
+      </div>
+    </a>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
