@@ -17,11 +17,10 @@ from unittest import mock
 from PIL import Image
 
 from hasc import intake
-from hasc.db import create_user, get_connection
+from hasc.db import get_connection
 from hasc.images import upright
 from hasc.intake import VN, Key, save_photo_file
 from hasc.reader.reader import CloudReader, TransportError
-from hasc.web.security import hash_password
 from hasc.worker import config, jobs
 from hasc.worker.__main__ import gate_due, main
 from hasc.worker.gate import DAILY_CAP, GATE, INTERRUPTED, _dispatches_on, run_gate_batch
@@ -146,10 +145,17 @@ class GateTest(unittest.TestCase):
 
     def fill_calls(self, n, at):
         filler = self.deliver(at)
-        self.conn.execute("UPDATE zalo_inbox SET status = 'waiting' WHERE id = ?", (filler,))
+        self.conn.execute("UPDATE zalo_inbox SET status = 'not_form' WHERE id = ?", (filler,))
         self.conn.executemany("INSERT INTO gate_calls (inbox_id, at, ok) VALUES (?, ?, 1)",
                               [(filler, at.astimezone(timezone.utc).isoformat())] * n)
         self.conn.commit()
+
+    def assert_unsure(self, sheet_id, reason, read=None):
+        """The sheet carries one zalo_unsure event: the reason, and what the gate read when it read something."""
+        details = [r["detail"] for r in self.conn.execute(
+            "SELECT detail FROM events WHERE sheet_id = ? AND action = 'zalo_unsure'", (sheet_id,))]
+        self.assertEqual(len(details), 1)
+        self.assertEqual(details[0], f"{reason}; trên giấy: {read}" if read else reason)
 
     def assert_nothing_filed(self):
         self.assertEqual({t: self.count(t) for t in TABLES}, dict.fromkeys(TABLES, 0))
@@ -247,15 +253,15 @@ class FilingBacks(GateTest):
         self.deliver(vn(2026, 10, 19, 15, 20))  # the first paper sent again
         side = self.deliver(vn(2026, 10, 19, 15, 25))
         self.batch(front(), back(), front(nets=("9", "9", "9")), front(), back())
-        self.assertEqual(self.inbox(side)["status"], "waiting")  # page 2 already holds the first back
+        self.assertEqual((self.inbox(side)["status"], self.inbox(side)["reason"]), ("filed", intake.UNSURE_NO_FRONT))
+        self.assertEqual(self.sheet(side)["page_no"], 6)  # page 2 already holds the first back: a new paper 3
 
-    def test_backs_that_cannot_pair_wait_for_a_person(self):
+    def test_backs_that_cannot_pair_are_filed_unsure_on_a_new_paper(self):
         cases = {
             "no front": [(B, 15, 0, front())],
             "front 31 minutes before": [(A, 14, 29, front())],
             "front sent after the back": [(A, 15, 1, front())],
             "front from another sender": [(B, 14, 50, front())],
-            "front still waiting": [(A, 14, 50, front(shift=3))],
             "second back for one paper": [(A, 14, 50, front()), (A, 14, 55, back())],
         }
         for name, before in cases.items():
@@ -268,15 +274,23 @@ class FilingBacks(GateTest):
                 side = self.deliver(vn(2026, 10, 19, 15), sender=A)
                 self.batch(*(reply for *_, reply in before), back())
                 item = self.inbox(side)
-                self.assertEqual((item["status"], item["reason"], item["sheet_id"]),
-                                 ("waiting", intake.WAIT_NO_FRONT, None))
+                self.assertEqual((item["status"], item["outcome"], item["reason"]),
+                                 ("filed", "back", intake.UNSURE_NO_FRONT))
+                sheet = self.sheet(side)
+                papers = [r["page_no"] for r in self.conn.execute(
+                    "SELECT page_no FROM sheets WHERE id != ? AND shift = 1 AND production_date = '2026-10-19'",
+                    (sheet["id"],))]
+                self.assertEqual((sheet["production_date"], sheet["shift"], sheet["layout"]), ("2026-10-19", 1, "back"))
+                self.assertEqual(sheet["page_no"], 2 * (max(((p + 1) // 2 for p in papers), default=0) + 1))
+                self.assert_unsure(sheet["id"], intake.UNSURE_NO_FRONT)
+                self.assertEqual(self.count("read_jobs", "photo_id = ?", item["photo_id"]), 1)
 
-    def test_back_waits_when_its_front_is_not_gated_yet(self):
+    def test_back_is_unsure_when_its_front_is_not_gated_yet(self):
         self.deliver(vn(2026, 10, 19, 15, 0))
         side = self.deliver(vn(2026, 10, 19, 15, 5))
         # the front's dispatch fails, so it is still undecided when its back is gated
         self.batch(TransportError("down"), back())
-        self.assertEqual(self.inbox(side)["reason"], intake.WAIT_NO_FRONT)
+        self.assertEqual((self.inbox(side)["status"], self.inbox(side)["reason"]), ("filed", intake.UNSURE_NO_FRONT))
 
     def test_interleaved_senders_pair_independently(self):
         a_front = self.deliver(vn(2026, 10, 19, 15, 0), sender=A)
@@ -288,19 +302,45 @@ class FilingBacks(GateTest):
 
 
 class BadReplies(GateTest):
-    def test_each_bad_header_waits_with_its_reason_and_no_sheet(self):
-        cases = [
-            (front(day=11), intake.WAIT_BAD_DATE),  # 8 days before the send date
-            (front(day=20), intake.WAIT_BAD_DATE),  # after the send date
-            (front(day=31, month=9), intake.WAIT_BAD_DATE),
-            (front(shift=3), intake.WAIT_BAD_SHIFT),
-            (front(day=18), intake.WAIT_DISAGREE),
+    def test_each_unsure_header_is_filed_on_the_inferred_shift_with_its_reason(self):
+        cases = [  # (reply, reason, what the gate read)
+            (front(day=11), intake.UNSURE_BAD_DATE, "11/10 ca 1"),  # 8 days before the send date
+            (front(day=20), intake.UNSURE_BAD_DATE, "20/10 ca 1"),  # after the send date
+            (front(day=31, month=9), intake.UNSURE_BAD_DATE, "31/9 ca 1"),
+            (front(shift=3), intake.UNSURE_BAD_SHIFT, "19/10 ca 3"),
+            (front(day=18), intake.UNSURE_DISAGREE, "18/10 ca 1"),
+            (front(day=18, shift=None), intake.UNSURE_DISAGREE, "18/10"),  # one blank part disagreeing
+            (front(day=None, month=None, shift=2), intake.UNSURE_DISAGREE, "ca 2"),
         ]
         rows = [self.deliver(vn(2026, 10, 19, 15, n)) for n in range(len(cases))]
-        self.assertEqual(self.batch(*(reply for reply, _ in cases))["waiting"], len(cases))
-        self.assertEqual([(self.inbox(r)["status"], self.inbox(r)["reason"]) for r in rows],
-                         [("waiting", reason) for _, reason in cases])
-        self.assert_nothing_filed()
+        counts = self.batch(*(reply for reply, *_ in cases))
+        self.assertEqual(counts["new"], len(cases))
+        for n, (row, (_, reason, read)) in enumerate(zip(rows, cases)):
+            with self.subTest(reason=reason, read=read):
+                item, sheet = self.inbox(row), self.sheet(row)
+                self.assertEqual((item["status"], item["outcome"], item["reason"]), ("filed", "new", reason))
+                self.assertEqual((sheet["production_date"], sheet["shift"], sheet["page_no"], sheet["layout"],
+                                  sheet["form"], sheet["machine"]),
+                                 ("2026-10-19", 1, 2 * n + 1, "form_a", "BMMT01-2022/HASC", ""))
+                self.assertEqual(self.count("read_jobs", "photo_id = ? AND status = 'queued'", item["photo_id"]), 1)
+                self.assertEqual(self.count("events", "action = 'zalo_filed' AND sheet_id = ?", sheet["id"]), 1)
+                self.assert_unsure(sheet["id"], reason, read)
+                flags = {r["flag"] for r in self.conn.execute(
+                    "SELECT flag FROM page_values WHERE sheet_id = ?", (sheet["id"],))}
+                self.assertEqual(flags, {"doubt"})
+
+    def test_an_unsure_front_is_never_a_resend_and_takes_the_next_paper(self):
+        first = self.deliver(vn(2026, 10, 19, 15))
+        again = self.deliver(vn(2026, 10, 19, 15, 5))  # the same fingerprint as the first, but its date disagrees
+        self.batch(front(), front(day=18))
+        self.assertEqual(self.inbox(again)["outcome"], "new")
+        self.assertEqual([self.sheet(r)["page_no"] for r in (first, again)], [1, 3])
+        self.assertEqual(self.count("events", "action = 'zalo_resend'"), 0)
+
+    def test_an_unsure_photo_in_an_unsure_slot_is_still_filed_by_its_send_time(self):
+        row = self.deliver(vn(2026, 10, 19, 8))  # within 2 h of the shift change: the shift before
+        self.batch(front(shift=3))
+        self.assertEqual((self.sheet(row)["production_date"], self.sheet(row)["shift"]), ("2026-10-18", 2))
 
     def test_extra_keys_and_instruction_text_change_nothing(self):
         plain = self.deliver(vn(2026, 10, 19, 15))
@@ -318,29 +358,40 @@ class BadReplies(GateTest):
         self.batch(front(year=2020))
         self.assertEqual(self.sheet(row)["production_date"], "2026-10-19")
 
-    def test_malformed_reply_is_retried_and_waits_after_three(self):
+    def test_malformed_reply_is_retried_and_filed_unsure_after_three(self):
         row = self.deliver(vn(2026, 10, 19, 15))
         self.assertEqual(self.batch("I cannot read this photo.")["malformed"], 1)
         self.assertEqual((self.inbox(row)["status"], self.inbox(row)["gate_attempts"]), ("delivered", 1))
         self.assertEqual(self.batch(TransportError("timed out", timeout=True))["malformed"], 1)
-        self.assertEqual(self.batch("layout=form_b day=19")["waiting"], 1)
+        self.assertEqual(self.batch("layout=form_b day=19")["new"], 1)
         item = self.inbox(row)
-        self.assertEqual((item["status"], item["reason"], item["gate_attempts"]), ("waiting", intake.WAIT_NO_HEADER, 3))
+        self.assertEqual((item["status"], item["reason"], item["gate_attempts"]), ("filed", intake.UNSURE_NO_HEADER, 3))
         self.assertEqual([r["ok"] for r in self.conn.execute("SELECT ok FROM gate_calls ORDER BY id")], [1, 0, 1])
-        self.assert_nothing_filed()
+        sheet = self.sheet(row)
+        self.assertEqual((sheet["production_date"], sheet["shift"], sheet["page_no"], sheet["layout"]),
+                         ("2026-10-19", 1, 1, "form_a"))
+        self.assert_unsure(sheet["id"], intake.UNSURE_NO_HEADER)
+        photo = self.conn.execute("SELECT turn, turn_checked FROM photos WHERE sheet_id = ?", (sheet["id"],)).fetchone()
+        self.assertEqual(tuple(photo), (0, 0))  # no gate reply: the full read makes its own turn call
+        self.assertEqual(self.count("read_jobs", "status = 'queued'"), 1)
 
-    def test_missing_photo_file_waits_without_a_call(self):
+    def test_missing_photo_file_is_rejected_without_a_sheet_or_a_call(self):
         row = self.deliver(vn(2026, 10, 19, 15))
         Path(self.inbox(row)["path"]).unlink()
-        self.assertEqual(self.batch()["waiting"], 1)
-        self.assertEqual(self.inbox(row)["reason"], intake.WAIT_NO_FILE)
+        self.assertEqual(self.batch()["rejected"], 1)
+        item = self.inbox(row)
+        self.assertEqual((item["status"], item["reason"], item["sheet_id"]), ("rejected", intake.REJECT_NO_FILE, None))
         self.assertEqual(self.count("gate_calls"), 0)
+        self.assert_nothing_filed()
 
-    def test_photo_that_cannot_be_opened_waits_without_a_call(self):
+    def test_photo_that_cannot_be_opened_is_rejected_without_a_sheet_or_a_call(self):
         row = self.deliver(vn(2026, 10, 19, 15), data=b"\x00\x00\x00\x18ftypheic" + bytes(64))
-        self.assertEqual(self.batch()["waiting"], 1)
-        self.assertEqual(self.inbox(row)["reason"], intake.WAIT_BAD_IMAGE)
+        self.assertEqual(self.batch()["rejected"], 1)
+        item = self.inbox(row)
+        self.assertEqual((item["status"], item["reason"]), ("rejected", intake.REJECT_BAD_IMAGE))
         self.assertEqual(self.count("gate_calls"), 0)
+        self.assert_nothing_filed()
+        self.assertTrue(Path(item["path"]).is_file())  # the saved file is never deleted
 
 
 class DailyCap(GateTest):
@@ -552,13 +603,13 @@ class Calls(GateTest):
 class Staging(GateTest):
     def test_staging_rows_get_their_would_be_outcome_and_nothing_else(self):
         cases = [(15, 0, front(), "new", 1), (15, 5, front(nets=("13,6", "14,2", "14,4")), "resend", 1),
-                 (15, 10, back(), "back", 2), (15, 11, OTHER, "not_form", None), (15, 12, front(shift=3), "waiting", None)]
+                 (15, 10, back(), "back", 2), (15, 11, OTHER, "not_form", None), (15, 12, front(shift=3), "new", 3)]
         rows = [self.deliver(vn(2026, 10, 19, hh, mm), staging=1) for hh, mm, *_ in cases]
         self.assertEqual(self.batch(*(reply for *_, reply, _, _ in cases))["staging_checked"], len(cases))
         got = [(self.inbox(r)["status"], self.inbox(r)["outcome"], self.inbox(r)["page_no"]) for r in rows]
         self.assertEqual(got, [("staging_checked", outcome, page) for *_, outcome, page in cases])
         self.assertEqual(self.inbox(rows[3])["reason"], intake.NOT_FORM)
-        self.assertEqual(self.inbox(rows[4])["reason"], intake.WAIT_BAD_SHIFT)
+        self.assertEqual(self.inbox(rows[4])["reason"], intake.UNSURE_BAD_SHIFT)  # unsure: would be filed, flagged
         self.assert_nothing_filed()
         self.assertEqual(self.count("gate_calls"), len(cases))
 
@@ -611,6 +662,18 @@ class AtomicFiling(GateTest):
         self.assertEqual(self.assert_each_write_can_fail(
             side, lambda c: intake.file_back(c, side, gate, self.photos, vn(2026, 10, 19, 23))), "back")
 
+    def test_failure_at_each_write_of_an_unsure_front_and_an_unsure_back_leaves_the_row_delivered(self):
+        row, gate = self.gated(vn(2026, 10, 19, 15), front(shift=3))
+        outcome = self.assert_each_write_can_fail(row, lambda c: intake.file_unsure_front(
+            c, row, intake.UNSURE_BAD_SHIFT, gate, self.photos, vn(2026, 10, 19, 23)))
+        self.assertEqual(outcome, "new")
+        self.assertEqual(self.count("events", "action = 'zalo_unsure'"), 1)
+        side, gate = self.gated(vn(2026, 10, 19, 18, 10), back(), sender=B)
+        self.assertEqual(self.assert_each_write_can_fail(
+            side, lambda c: intake.file_back(c, side, gate, self.photos, vn(2026, 10, 19, 23))), "back")
+        self.assertEqual(self.count("events", "action = 'zalo_unsure'"), 2)
+        self.assertEqual(self.count("read_jobs"), 2)
+
     def test_failed_filing_keeps_the_row_for_the_next_batch(self):
         row = self.deliver(vn(2026, 10, 19, 15))
         with mock.patch.object(intake, "_apply", side_effect=sqlite3.OperationalError("disk I/O error")):
@@ -624,7 +687,9 @@ class AtomicFiling(GateTest):
         self.deliver(vn(2026, 10, 19, 15, 5))
         self.deliver(vn(2026, 10, 19, 15, 10))
         self.deliver(vn(2026, 10, 19, 15, 11), staging=1)
-        self.batch(front(), front(), back(), OTHER)
+        self.deliver(vn(2026, 10, 19, 15, 12), sender=B)
+        self.deliver(vn(2026, 10, 19, 15, 13), sender=B)
+        self.batch(front(), front(), back(), OTHER, front(shift=3), back())
         before = self.snapshot()
         self.assertEqual(sum(self.batch().values()), 0)
         self.assertEqual(self.snapshot(), before)
@@ -636,88 +701,49 @@ class AtomicFiling(GateTest):
         key = Key(date(2026, 10, 19), 1, doubt=False)
         self.assertEqual(intake.file_front(self.conn, row, key, None, self.photos, vn(2026, 10, 19, 23)), "noop")
         self.assertEqual(intake.file_back(self.conn, row, None, self.photos, vn(2026, 10, 19, 23)), "noop")
+        self.assertEqual(intake.file_unsure_front(self.conn, row, "x", None, self.photos, vn(2026, 10, 19, 23)), "noop")
         self.assertEqual(self.snapshot(), before)
 
 
-class PersonFiling(GateTest):
-    def setUp(self):
-        super().setUp()
-        self.user = create_user(self.conn, "office", hash_password("pw-office-1"), "employee")
+class UnsureFiling(GateTest):
+    def test_a_back_pairs_with_an_unsure_front_like_with_any_filed_front(self):
+        front_row = self.deliver(vn(2026, 10, 19, 15, 0))
+        side = self.deliver(vn(2026, 10, 19, 15, 10))
+        self.batch(front(day=18), back())
+        item = self.inbox(side)
+        self.assertEqual((item["status"], item["outcome"], item["reason"]), ("filed", "back", None))
+        self.assertEqual((self.sheet(side)["production_date"], self.sheet(side)["shift"], self.sheet(side)["page_no"]),
+                         (self.sheet(front_row)["production_date"], 1, 2))
+        self.assertEqual(self.count("events", "action = 'zalo_unsure'"), 1)  # the back is paired, not unsure
 
-    def test_person_files_a_waiting_front_and_the_stored_fingerprint_finds_a_resend(self):
-        first = self.deliver(vn(2026, 10, 19, 15))
-        waiting = self.deliver(vn(2026, 10, 19, 15, 5))
-        self.batch(front(), front(shift=3))
-        self.assertEqual(self.inbox(waiting)["status"], "waiting")
-        outcome = intake.file_front_by_person(self.conn, waiting, date(2026, 10, 19), 1, self.user, self.photos)
-        self.assertEqual(outcome, "resend")
-        self.assertEqual(self.inbox(waiting)["sheet_id"], self.inbox(first)["sheet_id"])
-        event = self.conn.execute("SELECT * FROM events WHERE action = 'zalo_resend'").fetchone()
-        self.assertEqual(event["user_id"], self.user)
+    def test_k_is_one_more_than_the_highest_paper_used_with_unsure_backs(self):
+        paper1 = self.deliver(vn(2026, 10, 19, 15, 0), sender=A)
+        orphan = self.deliver(vn(2026, 10, 19, 15, 50), sender=B)  # a back with no front: paper 2, page 4
+        paper3 = self.deliver(vn(2026, 10, 19, 16, 0), sender=A)
+        self.batch(front(), back(), front(nets=("9", "9", "9")))
+        self.assertEqual([self.sheet(r)["page_no"] for r in (paper1, orphan, paper3)], [1, 4, 5])
 
-    def test_person_files_a_front_without_gate_reply_as_a_new_paper_without_turn_check(self):
-        row = self.deliver(vn(2026, 10, 19, 15))
-        for _ in range(3):
-            self.batch("??")
-        self.assertEqual(self.inbox(row)["reason"], intake.WAIT_NO_HEADER)
-        self.assertEqual(intake.file_front_by_person(self.conn, row, date(2026, 10, 12), 2, self.user, self.photos),
-                         "new")
-        self.assertEqual((self.sheet(row)["production_date"], self.sheet(row)["shift"]), ("2026-10-12", 2))
-        photo = self.conn.execute("SELECT turn_checked FROM photos WHERE id = ?", (self.inbox(row)["photo_id"],))
-        self.assertEqual(photo.fetchone()[0], 0)
+    def test_an_unsure_back_first_leaves_its_front_page_empty(self):
+        orphan = self.deliver(vn(2026, 10, 19, 15, 0), sender=B)
+        later = self.deliver(vn(2026, 10, 19, 15, 5), sender=A)
+        self.batch(back(), front())
+        self.assertEqual([self.sheet(r)["page_no"] for r in (orphan, later)], [2, 3])
+        self.assertEqual(self.count("sheets", "page_no = 1"), 0)
 
-    def test_person_files_a_back_onto_a_chosen_paper_once(self):
-        side = self.deliver(vn(2026, 10, 19, 15))
-        other = self.deliver(vn(2026, 10, 19, 15, 1))
-        self.batch(back(), back())
-        self.assertEqual(intake.file_back_by_person(self.conn, side, date(2026, 10, 18), 2, 3, self.user, self.photos),
-                         "back")
-        sheet = self.sheet(side)
-        self.assertEqual((sheet["production_date"], sheet["shift"], sheet["page_no"], sheet["layout"]),
-                         ("2026-10-18", 2, 6, "back"))
-        self.assertEqual(self.conn.execute("SELECT user_id FROM events WHERE action = 'zalo_back'").fetchone()[0],
-                         self.user)
-        with self.assertRaises(intake.Refused) as refused:
-            intake.file_back_by_person(self.conn, other, date(2026, 10, 18), 2, 3, self.user, self.photos)
-        self.assertEqual(str(refused.exception), intake.PAGE_TAKEN)
-        self.assertEqual(self.inbox(other)["status"], "waiting")
+    def test_an_unsure_photo_counts_in_the_papers_of_its_inferred_shift_only(self):
+        late = self.deliver(vn(2026, 10, 19, 22, 0))
+        self.batch(front(shift=3))  # sent at 22:00: shift 2 of the 19th
+        self.assertEqual((self.sheet(late)["production_date"], self.sheet(late)["shift"]), ("2026-10-19", 2))
+        shift1 = self.deliver(vn(2026, 10, 19, 22, 30))
+        self.batch(front(shift=1, day=19, nets=("9", "9", "9")))  # written shift 1 sent at 22:30: agrees, shift 1
+        self.assertEqual(self.sheet(shift1)["page_no"], 1)
 
-    def test_a_back_pairs_with_a_photo_a_person_filed_as_a_front_whatever_the_gate_said(self):
-        for name, gate_said in (("layout other", OTHER), ("layout back", back())):
-            with self.subTest(name):
-                for table in ("gate_calls", "zalo_inbox", "read_jobs", "page_values", "events", "photos", "sheets"):
-                    self.conn.execute(f"DELETE FROM {table}")
-                self.conn.commit()
-                photo = self.deliver(vn(2026, 10, 19, 15))
-                self.batch(gate_said)
-                self.assertIn(self.inbox(photo)["status"], ("not_form", "waiting"))
-                self.assertEqual(intake.file_front_by_person(self.conn, photo, date(2026, 10, 19), 1, self.user,
-                                                             self.photos), "new")
-                side = self.deliver(vn(2026, 10, 19, 15, 5))
-                self.assertEqual(self.batch(back())["back"], 1)
-                item = self.inbox(side)
-                self.assertEqual((item["status"], item["outcome"], item["page_no"]), ("filed", "back", 2))
-                self.assertEqual(self.sheet(side)["production_date"], "2026-10-19")
-                self.assertEqual(self.sheet(side)["page_no"], 2)
-
-    def test_a_back_does_not_pair_with_a_photo_a_person_filed_as_a_back_whatever_the_gate_said(self):
-        photo = self.deliver(vn(2026, 10, 19, 15))
-        self.batch(front(shift=3))  # a front by layout, waiting for its shift
-        self.assertEqual((self.inbox(photo)["status"], self.inbox(photo)["reason"]), ("waiting", intake.WAIT_BAD_SHIFT))
-        self.assertEqual(intake.file_back_by_person(self.conn, photo, date(2026, 10, 18), 2, 3, self.user, self.photos),
-                         "back")
-        side = self.deliver(vn(2026, 10, 19, 15, 5))
-        self.batch(back())
-        self.assertEqual((self.inbox(side)["status"], self.inbox(side)["reason"]), ("waiting", intake.WAIT_NO_FRONT))
-        self.assertEqual(self.count("sheets"), 1)
-
-    def test_person_cannot_file_a_row_without_its_photo_file(self):
-        row = self.deliver(vn(2026, 10, 19, 15))
-        self.batch(OTHER)
-        Path(self.inbox(row)["path"]).unlink()
-        with self.assertRaises(intake.Refused):
-            intake.file_front_by_person(self.conn, row, date(2026, 10, 19), 1, self.user, self.photos)
-        self.assertEqual(self.inbox(row)["status"], "not_form")
+    def test_staging_unsure_rows_take_papers_from_the_inbox_and_write_nothing_else(self):
+        rows = [self.deliver(vn(2026, 10, 19, 15, n), staging=1) for n in (0, 1, 2)]
+        self.batch(front(shift=3), back(), front(nets=("9", "9", "9")))
+        got = [(self.inbox(r)["status"], self.inbox(r)["outcome"], self.inbox(r)["page_no"]) for r in rows]
+        self.assertEqual(got, [("staging_checked", "new", 1), ("staging_checked", "back", 2),
+                               ("staging_checked", "new", 3)])
         self.assert_nothing_filed()
 
 

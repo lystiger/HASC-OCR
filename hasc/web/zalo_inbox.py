@@ -25,7 +25,7 @@ router = APIRouter()
 
 STALE_SECONDS = 120  # a healthy receiver beats at least every ~40 s (30 s long poll + timeout margin)
 RECENT = 20
-DOWNLOADED = "'delivered', 'filed', 'waiting', 'not_form', 'staging_checked'"  # saved, whatever the gate did since
+DOWNLOADED = "'delivered', 'filed', 'not_form', 'staging_checked'"  # saved and not rejected, whatever the gate did since
 COUNTS = f"""
     COUNT(*) AS photo_events, COALESCE(SUM(redeliveries), 0) AS redeliveries,
     COALESCE(SUM(status IN ({DOWNLOADED})), 0) AS delivered, COALESCE(SUM(status = 'duplicate'), 0) AS duplicate,
@@ -80,14 +80,16 @@ def usage(conn: sqlite3.Connection, today: date) -> dict:
 
 
 OUTCOME_LABELS = {"new": "sẽ thành biểu mẫu mới", "resend": "sẽ là bản gửi lại", "back": "sẽ là mặt sau",
-                  "waiting": "sẽ chờ người xếp", "not_form": "không phải biểu mẫu"}
+                  "not_form": "không phải biểu mẫu", "rejected": "không xử lý được ảnh"}
 
 
 def _recent(row) -> dict:
     item = dict(row)
-    item["outcome_label"] = OUTCOME_LABELS.get(item.pop("outcome"), "")
+    outcome = item.pop("outcome")
+    item["outcome_label"] = OUTCOME_LABELS.get(outcome, "")
     if item["status"] == "staging_checked" and item["reason"]:
-        item["outcome_label"] += f" ({item['reason']})"
+        flagged = "cần kiểm tra ngày/ca: " if outcome in ("new", "back") else ""
+        item["outcome_label"] += f" ({flagged}{item['reason']})"
     return item
 
 

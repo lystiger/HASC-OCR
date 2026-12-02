@@ -37,8 +37,8 @@ class NothingSends(unittest.TestCase):
                 offenders.append(relative)
         self.assertEqual(offenders, [])
 
-    def test_the_gate_the_filing_page_and_the_worker_do_not_import_the_sender(self):
-        for name in ("hasc/worker/gate.py", "hasc/worker/jobs.py", "hasc/web/zalo_filing.py", "hasc/intake.py",
+    def test_the_gate_the_office_pages_and_the_worker_do_not_import_the_sender(self):
+        for name in ("hasc/worker/gate.py", "hasc/worker/jobs.py", "hasc/web/office.py", "hasc/intake.py",
                      "hasc/plans.py"):
             source = (ROOT / name).read_text(encoding="utf-8")
             self.assertNotIn("zalo.summary", source, name)

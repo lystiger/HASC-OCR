@@ -100,13 +100,12 @@
           <td>{{ z.sender_name or "—" }} <span class="muted num">…{{ (z.sender_id or "")[-5:] }}</span></td>
           <td>
             {% if z.status == "delivered" %}<span class="badge badge--ok">Đã lưu, chờ xử lý</span>
-            {% elif z.status == "filed" %}<span class="badge badge--ok">Đã xếp thành biểu mẫu</span>
-            {% elif z.status == "waiting" %}<span class="badge badge--warn">Chờ người xếp</span> <span class="muted">{{ z.reason }}</span>
+            {% elif z.status == "filed" %}<span class="badge badge--ok">Đã xếp thành biểu mẫu</span>{% if z.reason %} <span class="muted">Cần kiểm tra ngày/ca: {{ z.reason }}</span>{% endif %}
             {% elif z.status == "not_form" %}<span class="badge badge--off">Không phải biểu mẫu</span>
             {% elif z.status == "staging_checked" %}<span class="badge badge--ok">Đã kiểm thử</span> <span class="muted">{{ z.outcome_label }}</span>
             {% elif z.status == "duplicate" %}<span class="badge badge--off">Ảnh trùng</span>
             {% elif z.status == "received" %}<span class="badge badge--warn">Đang tải ({{ z.attempts }} lần)</span>
-            {% elif z.status == "rejected" %}<span class="badge badge--off">Bị loại</span> <span class="muted">{{ z.last_error }}</span>
+            {% elif z.status == "rejected" %}<span class="badge badge--off">Bị loại</span> <span class="muted">{{ z.reason or z.last_error }}</span>
             {% else %}<span class="badge badge--danger">Lỗi</span> <span class="muted">{{ z.last_error }}</span>{% endif %}
           </td>
           <td>
@@ -125,5 +124,5 @@
   {% else %}
   <p class="muted">Chưa có ảnh nào từ Zalo.</p>
   {% endif %}
-  <p class="muted">Cứ vài giờ hệ thống xem từng ảnh mới: ảnh hợp lệ được xếp thành biểu mẫu rồi AI đọc, ảnh chưa chắc thì chờ văn phòng xếp. Ảnh kiểm thử chỉ ghi kết quả, không tạo biểu mẫu.</p>
+  <p class="muted">Cứ vài giờ hệ thống xem từng ảnh mới: ảnh hợp lệ được xếp thành biểu mẫu rồi AI đọc, ảnh chưa chắc ngày hoặc ca vẫn được xếp, đánh dấu "cần kiểm tra ngày/ca" trong danh sách biểu mẫu để văn phòng sửa. Ảnh kiểm thử chỉ ghi kết quả, không tạo biểu mẫu.</p>
 </section>

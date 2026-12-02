@@ -1,5 +1,6 @@
 """Gate dispatches and Zalo inbox statuses on the AI page (zalo-intake spec R0, criteria 13 and 15)."""
 from datetime import date
+from pathlib import Path
 import unittest
 
 from hasc.web.ai_stats import ai_overview, daily, month_cost_usd
@@ -41,25 +42,36 @@ class GateOnTheAiPage(gate.GateTest):
     def test_download_counters_count_every_saved_photo_whatever_the_gate_did(self):
         rows = [self.deliver(vn(2026, 10, 19, 15, i)) for i in range(5)]
         self.deliver(vn(2026, 10, 19, 16), staging=1)
+        lost = self.deliver(vn(2026, 10, 19, 16, 1))
+        Path(self.inbox(lost)["path"]).unlink()
+        with self.conn:  # a row an older build left waiting: nothing sets the status now, nothing counts it
+            self.conn.execute("""
+                INSERT INTO zalo_inbox (chat_id, chat_type, message_id, staging, command, received_at, status)
+                VALUES ('c', 'PRIVATE', 'old', 0, 0, ?, 'waiting')
+            """, (vn(2026, 10, 19, 16, 2).astimezone(timezone.utc).isoformat(),))
         self.batch(front(), front(shift=3), OTHER, front(code="9", nets=("1", "2", "3")), front(), front(shift=3))
-        self.assertEqual(sorted(self.inbox(i)["status"] for i in rows),
-                         ["filed", "filed", "filed", "not_form", "waiting"])
+        self.assertEqual(sorted(self.inbox(i)["status"] for i in rows), ["filed"] * 4 + ["not_form"])
+        self.assertEqual(self.inbox(lost)["status"], "rejected")
         counts = usage(self.conn, DAY)
-        self.assertEqual(counts["month"]["pilot"]["delivered"], 5)
+        self.assertEqual((counts["month"]["pilot"]["delivered"], counts["month"]["pilot"]["rejected"]), (5, 1))
         self.assertEqual(counts["month"]["staging"]["delivered"], 1)
         today = next(d for d in counts["days"] if d["day"] == DAY)
-        self.assertEqual((today["pilot"]["delivered"], today["staging"]["delivered"]), (5, 1))
+        self.assertEqual((today["pilot"]["delivered"], today["pilot"]["rejected"], today["staging"]["delivered"]),
+                         (5, 1, 1))
 
     def test_the_inbox_card_names_the_new_statuses_and_the_staging_would_be_outcome(self):
         self.deliver(vn(2026, 10, 19, 15))
         self.deliver(vn(2026, 10, 19, 15, 1))
         self.deliver(vn(2026, 10, 19, 15, 2), staging=1)
+        lost = self.deliver(vn(2026, 10, 19, 15, 3))
+        Path(self.inbox(lost)["path"]).unlink()
         self.batch(front(), front(shift=3), front())
         overview = zalo_overview(self.conn, datetime(2026, 10, 19, 20, tzinfo=timezone.utc))
-        by_status = {r["status"]: r for r in overview["recent"]}
-        self.assertEqual(set(by_status), {"filed", "waiting", "staging_checked"})
-        self.assertEqual(by_status["staging_checked"]["outcome_label"], "sẽ thành biểu mẫu mới")
-        self.assertEqual(by_status["waiting"]["reason"], "ca trên giấy không hợp lệ")
+        by_row = {r["id"]: r for r in overview["recent"]}
+        self.assertEqual({r["status"] for r in by_row.values()}, {"filed", "rejected", "staging_checked"})
+        self.assertEqual(by_row[3]["outcome_label"], "sẽ thành biểu mẫu mới")
+        self.assertEqual((by_row[2]["status"], by_row[2]["reason"]), ("filed", "ca trên giấy không hợp lệ"))
+        self.assertEqual((by_row[4]["status"], by_row[4]["reason"]), ("rejected", "không tìm thấy tệp ảnh"))
         self.assertEqual(overview["staging_test"]["saved"], 1)
 
 

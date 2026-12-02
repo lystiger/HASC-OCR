@@ -2,7 +2,7 @@
 from datetime import date, datetime
 import unittest
 
-from hasc.intake import (VN, WAIT_BAD_DATE, WAIT_BAD_SHIFT, WAIT_DISAGREE, Key, Wait, fingerprint, header_key,
+from hasc.intake import (VN, UNSURE_BAD_DATE, UNSURE_BAD_SHIFT, UNSURE_DISAGREE, Key, Unsure, fingerprint, header_key,
                          shift_of, shift_start)
 from hasc.worker.gate import GATE, parse_gate
 
@@ -52,11 +52,11 @@ class WrittenHeader(unittest.TestCase):
         for send in (vn(2026, 10, 19, 18, 59), vn(2026, 10, 19, 19), vn(2026, 10, 20, 6, 59)):
             with self.subTest(send=send.strftime("%d %H:%M")):
                 self.assertEqual(header_key(fields, send), Key(date(2026, 10, 19), 1, doubt=False))
-        self.assertEqual(header_key(fields, vn(2026, 10, 20, 7)), Wait(WAIT_DISAGREE))
+        self.assertEqual(header_key(fields, vn(2026, 10, 20, 7)), Unsure(UNSURE_DISAGREE))
 
     def test_written_shift_sent_before_it_starts_disagrees(self):
         self.assertEqual(header_key({"day": "19", "month": "10", "shift": "2"}, vn(2026, 10, 19, 18)),
-                         Wait(WAIT_DISAGREE))
+                         Unsure(UNSURE_DISAGREE))
 
     def test_new_years_eve_night_shift_sent_on_new_years_day_gets_the_previous_year(self):
         fields = {"day": "31", "month": "12", "year": "2027", "shift": "2"}
@@ -69,18 +69,18 @@ class WrittenHeader(unittest.TestCase):
     def test_bad_dates_and_shifts_wait_with_their_reason(self):
         send = vn(2026, 10, 19, 15)
         cases = {
-            "8 days before the send date": ({"day": "11", "month": "10", "shift": "1"}, WAIT_BAD_DATE),
-            "7 days before is still a date": ({"day": "12", "month": "10", "shift": "1"}, WAIT_DISAGREE),
-            "after the send date": ({"day": "20", "month": "10", "shift": "1"}, WAIT_BAD_DATE),
-            "impossible date": ({"day": "31", "month": "9", "shift": "1"}, WAIT_BAD_DATE),
-            "not a number": ({"day": "1g", "month": "10", "shift": "1"}, WAIT_BAD_DATE),
-            "shift 3": ({"day": "19", "month": "10", "shift": "3"}, WAIT_BAD_SHIFT),
-            "shift 3, date blank": ({"shift": "3"}, WAIT_BAD_SHIFT),
-            "disagrees with send time": ({"day": "18", "month": "10", "shift": "1"}, WAIT_DISAGREE),
+            "8 days before the send date": ({"day": "11", "month": "10", "shift": "1"}, UNSURE_BAD_DATE),
+            "7 days before is still a date": ({"day": "12", "month": "10", "shift": "1"}, UNSURE_DISAGREE),
+            "after the send date": ({"day": "20", "month": "10", "shift": "1"}, UNSURE_BAD_DATE),
+            "impossible date": ({"day": "31", "month": "9", "shift": "1"}, UNSURE_BAD_DATE),
+            "not a number": ({"day": "1g", "month": "10", "shift": "1"}, UNSURE_BAD_DATE),
+            "shift 3": ({"day": "19", "month": "10", "shift": "3"}, UNSURE_BAD_SHIFT),
+            "shift 3, date blank": ({"shift": "3"}, UNSURE_BAD_SHIFT),
+            "disagrees with send time": ({"day": "18", "month": "10", "shift": "1"}, UNSURE_DISAGREE),
         }
         for name, (fields, reason) in cases.items():
             with self.subTest(name):
-                self.assertEqual(header_key(fields, send), Wait(reason))
+                self.assertEqual(header_key(fields, send), Unsure(reason))
 
 
 class PartialHeader(unittest.TestCase):
@@ -89,11 +89,11 @@ class PartialHeader(unittest.TestCase):
                          Key(date(2026, 10, 18), 2, doubt=True))
 
     def test_written_date_only_that_disagrees_with_the_inferred_date_waits(self):
-        self.assertEqual(header_key({"day": "19", "month": "10"}, vn(2026, 10, 19, 8)), Wait(WAIT_DISAGREE))
+        self.assertEqual(header_key({"day": "19", "month": "10"}, vn(2026, 10, 19, 8)), Unsure(UNSURE_DISAGREE))
 
     def test_written_shift_only_fills_the_inferred_date_when_the_shift_agrees(self):
         self.assertEqual(header_key({"shift": "2"}, vn(2026, 10, 19, 22)), Key(date(2026, 10, 19), 2, doubt=True))
-        self.assertEqual(header_key({"shift": "1"}, vn(2026, 10, 19, 22)), Wait(WAIT_DISAGREE))
+        self.assertEqual(header_key({"shift": "1"}, vn(2026, 10, 19, 22)), Unsure(UNSURE_DISAGREE))
 
 
 class Fingerprints(unittest.TestCase):

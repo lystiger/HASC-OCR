@@ -185,7 +185,7 @@ def deliver(conn, item, photos_dir, fetch=fetch):
     # Every status a saved photo can reach: a byte-identical resend after gating is still a duplicate, never re-gated.
     same = conn.execute("""
         SELECT path FROM zalo_inbox WHERE sha256 = ? AND staging = ? AND id != ?
-          AND status IN ('delivered', 'filed', 'waiting', 'not_form', 'staging_checked')
+          AND status IN ('delivered', 'filed', 'not_form', 'rejected', 'staging_checked')
     """, (sha256, item["staging"], item["id"])).fetchone()  # a staging test photo never hides a pilot one
     if same:
         path = same["path"]

@@ -34,7 +34,7 @@ MAX_TOKENS = 3000
 DAILY_CAP = 100
 MALFORMED_LIMIT = 3
 INTERRUPTED = "interrupted"  # error text of a gate_calls row whose reply never came back; its cost is unknown
-COUNTED = ("new", "resend", "back", "waiting", "not_form", "staging_checked", "malformed", "over_cap", "error")
+COUNTED = ("new", "resend", "back", "not_form", "rejected", "staging_checked", "malformed", "over_cap", "error")
 
 
 def parse_gate(text: str | None) -> dict | None:
@@ -68,10 +68,10 @@ def run_gate_batch(conn, reader, photos_dir: Path, now: datetime, clock=None) ->
         try:
             path = intake.inbox_file(row, photos_dir)
             if path is None:
-                outcome = intake.record_wait(conn, inbox_id, intake.WAIT_NO_FILE, None, now)
+                outcome = intake.record_unfiled(conn, inbox_id, "rejected", intake.REJECT_NO_FILE, None, now)
             else:
                 if (jpeg := _gate_image(path)) is None:
-                    outcome = intake.record_wait(conn, inbox_id, intake.WAIT_BAD_IMAGE, None, now)
+                    outcome = intake.record_unfiled(conn, inbox_id, "rejected", intake.REJECT_BAD_IMAGE, None, now)
                 else:
                     dispatched = clock()  # read after the image is prepared: the dispatch leaves at this time
                     if (today := dispatched.astimezone(intake.VN).date()) != day:
@@ -139,23 +139,23 @@ def _dispatch(conn, reader, inbox_id, jpeg, stamp):
 
 def _settle(conn, row, gate, photos_dir, now):
     if gate is None:
-        return _malformed(conn, row, now)
+        return _malformed(conn, row, photos_dir, now)
     if gate["layout"] == "other":
-        return intake.record_wait(conn, row["id"], intake.NOT_FORM, gate, now, outcome="not_form")
+        return intake.record_unfiled(conn, row["id"], "not_form", intake.NOT_FORM, gate, now)
     if gate["layout"] == "back":
         return intake.file_back(conn, row["id"], gate, photos_dir, now)
     key = intake.header_key(gate, intake.send_time(row))
-    if isinstance(key, intake.Wait):
-        return intake.record_wait(conn, row["id"], key.reason, gate, now)
+    if isinstance(key, intake.Unsure):
+        return intake.file_unsure_front(conn, row["id"], key.reason, gate, photos_dir, now)
     return intake.file_front(conn, row["id"], key, gate, photos_dir, now)
 
 
-def _malformed(conn, row, now):
+def _malformed(conn, row, photos_dir, now):
     with conn:
         attempts = conn.execute("""
             UPDATE zalo_inbox SET gate_attempts = gate_attempts + 1 WHERE id = ? AND status = 'delivered'
             RETURNING gate_attempts
         """, (row["id"],)).fetchone()
     if attempts and attempts[0] >= MALFORMED_LIMIT:
-        return intake.record_wait(conn, row["id"], intake.WAIT_NO_HEADER, None, now)
+        return intake.file_unsure_front(conn, row["id"], intake.UNSURE_NO_HEADER, None, photos_dir, now)
     return "malformed"
