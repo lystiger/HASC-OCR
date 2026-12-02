@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from hasc.db import list_not_running, list_sheets
 from hasc.excel.daily_report import MACHINES, SHIFTS, UNKNOWN_MACHINE, _collect
-from hasc.intake import ALLOWED_MACHINES, is_zalo_sheet
+from hasc.intake import ALLOWED_MACHINES, is_zalo_sheet, needs_check
 from hasc.zalo.receiver import ZaloError, ZaloUncertain, call
 
 VN = timezone(timedelta(hours=7))  # Vietnam has no daylight saving
@@ -26,19 +26,20 @@ def _kg(value: float) -> str:
     return f"{round(value, 1):g}".replace(".", ",")
 
 
-def _zalo_photo_lines(conn) -> list[str]:
-    """Pilot Zalo photos still waiting for a person, and ones the gate has not reached; each only when N > 0."""
-    counts = {status: n for status, n in conn.execute(
-        "SELECT status, COUNT(*) FROM zalo_inbox WHERE staging = 0 AND status IN ('waiting', 'delivered') GROUP BY status")}
-    return [f"{counts[status]} ảnh Zalo {what}" for status, what in
-            (("waiting", "đang chờ xếp"), ("delivered", "chưa xử lý")) if counts.get(status)]
+def _zalo_photo_lines(conn, production_date: str) -> list[str]:
+    """Zalo sheets of the day whose date or shift is a guess nobody has corrected, and pilot photos the gate has not
+    reached; each only when N > 0."""
+    unsure = conn.execute(f"SELECT COUNT(*) FROM sheets s WHERE s.production_date = ? AND {needs_check('s.id')}",
+                          (production_date,)).fetchone()[0]
+    unprocessed = conn.execute("SELECT COUNT(*) FROM zalo_inbox WHERE staging = 0 AND status = 'delivered'").fetchone()[0]
+    return [f"{n} {what}" for n, what in ((unsure, "tờ Zalo cần kiểm tra ngày/ca"), (unprocessed, "ảnh Zalo chưa xử lý")) if n]
 
 
 def summary_text(conn, production_date: date) -> str:
     day = production_date.strftime("%d/%m/%Y")
     iso = production_date.isoformat()
     sheets = [s for s in list_sheets(conn, production_date=iso) if s["machine"] in MACHINES or is_zalo_sheet(s)]
-    photos = _zalo_photo_lines(conn)
+    photos = _zalo_photo_lines(conn, iso)
     if not sheets:
         return "\n".join([f"[HASC] Không có số liệu ngày {day}.", *photos])
     lines, _ = _collect(conn, iso)

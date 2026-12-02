@@ -118,15 +118,39 @@ class ZaloReport(unittest.TestCase):
             """, (f"{status}{staging}{i}", staging, status))
         self.conn.commit()
 
-    def test_summary_shows_waiting_and_unprocessed_counts_only_when_above_zero(self):
-        self.seed_zalo()
-        self.assertNotIn("ảnh Zalo", summary_text(self.conn, daily.DAY))
-        self.inbox("waiting", n=3)
+    def flag_unsure(self, sheet):
+        create_event(self.conn, None, "zalo_unsure", sheet_id=sheet, detail="ngày/ca trên giấy khác giờ gửi")
+
+    def test_summary_shows_unsure_sheet_and_unprocessed_counts_only_when_above_zero(self):
+        sheet, _ = self.seed_zalo()
+        text = summary_text(self.conn, daily.DAY)
+        self.assertNotIn("ảnh Zalo", text)
+        self.assertNotIn("cần kiểm tra", text)
+        self.flag_unsure(sheet)
+        other, _ = self.zalo_sheet(shift=2, page_no=3)
+        self.flag_unsure(other)
+        self.inbox("waiting", n=3)  # no code sets it any more: it is not counted
         self.inbox("delivered", n=2)
-        self.inbox("waiting", staging=1, n=5)
+        self.inbox("delivered", staging=1, n=5)
         self.inbox("filed", n=4)
         lines = summary_text(self.conn, daily.DAY).splitlines()
-        self.assertEqual(lines[-2:], ["3 ảnh Zalo đang chờ xếp", "2 ảnh Zalo chưa xử lý"])
+        self.assertEqual(lines[-2:], ["2 tờ Zalo cần kiểm tra ngày/ca", "2 ảnh Zalo chưa xử lý"])
+        self.assertNotIn("chờ xếp", "\n".join(lines))
+
+    def test_a_moved_sheet_and_a_sheet_of_another_day_are_not_counted_as_unsure(self):
+        moved, _ = self.seed_zalo()
+        self.flag_unsure(moved)
+        user = create_user(self.conn, "office", hash_password("pw-office-1"), "employee")
+        create_event(self.conn, user, "sheet_moved", sheet_id=moved, old_value="a", new_value="b")
+        again, _ = self.zalo_sheet(shift=2, page_no=3)
+        self.flag_unsure(again)
+        create_event(self.conn, user, "sheet_moved", sheet_id=again)
+        self.flag_unsure(again)  # flagged again after its move: counts
+        text = summary_text(self.conn, daily.DAY)
+        self.assertIn("1 tờ Zalo cần kiểm tra ngày/ca", text.splitlines())
+        self.conn.execute("UPDATE sheets SET production_date = '2026-11-30' WHERE id = ?", (again,))
+        self.conn.commit()
+        self.assertNotIn("cần kiểm tra", summary_text(self.conn, daily.DAY))
 
     def test_the_counts_show_on_a_day_with_no_data(self):
         self.assertEqual(summary_text(self.conn, daily.DAY), "[HASC] Không có số liệu ngày 01/12/2026.")
