@@ -24,6 +24,7 @@ from pathlib import Path
 
 from hasc.db.queries import now_iso
 from hasc.intake import MAX_FILE_SIZE, is_valid_image, save_photo_file
+from hasc.zalo.join import is_approved_sender, touch_sender_photo, try_join
 
 API = "https://bot-api.zaloplatforms.com/bot{token}/{method}"
 POLL_TIMEOUT = 30  # seconds Zalo holds an empty getUpdates
@@ -102,19 +103,27 @@ def mask(value):
     return f"…{value[-5:]}" if value else "?"
 
 
-def store_event(conn, event, sources, show_ids=False):
-    """Keep an image event from an allowed source. Returns 'new', 'redelivered' or 'ignored'.
+def store_event(conn, event, sources, show_ids=False, call=None, token=None, limiter=None):
+    """Keep an image event from an allowed source, or approve a private sender with the join code.
 
+    Returns 'new', 'redelivered', 'joined' or 'ignored'.
     Only the event name, chat, sender, message id, time and whether the caption held /capture are
-    read. The caption and any chat text are not stored.
+    read. Captions and chat text are never stored or logged.
     """
     message = event.get("message") or {}
     chat = message.get("chat") or {}
-    sender = message.get("from") or {}
+    sender = message.get("from")
+    sender = sender if isinstance(sender, dict) else {}
     chat_id = str(chat.get("id") or "")
     chat_type = chat.get("chat_type")
     source_id = chat_id if chat_type == "GROUP" else str(sender.get("id") or "")
+    if event.get("event_name") == "message.text.received" and chat_type == "PRIVATE" and source_id:
+        if try_join(conn, event, sources, call=call, token=token, limiter=limiter) == "joined":
+            print(f"Joined: PRIVATE sender {mask(source_id)}", flush=True)
+            return "joined"
     staging = sources.get((chat_type, source_id)) if source_id else None
+    if staging is None and chat_type == "PRIVATE" and source_id and is_approved_sender(conn, source_id):
+        staging = 0
     message_id = str(message.get("message_id") or "")
     if event.get("event_name") != "message.image.received" or staging is None or not message_id:
         # Metadata only, so a staging test shows why an event was dropped: no text, name or URL.
@@ -127,6 +136,7 @@ def store_event(conn, event, sources, show_ids=False):
             conn.execute("UPDATE zalo_receiver SET ignored_events = ignored_events + 1 WHERE id = 1")
         return "ignored"
     sent_at = message.get("date")
+    received_at = now_iso()
     with conn:
         cursor = conn.execute("""
             INSERT INTO zalo_inbox (chat_id, chat_type, message_id, sender_id, sender_name, staging, command,
@@ -135,12 +145,16 @@ def store_event(conn, event, sources, show_ids=False):
             ON CONFLICT (chat_id, message_id) DO NOTHING
         """, (chat_id, chat_type, message_id, str(sender.get("id") or "") or None, sender.get("display_name"),
               staging, int("/capture" in str(message.get("caption") or "").lower()),
-              _ms_to_iso(sent_at), now_iso(), message.get("photo_url")))
+              _ms_to_iso(sent_at), received_at, message.get("photo_url")))
         if cursor.rowcount:
-            return "new"
-        conn.execute("UPDATE zalo_inbox SET redeliveries = redeliveries + 1 WHERE chat_id = ? AND message_id = ?",
-                     (chat_id, message_id))
-    return "redelivered"
+            outcome = "new"
+        else:
+            conn.execute("UPDATE zalo_inbox SET redeliveries = redeliveries + 1 WHERE chat_id = ? AND message_id = ?",
+                         (chat_id, message_id))
+            outcome = "redelivered"
+    if chat_type == "PRIVATE" and staging == 0 and source_id:
+        touch_sender_photo(conn, source_id, sender.get("display_name"), received_at)
+    return outcome
 
 
 def _ms_to_iso(ms):
@@ -222,12 +236,12 @@ def beat(conn, error=None, started=False, ok=True):
             conn.execute("UPDATE zalo_receiver SET heartbeat_at = ? WHERE id = 1", (now,))
 
 
-def poll_once(conn, token, sources, photos_dir, call=call, fetch=fetch, show_ids=False):
+def poll_once(conn, token, sources, photos_dir, call=call, fetch=fetch, show_ids=False, limiter=None):
     """One long poll: keep the events, then download what is waiting. Raises ZaloError on API failure."""
     dropped = False
     for event in events_of(call(token, "getUpdates", {"timeout": str(POLL_TIMEOUT)})):
         try:
-            store_event(conn, event, sources, show_ids)
+            store_event(conn, event, sources, show_ids, call=call, token=token, limiter=limiter)
         except Exception as error:  # one odd event must not lose the rest of the batch
             dropped = True
             try:

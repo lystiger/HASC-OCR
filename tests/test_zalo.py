@@ -121,6 +121,8 @@ class TestReceiver(ZaloTestCase):
         with self.assertRaises(SystemExit):  # staging photos must never count as pilot
             settings_from_env(env)
         env.write_text(f"ZALO_BOT_TOKEN={TOKEN}\n", encoding="utf-8")
+        self.assertEqual(settings_from_env(env), (TOKEN, {}, None))
+        env.write_text("ZALO_STAGING_SENDER_IDS=u-1\n", encoding="utf-8")
         with self.assertRaises(SystemExit) as stop:
             settings_from_env(env)
         self.assertNotIn(TOKEN, str(stop.exception.code))
@@ -275,12 +277,14 @@ class TestReceiver(ZaloTestCase):
         self.assertEqual(methods, ["getMe", "getWebhookInfo", "getUpdates"])
         self.assertEqual(self.inbox()[0]["status"], "delivered")
         files = {p.name: p.read_text(encoding="utf-8") for p in Path(receiver.__file__).parent.glob("*.py")}
-        summary = files.pop("summary.py")  # the daily summary is the bot's only send (P151)
+        summary = files.pop("summary.py")  # the daily summary (P151)
+        join_mod = files.pop("join.py")  # single confirmation on valid factory join code (Decision 007)
         source = "".join(files.values())
         for send in ("sendMessage", "sendPhoto", "sendSticker", "sendVoice", "sendChatAction", "deleteWebhook"):
             self.assertNotIn(send, source)
             if send != "sendMessage":
                 self.assertNotIn(send, summary)
+                self.assertNotIn(send, join_mod)
 
     def test_a_cp1252_console_cannot_crash_the_receiver_while_it_reports_an_error(self):
         # The office PC may print to a cp1252 console or file: a Vietnamese error must not raise there.

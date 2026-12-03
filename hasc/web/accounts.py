@@ -34,6 +34,7 @@ USER_REFERENCES = (
     ("photos", "invalid_by"),
     ("not_running", "marked_by"),
     ("app_settings", "updated_by"),
+    ("zalo_senders", "revoked_by"),
 )
 
 ROLE_LABELS: dict[str, str] = {

@@ -16,10 +16,12 @@
   {% if saved %}
   <div class="alert alert--success" role="status" data-toast="success">Đã lưu ngân sách.</div>
   {% endif %}
-
-  <div id="ai-stats" hx-get="/ai/partial" hx-trigger="every 10s" hx-swap="innerHTML">
-    {% include "ai_stats_partial.html" %}
-  </div>
+  {% if zalo_done %}
+  <div class="alert alert--success" role="status" data-toast="success" data-toast-only>{{ zalo_done }}</div>
+  {% endif %}
+  {% if zalo_error %}
+  <div class="alert alert--error" role="alert" data-toast="error">{{ zalo_error }}</div>
+  {% endif %}
 
   <section class="card">
     <h2 class="card__title">Ngân sách AI hằng tháng</h2>
@@ -42,5 +44,110 @@
     <p>Ngân sách: <strong class="num">{{ settings.budget_vnd|vnd if settings.budget_vnd else "không giới hạn" }}</strong> · Tỷ giá <span class="num">{{ settings.rate|vnd }}</span>/USD. Quản trị viên đặt ngân sách.</p>
     {% endif %}
   </section>
+
+  <div id="ai-stats" hx-get="/ai/partial" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include "ai_stats_partial.html" %}
+  </div>
+
+  {# Last child of the Zalo Bot section: outside #ai-stats so its 10 s refresh never wipes the forms. #}
+  {% if user.role == 'admin' and zalo_admin is not none %}
+  <section class="card zalo-admin-card" id="zalo-senders">
+    <div class="zalo-card-head">
+      <div class="zalo-card-head__title">
+        <h2 class="card__title">Người gửi Zalo &amp; mã tham gia</h2>
+        {% if zalo_admin.join_code %}
+        <span class="badge badge--ok">Đang bật</span>
+        {% else %}
+        <span class="badge badge--off">Đang tắt</span>
+        {% endif %}
+      </div>
+      <a href="/ai/zalo/qr-poster" target="_blank" rel="noopener" class="btn btn--secondary btn--small zalo-print-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 6 2 18 2 18 9"></polyline>
+          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+          <rect x="6" y="14" width="12" height="8"></rect>
+        </svg>
+        In mã QR
+      </a>
+    </div>
+
+    <p class="muted zalo-card-sub">
+      Công nhân quét mã QR của bot và nhắn mã tham gia <strong>1 lần</strong> để kích hoạt vĩnh viễn (không mất quyền khi đổi hoặc tắt mã).
+    </p>
+
+    <form method="post" action="/ai/zalo/join-code" class="form-row zalo-join-form" data-loading="Đang lưu...">
+      <div class="form-field">
+        <label for="zalo-join-code">Mã tham gia <span class="muted">(4–32 ký tự: a-z, 0-9, -, _)</span></label>
+        <input type="text" id="zalo-join-code" class="zalo-code-input" name="join_code" value="{{ zalo_admin.join_code }}" placeholder="VD: HASC2026" maxlength="32" autocomplete="off" />
+      </div>
+      <div class="zalo-join-actions">
+        <button type="submit" name="action" value="save" class="btn">Lưu mã</button>
+        {% if zalo_admin.join_code %}
+        <button type="submit" name="action" value="clear" class="btn btn--secondary">Tắt mã</button>
+        {% endif %}
+      </div>
+    </form>
+
+    <details class="zalo-qr-setup"{% if not zalo_admin.has_qr_image %} open{% endif %}>
+      <summary>
+        {% if zalo_admin.has_qr_image %}
+        Ảnh mã QR bot: đã tải lên · <span class="zalo-qr-setup__link">Đổi ảnh QR</span>
+        {% else %}
+        Chưa có ảnh mã QR bot — tải lên để in poster
+        {% endif %}
+      </summary>
+      <div class="zalo-qr-setup__body">
+        {% if zalo_admin.has_qr_image %}
+        <img src="/ai/zalo/qr-image" alt="Mã QR bot Zalo" class="zalo-qr-thumb" width="60" height="60" />
+        {% endif %}
+        <form method="post" action="/ai/zalo/qr-image" enctype="multipart/form-data" class="zalo-qr-form" data-loading="Đang lưu ảnh QR...">
+          <label for="zalo-qr-file" class="muted">Tải ảnh mã QR từ Zalo (PNG, JPG hoặc WEBP, tối đa 5 MB)</label>
+          <div class="correction-form__row">
+            <input type="file" id="zalo-qr-file" name="qr_image" accept="image/png,image/jpeg,image/webp" class="file-input" required />
+            <button type="submit" class="btn btn--small btn--secondary">{{ "Đổi ảnh QR" if zalo_admin.has_qr_image else "Lưu ảnh QR" }}</button>
+          </div>
+        </form>
+      </div>
+    </details>
+
+    <div class="zalo-senders-list">
+      <h3 class="zalo-senders-list__title">Người gửi đã kích hoạt (<span class="num">{{ zalo_admin.senders|length }}</span>)</h3>
+      {% if zalo_admin.senders %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Tên Zalo</th><th>Mã</th><th>Trạng thái</th><th>Kích hoạt lúc</th><th>Ảnh gần nhất</th><th></th></tr></thead>
+          <tbody>
+            {% for s in zalo_admin.senders %}
+            <tr>
+              <td>{{ s.display_name }}</td>
+              <td class="num muted">{{ s.masked_id }}</td>
+              <td>
+                {% if s.active %}<span class="badge badge--ok">Đang hoạt động</span>
+                {% else %}<span class="badge badge--off">Đã gỡ</span>{% endif %}
+              </td>
+              <td class="num">{{ s.joined_at|vntime }}</td>
+              <td class="num">{{ s.last_photo_at|vntime if s.last_photo_at else "—" }}</td>
+              <td class="zalo-senders-list__action">
+                {% if s.active %}
+                <form method="post" action="/ai/zalo/senders/{{ s.id }}/revoke" data-loading="Đang gỡ quyền...">
+                  <button type="submit" class="btn btn--small btn--secondary">Gỡ quyền</button>
+                </form>
+                {% else %}
+                <form method="post" action="/ai/zalo/senders/{{ s.id }}/restore" data-loading="Đang khôi phục...">
+                  <button type="submit" class="btn btn--small">Khôi phục</button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="muted" style="margin-bottom: 0;">Chưa có người gửi nào kích hoạt qua mã tham gia. Các mã trong <code>zalo.env</code> vẫn hoạt động song song.</p>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}
