@@ -38,7 +38,7 @@ $Db = Join-Path $Data "hasc.db"
 $Py = Join-Path $InstallDir "python\python.exe"
 $Code = Join-Path $InstallDir "HASC-OCR"
 $Nssm = Join-Path $InstallDir "bin\nssm.exe"
-$ToolFiles = @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "update.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt")
+$ToolFiles = @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "update.cmd", "fix.cmd", "downgrade.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt")
 
 function Set-Folder([string]$Path, [string]$HascRights) {
     if (-not (Test-Path $Path)) { New-Item -ItemType Directory -Path $Path | Out-Null }
@@ -363,6 +363,8 @@ function Install-Hasc {
             Set-Content (Join-Path $dir "HASC website.url") -Encoding ASCII -Value @("[InternetShortcut]", "URL=$WebsiteUrl")
             New-Shortcut (Join-Path $dir "HASC update.lnk") (Join-Path $Tools "update.cmd") "Update HASC to the latest release"
         }
+        New-Shortcut (Join-Path $menu "HASC fix.lnk") (Join-Path $Tools "fix.cmd") "Reinstall the installed HASC version, after an update that stopped half-way"
+        New-Shortcut (Join-Path $menu "HASC downgrade.lnk") (Join-Path $Tools "downgrade.cmd") "Install another HASC version, an older one too"
         New-Shortcut (Join-Path $menu "HASC delete.lnk") (Join-Path $Tools "delete.cmd") "Remove HASC from this PC"
     }
 
