@@ -23,10 +23,6 @@
   <div class="alert alert--error" role="alert" data-toast="error">{{ zalo_error }}</div>
   {% endif %}
 
-  <div id="ai-stats" hx-get="/ai/partial" hx-trigger="every 10s" hx-swap="innerHTML">
-    {% include "ai_stats_partial.html" %}
-  </div>
-
   <section class="card">
     <h2 class="card__title">Ngân sách AI hằng tháng</h2>
     {% if user.role == 'admin' %}
@@ -49,6 +45,11 @@
     {% endif %}
   </section>
 
+  <div id="ai-stats" hx-get="/ai/partial" hx-trigger="every 10s" hx-swap="innerHTML">
+    {% include "ai_stats_partial.html" %}
+  </div>
+
+  {# Last child of the Zalo Bot section: outside #ai-stats so its 10 s refresh never wipes the forms. #}
   {% if user.role == 'admin' and zalo_admin is not none %}
   <section class="card zalo-admin-card" id="zalo-senders">
     <div class="zalo-card-head">

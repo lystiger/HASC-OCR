@@ -13,6 +13,7 @@ import io
 import re
 import sqlite3
 import time
+from datetime import datetime, timezone
 
 from PIL import Image, ImageOps
 
@@ -28,7 +29,17 @@ WRONG_WINDOW_SECONDS = 3600
 
 
 def mask_id(value: str | None) -> str:
-    return f"…{value[-5:]}" if value else "?"
+    if not value:
+        return "?"
+    # Short IDs would show in full, so they show nothing.
+    return f"…{value[-5:]}" if len(value) >= 10 else "…"
+
+
+def _event_time(ms) -> datetime | None:
+    try:
+        return datetime.fromtimestamp(int(ms) / 1000, timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 class WrongCodeLimiter:
@@ -247,13 +258,15 @@ def try_join(conn: sqlite3.Connection, event: dict, sources: dict, call=None, to
              limiter: WrongCodeLimiter | None = None) -> str:
     """Check one PRIVATE text event against the active join code.
 
-    Returns 'joined' | 'staging' | 'already_approved' | 'off' | 'rate_limited' | 'wrong'.
+    Returns 'joined' | 'staging' | 'already_approved' | 'stale' | 'off' | 'rate_limited' | 'wrong'.
     """
-    message = event.get("message") or {}
-    chat = message.get("chat") or {}
-    sender = message.get("from") or {}
+    message = event.get("message")
+    message = message if isinstance(message, dict) else {}
+    chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
+    sender = message.get("from") if isinstance(message.get("from"), dict) else {}
     sender_id = str(sender.get("id") or "")
-    chat_id = str(chat.get("id") or "")
+    # A private chat's id is the sender's own id, so a missing chat.id falls back to it.
+    chat_id = str(chat.get("id") or sender_id)
     if not sender_id:
         return "wrong"
     if sources.get(("PRIVATE", sender_id)) == 1:
@@ -270,6 +283,18 @@ def try_join(conn: sqlite3.Connection, event: dict, sources: dict, call=None, to
         if limiter is not None:
             limiter.record_wrong(sender_id)
         return "wrong"
+    revoked = conn.execute(
+        "SELECT revoked_at FROM zalo_senders WHERE sender_id = ? AND active = 0", (sender_id,)
+    ).fetchone()
+    if revoked and revoked["revoked_at"]:
+        # A redelivered join message must not undo a revocation; only a later one may.
+        sent = _event_time(message.get("date"))
+        try:
+            stale = sent is None or sent <= datetime.fromisoformat(revoked["revoked_at"])
+        except ValueError:
+            stale = True
+        if stale:
+            return "stale"
     display_name = str(sender.get("display_name") or "").strip() or None
     now_str = now_iso()
     with conn:

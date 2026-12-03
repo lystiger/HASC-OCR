@@ -33,15 +33,16 @@ TOKEN = "123456:fake-token"
 STAGING_USER = "u-staging-99999"
 NEW_WORKER = "u-worker-88881"
 OTHER_WORKER = "u-worker-88882"
+FUTURE_MS = 4102444800000  # 2100-01-01, always after a revoke made now
 SIGNED = "https://zalo.example/p.jpg?sig=secret"
 
 
-def text_event(sender_id, text, mid="t1", chat_type="PRIVATE", name="Công nhân A"):
+def text_event(sender_id, text, mid="t1", chat_type="PRIVATE", name="Công nhân A", date=1762850000000):
     return {
         "event_name": "message.text.received",
         "message": {
             "message_id": mid,
-            "date": 1762850000000,
+            "date": date,
             "from": {"id": sender_id, "display_name": name, "is_bot": False},
             "chat": {"id": sender_id if chat_type == "PRIVATE" else "g-1", "chat_type": chat_type},
             "text": text,
@@ -154,8 +155,59 @@ class TestZaloQrJoin(unittest.TestCase):
 
         # Revoke again -> re-sending current join code re-activates cleanly
         admin.post(f"/ai/zalo/senders/{row_id}/revoke", follow_redirects=False)
-        self.assertEqual(store_event(self.conn, text_event(NEW_WORKER, "HASC2026", mid="t-rejoin"), {}), "joined")
+        self.assertEqual(store_event(self.conn, text_event(NEW_WORKER, "HASC2026", mid="t-rejoin", date=FUTURE_MS), {}), "joined")
         self.assertTrue(is_approved_sender(self.conn, NEW_WORKER))
+
+    def test_replayed_join_after_revoke_stays_revoked_and_silent(self):
+        set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
+        sent = []
+        kw = dict(call=lambda *a: sent.append(a), token=TOKEN)
+        old = text_event(NEW_WORKER, "HASC2026", mid="t1")
+        self.assertEqual(store_event(self.conn, old, {}, **kw), "joined")
+        row_id = self.conn.execute("SELECT id FROM zalo_senders WHERE sender_id = ?", (NEW_WORKER,)).fetchone()["id"]
+        self.client("admin_u").post(f"/ai/zalo/senders/{row_id}/revoke", follow_redirects=False)
+        sent.clear()
+        self.assertEqual(store_event(self.conn, old, {}, **kw), "ignored")
+        undated = text_event(NEW_WORKER, "HASC2026", mid="t1")
+        undated["message"].pop("date")
+        self.assertEqual(store_event(self.conn, undated, {}, **kw), "ignored")
+        self.assertFalse(is_approved_sender(self.conn, NEW_WORKER))
+        self.assertEqual(sent, [])
+        fresh = text_event(NEW_WORKER, "HASC2026", mid="t2", date=FUTURE_MS)
+        self.assertEqual(store_event(self.conn, fresh, {}, **kw), "joined")
+        self.assertEqual(len(sent), 1)
+
+    def test_short_sender_ids_are_never_shown_in_full(self):
+        from hasc.zalo.join import mask_id
+        self.assertEqual(mask_id("12345"), "…")
+        self.assertEqual(mask_id("u-worker-88881"), "…88881")
+        set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
+        store_event(self.conn, text_event("12345", "HASC2026"), {})
+        html = self.client("admin_u").get("/ai").text
+        self.assertIn("zalo-senders", html)
+        self.assertNotIn("…12345", html)
+
+    def test_join_reply_target_and_malformed_events(self):
+        set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
+        sent = []
+        kw = dict(call=lambda *a: sent.append(a), token=TOKEN)
+        no_chat = text_event(NEW_WORKER, "HASC2026")
+        del no_chat["message"]["chat"]["id"]
+        self.assertEqual(store_event(self.conn, no_chat, {}, **kw), "joined")
+        self.assertEqual(sent[0][2]["chat_id"], NEW_WORKER)
+        bad_from = text_event(OTHER_WORKER, "HASC2026")
+        bad_from["message"]["from"] = "oops"
+        self.assertEqual(store_event(self.conn, bad_from, {}, **kw), "ignored")
+        no_id = text_event(OTHER_WORKER, "HASC2026")
+        del no_id["message"]["from"]["id"]
+        self.assertEqual(store_event(self.conn, no_id, {}, **kw), "ignored")
+        self.assertEqual(len(sent), 1)
+        self.assertFalse(is_approved_sender(self.conn, OTHER_WORKER))
+
+    def test_sender_card_sits_inside_zalo_section_after_budget(self):
+        html = self.client("admin_u").get("/ai").text
+        self.assertLess(html.index("Ngân sách AI hằng tháng"), html.index(">Zalo Bot<"))
+        self.assertLess(html.index(">Zalo Bot<"), html.index("Người gửi Zalo &amp; mã tham gia"))
 
     def test_criterion_04_staging_sender_stays_staging_even_if_sending_join_code(self):
         set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")

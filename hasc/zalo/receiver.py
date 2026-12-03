@@ -112,7 +112,8 @@ def store_event(conn, event, sources, show_ids=False, call=None, token=None, lim
     """
     message = event.get("message") or {}
     chat = message.get("chat") or {}
-    sender = message.get("from") or {}
+    sender = message.get("from")
+    sender = sender if isinstance(sender, dict) else {}
     chat_id = str(chat.get("id") or "")
     chat_type = chat.get("chat_type")
     source_id = chat_id if chat_type == "GROUP" else str(sender.get("id") or "")
