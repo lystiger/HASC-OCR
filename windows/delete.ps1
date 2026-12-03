@@ -125,6 +125,7 @@ function Remove-Hasc {
         Step "Removing the Windows account '$Account' and its profile"
         $sid = Get-AccountSid $Account
         Set-ServiceLogonRight $sid -Remove
+        Set-ServiceLogonRight $sid -Remove -Right SeBatchLogonRight
         # The profile holds hasc's encryption key. Windows can keep it loaded for a while after the
         # services stop, so if it is still in use, it is removed at the next start instead.
         $removed = $false

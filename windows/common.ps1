@@ -254,6 +254,7 @@ function Get-HascCredential {
 
 function Invoke-AsHasc([string]$Command, [string]$WorkingDirectory, [switch]$Visible) {
     # Runs a command as hasc with its profile loaded, so EFS uses hasc's key.
+    if ($env:SSH_CONNECTION) { Invoke-AsHascTask $Command $WorkingDirectory; return }
     $style = "Hidden"
     if ($Visible) { $style = "Normal" }
     if (-not $WorkingDirectory -or -not (Test-Path $WorkingDirectory)) { $WorkingDirectory = $env:SystemRoot }
@@ -262,31 +263,58 @@ function Invoke-AsHasc([string]$Command, [string]$WorkingDirectory, [switch]$Vis
     if ($p.ExitCode -ne 0) { throw "As ${Account}: '$Command' failed with exit code $($p.ExitCode)" }
 }
 
-function Test-HascPassword {
-    try { Invoke-AsHasc "exit 0" }
-    catch { $script:HascPassword = $null; throw "That is not the password of '$Account'. Nothing was changed." }
+function Invoke-AsHascTask([string]$Command, [string]$WorkingDirectory) {
+    # Over SSH there is no desktop, so a process started with -Credential dies at once (0xC0000142).
+    # A one-off scheduled task runs as hasc instead: Task Scheduler logs it on with the password and
+    # loads its profile. The task is deleted afterwards, and Windows keeps no copy of the password.
+    if (-not $WorkingDirectory -or -not (Test-Path $WorkingDirectory)) { $WorkingDirectory = $env:SystemRoot }
+    $plain = (Get-HascCredential).GetNetworkCredential().Password
+    # A task logged on with a password needs "Log on as a batch job".
+    Set-ServiceLogonRight (Get-AccountSid $Account) -Right SeBatchLogonRight
+    $name = "HASC as $Account " + [guid]::NewGuid().ToString("N").Substring(0, 8)
+    $action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument "/c $Command" -WorkingDirectory $WorkingDirectory
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+    try {
+        Register-ScheduledTask -TaskName $name -Action $action -Settings $settings -User $Account -Password $plain -RunLevel Limited | Out-Null
+        Start-ScheduledTask -TaskName $name
+        # 267011: has not run yet; 267009: running.
+        $deadline = (Get-Date).AddMinutes(65)
+        do {
+            Start-Sleep -Milliseconds 500
+            $state = (Get-ScheduledTask -TaskName $name).State
+            $code = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+        } while ((($state -in @("Queued", "Running")) -or ($code -in @(267009, 267011))) -and (Get-Date) -lt $deadline)
+    } finally {
+        Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+    }
+    if ($code -ne 0) { throw "As ${Account}: '$Command' failed with exit code $code" }
 }
 
-function Set-ServiceLogonRight([string]$Sid, [switch]$Remove) {
+function Test-HascPassword {
+    try { Invoke-AsHasc "exit 0" }
+    catch { $script:HascPassword = $null; throw "That is not the password of '$Account', or it could not be checked ($($_.Exception.Message)). Nothing was changed." }
+}
+
+function Set-ServiceLogonRight([string]$Sid, [switch]$Remove, [string]$Right = "SeServiceLogonRight") {
     $cfg = Join-Path $env:TEMP "hasc-rights.inf"
     $sdb = Join-Path $env:TEMP "hasc-rights.sdb"
     try {
         Invoke-Native secedit.exe @("/export", "/cfg", $cfg, "/areas", "USER_RIGHTS", "/quiet")
         $lines = Get-Content $cfg
-        $line = $lines | Where-Object { $_ -like "SeServiceLogonRight*" }
+        $line = $lines | Where-Object { $_ -like "$Right*" }
         $pattern = "\*" + [regex]::Escape($Sid) + "(,|\s*$)"
         $has = $line -and ($line -match $pattern)
         if ($Remove) {
             if (-not $has) { return }
             $lines = $lines | ForEach-Object {
-                if ($_ -like "SeServiceLogonRight*") { ($_ -replace (",?\*" + [regex]::Escape($Sid) + "(?=,|\s*$)"), "") -replace "= ,", "= " } else { $_ }
+                if ($_ -like "$Right*") { ($_ -replace (",?\*" + [regex]::Escape($Sid) + "(?=,|\s*$)"), "") -replace "= ,", "= " } else { $_ }
             }
         } else {
             if ($has) { return }
             if ($line) {
-                $lines = $lines | ForEach-Object { if ($_ -like "SeServiceLogonRight*") { "$_,*$Sid" } else { $_ } }
+                $lines = $lines | ForEach-Object { if ($_ -like "$Right*") { "$_,*$Sid" } else { $_ } }
             } else {
-                $lines = $lines | ForEach-Object { $_; if ($_ -eq "[Privilege Rights]") { "SeServiceLogonRight = *$Sid" } }
+                $lines = $lines | ForEach-Object { $_; if ($_ -eq "[Privilege Rights]") { "$Right = *$Sid" } }
             }
         }
         Set-Content $cfg $lines -Encoding Unicode
