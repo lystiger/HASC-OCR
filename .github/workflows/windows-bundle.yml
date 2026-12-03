@@ -60,8 +60,17 @@ jobs:
           function Run([scriptblock]$block) { & $block; if ($LASTEXITCODE) { throw "exit code $LASTEXITCODE" } }
           [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
           function Login([string]$pass) {
-            $r = Invoke-WebRequest "https://127.0.0.1/api/login" -Method Post -UseBasicParsing -SessionVariable s `
-              -ContentType "application/json" -Body ('{"username": "admin", "password": "' + $pass + '"}')
+            # Retried: right after an install the website can close the first connection while it starts.
+            for ($i = 1; ; $i++) {
+              try {
+                $r = Invoke-WebRequest "https://127.0.0.1/api/login" -Method Post -UseBasicParsing -SessionVariable s `
+                  -ContentType "application/json" -Body ('{"username": "admin", "password": "' + $pass + '"}')
+                break
+              } catch [Net.WebException] {
+                if ($_.Exception.Response -or $i -ge 5) { throw }
+                Start-Sleep -Seconds 3
+              }
+            }
             $script:web = $s
             return $r.StatusCode
           }
@@ -228,6 +237,25 @@ jobs:
             -KnownNames "$env:RUNNER_TEMP\known_names.json" -ImportDb C:\hasc-keep\hasc.db -ImportPhotos C:\hasc-keep\photos -Subnet "10.0.0.0/8" }
           Check "kept admin password works after reinstall" ((Login "ci-admin-pass-2") -eq 200)
           CheckHttps "reinstall from kept data"
+
+          # 4b. fix.cmd and downgrade.cmd (update.ps1 -Repair, -Choose) with the real GitHub releases.
+          Check "fix.cmd and downgrade.cmd installed" ((Test-Path C:\HASC\tools\fix.cmd) -and (Test-Path C:\HASC\tools\downgrade.cmd))
+          Run { & C:\HASC\tools\update.ps1 -NonInteractive -Version v1.4.3 -Token $env:GH_TOKEN -HascPassword $pw2 }
+          Check "update.ps1 -Version installed v1.4.3 ($(Get-Content C:\HASC\VERSION.txt))" ((Get-Content C:\HASC\VERSION.txt) -eq "v1.4.3")
+          Check "admin logs in on v1.4.3" ((Login "ci-admin-pass-2") -eq 200)
+          # An update the antivirus stopped half-way: the services were removed and not made again.
+          foreach ($svc in @("hasc-web", "hasc-worker", "hasc-redirect", "hasc-zalo")) {
+            if (Get-Service $svc -ErrorAction SilentlyContinue) { Stop-Service $svc -Force; sc.exe delete $svc | Out-Null }
+          }
+          Check "website down before the repair" (-not (Get-Service hasc-web -ErrorAction SilentlyContinue))
+          Run { & C:\HASC\tools\update.ps1 -NonInteractive -Repair -Token $env:GH_TOKEN -HascPassword $pw2 }
+          Check "repair kept v1.4.3 ($(Get-Content C:\HASC\VERSION.txt))" ((Get-Content C:\HASC\VERSION.txt) -eq "v1.4.3")
+          Check "repair made the services again" ([bool](Get-Service hasc-web -ErrorAction SilentlyContinue))
+          Check "admin logs in after the repair" ((Login "ci-admin-pass-2") -eq 200)
+          # -Choose without windows takes its default: the release before the installed one.
+          Run { & C:\HASC\tools\update.ps1 -NonInteractive -Choose -Token $env:GH_TOKEN -HascPassword $pw2 }
+          Check "downgrade installed v1.4.2 ($(Get-Content C:\HASC\VERSION.txt))" ((Get-Content C:\HASC\VERSION.txt) -eq "v1.4.2")
+          Check "admin logs in after the downgrade" ((Login "ci-admin-pass-2") -eq 200)
 
           # 5. Delete and erase the data.
           Run { & C:\HASC\tools\delete.ps1 -NonInteractive -EraseData }

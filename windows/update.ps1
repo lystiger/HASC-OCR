@@ -1,5 +1,6 @@
 # Updates HASC to the latest GitHub release: double-click update.cmd (in C:\HASC\tools, or the
-# "HASC update" shortcut). It downloads the release's Windows bundle and runs that bundle's installer,
+# "HASC update" shortcut). fix.cmd (-Repair) reinstalls the installed version, for a half-done update;
+# downgrade.cmd (-Choose) asks which release to install, older ones included. It downloads the release's Windows bundle and runs that bundle's installer,
 # which keeps the data and settings. The repository is public, so no token is needed; a token saved
 # earlier (encrypted to this Windows user) or given with -Token is still sent.
 param(
@@ -8,6 +9,9 @@ param(
     [string]$Token = "",
     [string]$ZipPath = "",
     [System.Security.SecureString]$HascPassword,
+    [string]$Version = "",
+    [switch]$Choose,
+    [switch]$Repair,
     [switch]$CheckOnly,
     [switch]$Force,
     [switch]$NonInteractive
@@ -70,17 +74,48 @@ function Update-Hasc {
     New-Item -ItemType Directory -Path $work | Out-Null
 
     if (-not $ZipPath) {
-        Step "Asking GitHub for the latest release"
-        $release = Invoke-GitHub "https://api.github.com/repos/$Repo/releases/latest" "application/vnd.github+json" "" (Get-Token) @($TokenFile, $CheckTokenFile) | ConvertFrom-Json
+        $api = "https://api.github.com/repos/$Repo/releases"
+        if ($Repair) {
+            # A release tag in VERSION.txt is reinstalled; anything else (missing, a dev build) gets the latest.
+            if ($installed -match "^v\d") { $Version = $installed }
+        }
+        if ($Choose) {
+            Step "Asking GitHub for the releases"
+            $all = @(Invoke-GitHub "$api`?per_page=15" "application/vnd.github+json" "" (Get-Token) @($TokenFile, $CheckTokenFile) | ConvertFrom-Json |
+                Where-Object { $_.assets | Where-Object { $_.name -like "hasc-*-win64.zip" } })
+            if ($all.Count -eq 0) { throw "GitHub lists no release with a Windows bundle." }
+            $tags = @($all | ForEach-Object { $_.tag_name })
+            # The default is the release before the installed one: the usual reason to go back.
+            $at = [array]::IndexOf($tags, $installed)
+            $default = if ($at -ge 0 -and $at + 1 -lt $tags.Count) { $tags[$at + 1] } else { $tags[0] }
+            $Version = (Read-Text "Installed: $installed`n`nWhich version should be installed? Newest first:`n$($tags -join ', ')" $default).Trim()
+            if ($Version -notin $tags) { throw "$Version is not one of the listed releases. Nothing was changed." }
+        }
+        if ($Version) {
+            Step "Asking GitHub for release $Version"
+            try { $release = Invoke-GitHub "$api/tags/$Version" "application/vnd.github+json" "" (Get-Token) @($TokenFile, $CheckTokenFile) | ConvertFrom-Json }
+            catch { throw "GitHub has no release $Version ($($_.Exception.Message)). Nothing was changed." }
+        } else {
+            Step "Asking GitHub for the latest release"
+            $release = Invoke-GitHub "$api/latest" "application/vnd.github+json" "" (Get-Token) @($TokenFile, $CheckTokenFile) | ConvertFrom-Json
+        }
         $asset = $release.assets | Where-Object { $_.name -like "hasc-*-win64.zip" } | Select-Object -First 1
         if (-not $asset) { throw "Release $($release.tag_name) has no Windows bundle yet. Try again in a few minutes." }
-        Write-Host "Latest: $($release.tag_name) ($($asset.name)); installed: $installed"
+        Write-Host "Release: $($release.tag_name) ($($asset.name)); installed: $installed"
         if ($CheckOnly) { return }
-        if ($release.tag_name -eq $installed -and -not $Force) {
-            Show-Info "HASC is up to date ($installed)."
-            return
+        $tag = $release.tag_name
+        if ($Repair) {
+            $question = "Repair HASC: install $tag again over the current install ($installed)?`n`nUse this when an update stopped half-way, for example because an antivirus blocked it. Turn the antivirus off first. The data and settings are kept."
+        } elseif ($Version -and $Version -ne $installed) {
+            $question = "Install $tag in place of $installed?`n`nThe website stops for about a minute. The data and settings are kept, and the database is backed up first. If $tag does not work with data from a newer version, run HASC update to go back to the latest."
+        } else {
+            if ($tag -eq $installed -and -not $Force -and -not $Version) {
+                Show-Info "HASC is up to date ($installed)."
+                return
+            }
+            $question = "Update HASC from $installed to $tag?`n`nThe website stops for about a minute. The data and settings are kept."
         }
-        if (-not (Confirm-Choice "Update HASC from $installed to $($release.tag_name)?`n`nThe website stops for about a minute. The data and settings are kept.")) { return }
+        if (-not (Confirm-Choice $question)) { return }
         # The zip runs as Administrator, so it must match the checksum CI published next to it.
         $sum = $release.assets | Where-Object { $_.name -eq "$($asset.name).sha256" } | Select-Object -First 1
         if (-not $sum) { throw "Release $($release.tag_name) has no checksum ($($asset.name).sha256), so it cannot be checked. Nothing was changed." }
@@ -114,7 +149,8 @@ try {
     Update-Hasc
 } catch {
     Update-CheckStatus
-    Exit-WithError $_
+    # An antivirus that blocks the installer half-way leaves HASC stopped: fix.cmd reinstalls it.
+    Exit-WithError $_ "If HASC stopped working, turn off the antivirus and run fix.cmd (in $InstallDir\tools, or the HASC fix shortcut)."
 }
 Update-CheckStatus
 # A caller reads $LASTEXITCODE; without this it would be the last native command's.
