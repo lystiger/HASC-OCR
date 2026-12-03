@@ -347,6 +347,12 @@ jobs:
           $ErrorActionPreference = "Stop"
           function Check([string]$what, [bool]$ok) { if (-not $ok) { throw "FAILED: $what" } ; Write-Host "ok: $what" }
           function Run([scriptblock]$block) { & $block; if ($LASTEXITCODE) { throw "exit code $LASTEXITCODE" } }
+          # The runner image comes with Windows' OpenSSH server; remove it so this is a PC without one.
+          if (Get-Service sshd -ErrorAction SilentlyContinue) {
+            Stop-Service sshd -Force -ErrorAction SilentlyContinue
+            Remove-WindowsCapability -Online -Name "OpenSSH.Server~~~~0.0.1.0" | Out-Null
+            if (Get-Service sshd -ErrorAction SilentlyContinue) { sc.exe delete sshd | Out-Null }
+          }
           Check "no sshd before the run" (-not (Get-Service sshd -ErrorAction SilentlyContinue))
           Run { & windows\autopilot.ps1 -NonInteractive -SkipWindowsUpdate }
           Run { & windows\autopilot.ps1 -NonInteractive -SkipWindowsUpdate }
