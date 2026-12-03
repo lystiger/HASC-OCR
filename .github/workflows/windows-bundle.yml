@@ -248,12 +248,13 @@ jobs:
             if (Get-Service $svc -ErrorAction SilentlyContinue) { Stop-Service $svc -Force; sc.exe delete $svc | Out-Null }
           }
           Check "website down before the repair" (-not (Get-Service hasc-web -ErrorAction SilentlyContinue))
-          Run { & C:\HASC\tools\update.ps1 -NonInteractive -Repair -Token $env:GH_TOKEN -HascPassword $pw2 }
+          # The bundle's update.ps1: installing v1.4.3 put v1.4.3's tools, without -Repair, in C:\HASC\tools.
+          Run { & "$b\update.ps1" -NonInteractive -Repair -Token $env:GH_TOKEN -HascPassword $pw2 }
           Check "repair kept v1.4.3 ($(Get-Content C:\HASC\VERSION.txt))" ((Get-Content C:\HASC\VERSION.txt) -eq "v1.4.3")
           Check "repair made the services again" ([bool](Get-Service hasc-web -ErrorAction SilentlyContinue))
           Check "admin logs in after the repair" ((Login "ci-admin-pass-2") -eq 200)
           # -Choose without windows takes its default: the release before the installed one.
-          Run { & C:\HASC\tools\update.ps1 -NonInteractive -Choose -Token $env:GH_TOKEN -HascPassword $pw2 }
+          Run { & "$b\update.ps1" -NonInteractive -Choose -Token $env:GH_TOKEN -HascPassword $pw2 }
           Check "downgrade installed v1.4.2 ($(Get-Content C:\HASC\VERSION.txt))" ((Get-Content C:\HASC\VERSION.txt) -eq "v1.4.2")
           Check "admin logs in after the downgrade" ((Login "ci-admin-pass-2") -eq 200)
 
