@@ -4,7 +4,9 @@
 # only, so with no Tailscale rule allowing it, nobody can connect.
 param(
     [string]$KeysFile = (Join-Path $PSScriptRoot "autopilot_keys.txt"),
-    [switch]$NonInteractive
+    [switch]$NonInteractive,
+    # CI only: skip Windows Update and test the download from GitHub.
+    [switch]$SkipWindowsUpdate
 )
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "common.ps1")
@@ -12,7 +14,9 @@ $ErrorActionPreference = "Stop"
 $SshDir = Join-Path $env:ProgramData "ssh"
 $AuthorizedKeys = Join-Path $SshDir "administrators_authorized_keys"
 $SshdConfig = Join-Path $SshDir "sshd_config"
-$Sshd = Join-Path $env:SystemRoot "System32\OpenSSH\sshd.exe"
+# Used when Windows Update cannot install OpenSSH: Microsoft's own build, pinned to this file's SHA256.
+$OpenSshMsiUrl = "https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64-v10.4.0.0.msi"
+$OpenSshMsiSha256 = "788D8643464A01EB63640A2FD746F9ED23D106B5A901A35F88DC8CD40E446AC9"
 $TailscaleRange = "100.64.0.0/10"
 $RuleName = "HASC autopilot SSH (Tailscale only)"
 $PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
@@ -24,11 +28,36 @@ if (-not (Test-Admin)) {
 }
 
 function Install-OpenSsh {
+    # Windows Update first (Windows' own OpenSSH). If that fails, for example because updates are paused or
+    # go through a company server, the MSI from Microsoft's GitHub release, checked against the pinned hash.
     if (Get-Service sshd -ErrorAction SilentlyContinue) { return }
-    $fail = "Could not install the OpenSSH server. Windows downloads it from Windows Update, so this PC must be online and Windows Update must be reachable. Nothing else was changed. Try again when it is."
-    try { Add-WindowsCapability -Online -Name "OpenSSH.Server~~~~0.0.1.0" | Out-Null }
-    catch { throw "$fail`n`n($($_.Exception.Message))" }
+    $wuError = "skipped"
+    if (-not $SkipWindowsUpdate) {
+        try { Add-WindowsCapability -Online -Name "OpenSSH.Server~~~~0.0.1.0" | Out-Null; $wuError = "" }
+        catch { $wuError = $_.Exception.Message }
+        if (Get-Service sshd -ErrorAction SilentlyContinue) { return }
+    }
+    Write-Host "Windows Update could not install it ($wuError). Downloading it from Microsoft's GitHub release instead."
+    $fail = "Could not install the OpenSSH server, from Windows Update or from GitHub. Nothing else was changed. Check that this PC is online and try again."
+    $msi = Join-Path $env:TEMP "hasc-openssh.msi"
+    $ProgressPreference = "SilentlyContinue"  # Windows PowerShell's progress bar makes the download very slow.
+    try { Invoke-WebRequest -UseBasicParsing -Uri $OpenSshMsiUrl -OutFile $msi }
+    catch { throw "$fail`n`n(Windows Update: $wuError)`n(GitHub: $($_.Exception.Message))" }
+    if ((Get-FileHash $msi -Algorithm SHA256).Hash -ne $OpenSshMsiSha256) {
+        Remove-Item $msi -Force
+        throw "The OpenSSH file downloaded from GitHub is not the expected one (SHA256 differs), so it was not installed. Nothing was changed."
+    }
+    $p = Start-Process msiexec.exe -ArgumentList @("/i", "`"$msi`"", "/qn", "/norestart", "ADDLOCAL=Server") -Wait -PassThru
+    Remove-Item $msi -Force
+    if ($p.ExitCode -notin @(0, 3010)) { throw "$fail`n`n(msiexec exit code $($p.ExitCode))" }
     if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) { throw $fail }
+}
+
+function Get-SshdHome {
+    # Windows' OpenSSH is in System32\OpenSSH, the GitHub one in Program Files\OpenSSH: ask the service.
+    $path = (Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName.Trim()
+    if ($path.StartsWith('"')) { $path = $path.Substring(1, $path.IndexOf('"', 1) - 1) } else { $path = ($path -split " ")[0] }
+    return Split-Path $path
 }
 
 function Set-AuthorizedKeys {
@@ -45,7 +74,7 @@ function Set-SshdConfig {
     # Sets the two options before any Match block (after one they would apply to that block only).
     # An existing active line for either option is dropped; commented lines are left alone.
     if (-not (Test-Path $SshdConfig)) {
-        $default = Join-Path $env:SystemRoot "System32\OpenSSH\sshd_config_default"
+        $default = Join-Path (Get-SshdHome) "sshd_config_default"
         if (Test-Path $default) { Copy-Item $default $SshdConfig } else { Set-Content $SshdConfig "" -Encoding ASCII }
     }
     $lines = @(Get-Content $SshdConfig | Where-Object { $_ -notmatch "^\s*(PasswordAuthentication|PubkeyAuthentication)\s" })
@@ -55,7 +84,7 @@ function Set-SshdConfig {
         $lines += @("", "Match Group administrators", "       AuthorizedKeysFile __PROGRAMDATA__/ssh/administrators_authorized_keys")
     }
     [IO.File]::WriteAllLines($SshdConfig, $lines, (New-Object Text.UTF8Encoding $false))
-    Invoke-Native $Sshd @("-t")
+    Invoke-Native (Join-Path (Get-SshdHome) "sshd.exe") @("-t")
 }
 
 function Set-Firewall {
