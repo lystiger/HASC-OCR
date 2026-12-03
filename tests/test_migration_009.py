@@ -60,7 +60,7 @@ class Migration009(unittest.TestCase):
 
     def test_upgrade_keeps_every_row_and_id_and_allows_the_gate_statuses(self):
         before = self.state()
-        self.assertEqual(migrate(self.conn), ["009_zalo_gate.sql"])
+        self.assertIn("009_zalo_gate.sql", migrate(self.conn))
         self.assertEqual(self.state(), before)
         self.assertEqual([r[0] for r in self.conn.execute("PRAGMA foreign_key_check")], [])
         self.assertEqual(self.conn.execute("SELECT DISTINCT gate_attempts FROM zalo_inbox").fetchall()[0][0], 0)

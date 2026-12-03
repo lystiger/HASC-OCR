@@ -4,7 +4,10 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-SENDERS = {"hasc/zalo/summary.py"}  # the only module that may ask the Bot API to send a message
+# The only modules that may ask the Bot API to send a message:
+# - hasc/zalo/summary.py: 9:00 daily summary (P151)
+# - hasc/zalo/join.py: single confirmation reply on a valid factory join code (Decision 007)
+SENDERS = {"hasc/zalo/summary.py", "hasc/zalo/join.py"}
 PRIVATE = ("Documents/" + "HASC", ".config/" + "hasc-ocr")
 
 

@@ -235,7 +235,17 @@ def _render(request, conn, user, name, **extra):
 @router.get("/ai", response_class=HTMLResponse)
 def ai_page(request: Request, user: dict = Depends(require_role("view_ai")),
             conn: sqlite3.Connection = Depends(get_db)):
-    return _render(request, conn, user, "ai.html", saved=request.query_params.get("saved") == "1")
+    from hasc.web.zalo_inbox import zalo_admin_context
+    zalo_admin = zalo_admin_context(conn) if user["role"] == "admin" else None
+    zalo_done = request.query_params.get("zalo_done")
+    zalo_error = request.query_params.get("zalo_error")
+    return _render(
+        request, conn, user, "ai.html",
+        saved=request.query_params.get("saved") == "1",
+        zalo_admin=zalo_admin,
+        zalo_done=zalo_done[:300] if zalo_done else None,
+        zalo_error=zalo_error[:300] if zalo_error else None,
+    )
 
 
 @router.get("/ai/partial", response_class=HTMLResponse)

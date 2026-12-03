@@ -18,6 +18,7 @@ from hasc.console import make_output_safe
 from hasc.db import get_connection, get_default_photos_dir
 from hasc.worker.config import read_env
 from hasc.zalo import receiver
+from hasc.zalo.join import WrongCodeLimiter
 from hasc.zalo.receiver import ZaloError, beat, check_connection, mask, poll_once
 from hasc.zalo.summary import send_due_summary
 
@@ -44,8 +45,6 @@ def settings_from_env(env_path=None):
                 sys.exit(f"{source_id} is listed as both staging and pilot in {env_path}")
             if source_id:
                 sources[(kind, source_id)] = staging
-    if not sources:
-        sys.exit(f"no sender or group IDs in {env_path}: set ZALO_STAGING_SENDER_IDS")
     return values["ZALO_BOT_TOKEN"], sources, values.get("ZALO_SUMMARY_CHAT_ID", "").strip() or None
 
 
@@ -62,11 +61,12 @@ def main(argv=None, settings=None, call=receiver.call, fetch=receiver.fetch, sle
     conn = get_connection()
     photos_dir = args.photos_dir or get_default_photos_dir()
     failures = 0
+    limiter = WrongCodeLimiter()
     try:
         beat(conn, started=True)
         staging = sum(sources.values())
         sends = (f"Daily summary at 9:00 to group {mask(summary_chat)}." if summary_chat
-                 else "No chat messages are sent.")
+                 else "Daily summary is off.")
         connected = False
         while True:
             try:
@@ -75,9 +75,9 @@ def main(argv=None, settings=None, call=receiver.call, fetch=receiver.fetch, sle
                 if not connected:
                     check_connection(token, call)
                     connected = True
-                    print(f"Receiving from {staging} staging and {len(sources) - staging} pilot source(s). {sends}",
-                          flush=True)
-                poll_once(conn, token, sources, photos_dir, call, fetch, args.show_ids)
+                    print(f"Receiving from {staging} staging, {len(sources) - staging} env pilot source(s), "
+                          f"plus database-approved senders. {sends}", flush=True)
+                poll_once(conn, token, sources, photos_dir, call, fetch, args.show_ids, limiter=limiter)
                 failures = 0
                 if summary_chat and send_due_summary(conn, token, summary_chat, clock(), call) == "sent":
                     print("Daily summary sent.", flush=True)

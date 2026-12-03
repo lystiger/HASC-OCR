@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>In mã QR — Bot HASC Assistant</title>
+  <link rel="icon" type="image/webp" href="/static/img/logo.webp" />
+  <link rel="stylesheet" href="/static/css/app.css?v={{ css_version }}" />
+  <style>
+    body {
+      margin: 0;
+      background: #E2E8F0;
+      color: var(--color-text);
+      font-family: var(--font-sans);
+    }
+    .poster-bar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.7rem 1.25rem;
+      background: var(--color-surface);
+      border-bottom: 1px solid var(--color-border);
+      box-shadow: var(--shadow-light);
+    }
+    .poster-bar__back {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      color: var(--color-accent);
+      font-weight: 500;
+      text-decoration: none;
+      padding: 0.35rem 0.5rem;
+      border-radius: var(--radius-md);
+    }
+    .poster-bar__back:hover {
+      background: var(--color-page);
+      text-decoration: underline;
+    }
+    .poster-bar__actions {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .poster-bar__btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      min-height: 40px;
+    }
+    .poster-wrap {
+      padding: 10mm 8mm 14mm;
+      display: flex;
+      justify-content: center;
+    }
+    .poster {
+      width: 210mm;
+      min-height: 297mm;
+      padding: 15mm 18mm 14mm;
+      background: #FFFFFF;
+      box-shadow: 0 8px 28px rgba(15, 23, 42, 0.12);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 5.5mm;
+    }
+    .poster-brand {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5mm;
+      width: 100%;
+      padding-bottom: 4.5mm;
+      border-bottom: 1.5pt solid #0F172A;
+    }
+    .poster-logo {
+      width: 34mm;
+      height: 17mm;
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
+    .poster-logo img {
+      max-width: 100%;
+      max-height: 100%;
+      width: auto;
+      height: auto;
+      display: block;
+    }
+    .poster-brand h1 {
+      margin: 0;
+      color: #0F172A;
+      font-size: 19pt;
+      font-weight: 700;
+      letter-spacing: 0.15pt;
+      text-align: left;
+      line-height: 1.22;
+    }
+    .poster-sub {
+      margin: 0;
+      font-size: 11pt;
+      color: #475569;
+    }
+    .poster-qr-card {
+      border: 1.5pt solid #0F172A;
+      border-radius: 5.5mm;
+      padding: 6.5mm 10mm;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3mm;
+      background: #FFFFFF;
+    }
+    .poster-bot-name {
+      margin: 0;
+      font-size: 14.5pt;
+      font-weight: 700;
+      color: #0F172A;
+    }
+    .poster-qr-card img {
+      width: 76mm;
+      height: 76mm;
+      object-fit: contain;
+      display: block;
+    }
+    .poster-qr-empty {
+      width: 76mm;
+      height: 76mm;
+      border: 1.5pt dashed #CBD5E1;
+      border-radius: 3mm;
+      background: #F8FAFC;
+      color: #475569;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 6mm;
+      font-size: 10pt;
+      line-height: 1.45;
+      gap: 2.5mm;
+    }
+    .poster-qr-note {
+      margin: 0;
+      font-size: 9.8pt;
+      color: #475569;
+    }
+    .poster-code-box {
+      width: 100%;
+      border: 1.5pt dashed #B85300;
+      background: #FFF7ED;
+      border-radius: 4mm;
+      padding: 4.5mm 8mm;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.8mm;
+    }
+    .poster-code-box--off {
+      border-color: #CBD5E1;
+      background: #F8FAFC;
+    }
+    .poster-code-label {
+      font-size: 10pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5pt;
+      color: #B85300;
+    }
+    .poster-code-box--off .poster-code-label {
+      color: #475569;
+    }
+    .poster-code-val {
+      font-size: 25pt;
+      font-weight: 700;
+      letter-spacing: 2.5pt;
+      font-family: var(--font-mono);
+      color: #0F172A;
+      line-height: 1.15;
+    }
+    .poster-code-hint {
+      font-size: 9.5pt;
+      color: #475569;
+    }
+    .poster-steps {
+      width: 100%;
+      text-align: left;
+      display: grid;
+      gap: 3.2mm;
+      margin-top: 1mm;
+    }
+    .poster-step {
+      display: grid;
+      grid-template-columns: 10.5mm 1fr;
+      gap: 3.5mm;
+      align-items: start;
+      padding: 3.2mm 4mm;
+      border: 0.8pt solid #CBD5E1;
+      border-radius: 3mm;
+    }
+    .poster-step-num {
+      width: 9.5mm;
+      height: 9.5mm;
+      border-radius: 50%;
+      background: #0F172A;
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 11.5pt;
+      display: grid;
+      place-items: center;
+    }
+    .poster-step h2 {
+      margin: 0 0 1mm;
+      color: #0F172A;
+      font-size: 11pt;
+      font-weight: 700;
+    }
+    .poster-step p {
+      margin: 0;
+      font-size: 9.8pt;
+      line-height: 1.4;
+      color: #334155;
+    }
+    .poster-code-inline {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      color: #0F172A;
+    }
+    @media (max-width: 820px) {
+      .poster-wrap { padding: 1rem; }
+      .poster { width: 100%; min-height: auto; padding: 1.25rem; }
+      .poster-brand h1 { font-size: 1.25rem; }
+      .poster-qr-card img, .poster-qr-empty { width: 220px; height: 220px; }
+      .poster-code-val { font-size: 1.75rem; }
+    }
+    @media print {
+      @page { size: A4 portrait; margin: 0; }
+      body { background: #FFFFFF; }
+      .poster-bar { display: none; }
+      .poster-wrap { padding: 0; }
+      .poster {
+        margin: 0;
+        box-shadow: none;
+        width: 210mm;
+        height: 296mm;
+        min-height: 0;
+        overflow: hidden;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="poster-bar">
+    <a href="/ai#zalo-senders" class="poster-bar__back">← Quay lại trang AI</a>
+    <div class="poster-bar__actions">
+      <button type="button" class="btn poster-bar__btn" onclick="window.print()">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 6 2 18 2 18 9"></polyline>
+          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+          <rect x="6" y="14" width="12" height="8"></rect>
+        </svg>
+        In mã QR (A4)
+      </button>
+    </div>
+  </header>
+
+  <div class="poster-wrap">
+    <main class="poster">
+      <div class="poster-brand">
+        <div class="poster-logo"><img src="/static/img/logo.webp" alt="HASC VN" /></div>
+        <h1>GỬI ẢNH PHIẾU SẢN XUẤT<br />QUA ZALO BOT</h1>
+      </div>
+
+      <p class="poster-sub">Dành cho Tổ trưởng ca sản xuất — chỉ cần kích hoạt <strong>1 lần duy nhất</strong></p>
+
+      <div class="poster-qr-card">
+        <p class="poster-bot-name">Bot HASC Assistant</p>
+        {% if has_qr_image %}
+        <img src="/ai/zalo/qr-image" alt="Mã QR Bot HASC Assistant" />
+        {% else %}
+        <div class="poster-qr-empty">
+          <strong>Chưa tải ảnh mã QR bot</strong>
+          <span>Quay lại trang AI → mục <em>Người gửi Zalo &amp; mã tham gia</em> để tải ảnh mã QR lên trước khi in.</span>
+        </div>
+        {% endif %}
+        <p class="poster-qr-note">Mở ứng dụng <strong>Zalo</strong> → bấm nút <strong>Quét QR</strong> ở góc trên bên phải</p>
+      </div>
+
+      {% if join_code %}
+      <div class="poster-code-box">
+        <span class="poster-code-label">Mã kích hoạt (chỉ nhắn 1 lần đầu)</span>
+        <span class="poster-code-val">{{ join_code }}</span>
+        <span class="poster-code-hint">Sau khi kích hoạt thành công, quyền gửi ảnh được giữ lâu dài — các ca sau chỉ cần gửi ảnh.</span>
+      </div>
+      {% else %}
+      <div class="poster-code-box poster-code-box--off">
+        <span class="poster-code-label">Mã kích hoạt đang tắt</span>
+        <span class="poster-code-hint">Hãy bật mã tham gia trên trang AI trước khi in poster cho người mới.</span>
+      </div>
+      {% endif %}
+
+      <div class="poster-steps">
+        <div class="poster-step">
+          <div class="poster-step-num">1</div>
+          <div>
+            <h2>Quét mã QR bằng Zalo</h2>
+            <p>Mở ứng dụng <strong>Zalo</strong> (không dùng camera thường), bấm biểu tượng <strong>Quét QR</strong> và quét mã trên để mở khung chat riêng với <strong>Bot HASC Assistant</strong>.</p>
+          </div>
+        </div>
+        <div class="poster-step">
+          <div class="poster-step-num">2</div>
+          <div>
+            <h2>Nhắn mã kích hoạt (chỉ làm 1 lần đầu)</h2>
+            {% if join_code %}
+            <p>Gửi đúng mã <span class="poster-code-inline">{{ join_code }}</span> vào khung chat. Khi bot trả lời <em>“Đã kích hoạt. Bạn có thể gửi ảnh phiếu sản xuất.”</em> là xong.</p>
+            {% else %}
+            <p>Nhập mã tham gia do văn phòng cung cấp vào khung chat. Khi bot trả lời <em>“Đã kích hoạt. Bạn có thể gửi ảnh phiếu sản xuất.”</em> là xong.</p>
+            {% endif %}
+          </div>
+        </div>
+        <div class="poster-step">
+          <div class="poster-step-num">3</div>
+          <div>
+            <h2>Cuối ca chụp và gửi ảnh phiếu</h2>
+            <p>Chụp rõ toàn bộ tờ phiếu (cả 4 góc giấy), gửi thẳng ảnh vào khung chat với <strong>Bot HASC Assistant</strong>. Bot tự nhận và không nhắn trả lời từng ảnh.</p>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

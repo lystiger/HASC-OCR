@@ -10,9 +10,10 @@ Signed photo URLs and the token never reach a page.
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from hasc.db import create_event
 from hasc.web import security
@@ -20,6 +21,17 @@ from hasc.web.ai_stats import LOCAL_DAY, month_window
 from hasc.web.auth import get_db
 from hasc.web.errors import AppError
 from hasc.web.roles import require_role
+from hasc.zalo.join import (
+    MAX_QR_BYTES,
+    get_join_code,
+    get_qr_image_png,
+    has_qr_image,
+    list_senders,
+    restore_sender,
+    revoke_sender,
+    save_qr_image,
+    set_join_code,
+)
 
 router = APIRouter()
 
@@ -114,6 +126,101 @@ def zalo_overview(conn: sqlite3.Connection, now: datetime) -> dict:
         "summary": dict(latest) if (latest := conn.execute(
             "SELECT * FROM zalo_summary ORDER BY production_date DESC LIMIT 1").fetchone()) else None,
     }
+
+
+def zalo_admin_context(conn: sqlite3.Connection) -> dict:
+    """Admin-only view of the active factory join code and approved Zalo senders (never shown to non-admins)."""
+    return {
+        "join_code": get_join_code(conn),
+        "has_qr_image": has_qr_image(conn),
+        "senders": list_senders(conn),
+    }
+
+
+def _ai_redirect(**params) -> RedirectResponse:
+    query = "&".join(f"{k}={quote(str(v))}" for k, v in params.items())
+    return RedirectResponse(url=f"/ai?{query}#zalo-senders", status_code=303)
+
+
+@router.get("/ai/zalo/qr-poster", response_class=HTMLResponse)
+def zalo_qr_poster(
+    request: Request,
+    user: dict = Depends(require_role("manage_zalo")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name="zalo_qr_poster.html",
+        context={
+            "user": user,
+            "join_code": get_join_code(conn),
+            "has_qr_image": has_qr_image(conn),
+        },
+    )
+
+
+@router.get("/ai/zalo/qr-image")
+def zalo_qr_image_get(
+    user: dict = Depends(require_role("manage_zalo")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    png = get_qr_image_png(conn)
+    if png is None:
+        raise AppError("not_found", "Chưa tải lên ảnh mã QR của bot", 404)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/ai/zalo/qr-image")
+def zalo_qr_image_upload(
+    qr_image: UploadFile = File(...),
+    user: dict = Depends(require_role("manage_zalo")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    raw = qr_image.file.read(MAX_QR_BYTES + 1)
+    try:
+        save_qr_image(conn, raw, user["id"], security.now().isoformat())
+    except ValueError as err:
+        return _ai_redirect(zalo_error=str(err))
+    return _ai_redirect(zalo_done="Đã lưu ảnh mã QR của bot.")
+
+
+@router.post("/ai/zalo/join-code")
+def zalo_join_code_update(
+    join_code: str = Form(""),
+    action: str = Form("save"),
+    user: dict = Depends(require_role("manage_zalo")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    raw = "" if action == "clear" else join_code
+    try:
+        saved = set_join_code(conn, raw, user["id"], security.now().isoformat())
+    except ValueError as err:
+        return _ai_redirect(zalo_error=str(err))
+    if not saved:
+        return _ai_redirect(zalo_done="Đã tắt mã tham gia. Người đã kích hoạt vẫn gửi ảnh bình thường.")
+    return _ai_redirect(zalo_done="Đã lưu mã tham gia Zalo mới.")
+
+
+@router.post("/ai/zalo/senders/{sender_row_id}/revoke")
+def zalo_sender_revoke(
+    sender_row_id: int,
+    user: dict = Depends(require_role("manage_zalo")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if not revoke_sender(conn, sender_row_id, user["id"], security.now().isoformat()):
+        raise AppError("not_found", "Không tìm thấy người gửi", 404)
+    return _ai_redirect(zalo_done="Đã gỡ quyền gửi ảnh.")
+
+
+@router.post("/ai/zalo/senders/{sender_row_id}/restore")
+def zalo_sender_restore(
+    sender_row_id: int,
+    user: dict = Depends(require_role("manage_zalo")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    if not restore_sender(conn, sender_row_id, user["id"], security.now().isoformat()):
+        raise AppError("not_found", "Không tìm thấy người gửi", 404)
+    return _ai_redirect(zalo_done="Đã khôi phục quyền gửi ảnh.")
 
 
 @router.get("/ai/zalo/{item_id}/photo")
