@@ -238,6 +238,18 @@ jobs:
           Check "kept admin password works after reinstall" ((Login "ci-admin-pass-2") -eq 200)
           CheckHttps "reinstall from kept data"
 
+          # 4a. An update over SSH (autopilot): no desktop, so the hasc commands run as scheduled tasks.
+          $env:SSH_CONNECTION = "100.64.0.1 50000 100.64.0.2 22"
+          $bad = ConvertTo-SecureString "not-the-password" -AsPlainText -Force
+          & "$b\install.ps1" -NonInteractive -Yes -SkipKeyExport -HascPassword $bad
+          Check "over SSH, a wrong hasc password is refused (exit $LASTEXITCODE)" ($LASTEXITCODE -ne 0)
+          Run { & "$b\install.ps1" -NonInteractive -Yes -SkipKeyExport -HascPassword $pw2 }
+          Remove-Item Env:SSH_CONNECTION
+          Check "update over SSH: admin logs in" ((Login "ci-admin-pass-2") -eq 200)
+          $backup = Get-ChildItem C:\HASC\data\backups\before-* -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          Check "update over SSH: hasc copied the encrypted database to $($backup.Name)" (Test-Path (Join-Path $backup.FullName "hasc.db"))
+          Check "update over SSH left no task behind" (-not (Get-ScheduledTask -TaskName "HASC as hasc *" -ErrorAction SilentlyContinue))
+
           # 4b. fix.cmd and downgrade.cmd (update.ps1 -Repair, -Choose) with the real GitHub releases.
           Check "fix.cmd and downgrade.cmd installed" ((Test-Path C:\HASC\tools\fix.cmd) -and (Test-Path C:\HASC\tools\downgrade.cmd))
           Run { & C:\HASC\tools\update.ps1 -NonInteractive -Version v1.4.3 -Token $env:GH_TOKEN -HascPassword $pw2 }
