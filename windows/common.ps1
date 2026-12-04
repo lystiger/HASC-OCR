@@ -290,6 +290,37 @@ function Invoke-AsHascTask([string]$Command, [string]$WorkingDirectory) {
     if ($code -ne 0) { throw "As ${Account}: '$Command' failed with exit code $code" }
 }
 
+function Register-BackupTask([string]$InstallDir) {
+    # The nightly backup (backup-setup.ps1, install.ps1): 02:00 daily as hasc, since its data and config
+    # are EFS-encrypted to hasc. Logon type Password needs "Log on as a batch job" and hasc's password,
+    # which Windows keeps for the task. A PC that was off at 02:00 backs up when it is next on.
+    $plain = (Get-HascCredential).GetNetworkCredential().Password
+    Set-ServiceLogonRight (Get-AccountSid $Account) -Right SeBatchLogonRight
+    # The working directory is where the hasc package is (HASC-OCR); python -m finds it there.
+    $action = New-ScheduledTaskAction -Execute "`"$(Join-Path $InstallDir 'python\python.exe')`"" `
+        -Argument "-m hasc.backup --db `"$InstallDir\data\hasc.db`" run" -WorkingDirectory (Join-Path $InstallDir "HASC-OCR")
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+    Register-ScheduledTask -TaskName "HASC backup" -Action $action -Trigger (New-ScheduledTaskTrigger -Daily -At "02:00") `
+        -Settings $settings -User $Account -Password $plain -RunLevel Limited -Force | Out-Null
+}
+
+function Stop-BackupTask {
+    # Install, update and delete replace python.exe and restic.exe, which a running backup holds open.
+    # Disabled while files are copied (a catch-up run at boot cannot start); Register-BackupTask enables it again.
+    # Throws if a run is still going after the wait: the caller has changed nothing yet. $script:BackupTaskDisabled
+    # says this run disabled it, so a failure re-enables only a task that was enabled before.
+    # No task is fine; any other lookup error throws, so a failed query never skips the stop.
+    try { $task = Get-ScheduledTask -TaskName "HASC backup" -ErrorAction Stop }
+    catch { if ($_.CategoryInfo.Category -eq "ObjectNotFound") { return }; throw }
+    if ($task.State -ne "Disabled") { $script:BackupTaskDisabled = $true }
+    Disable-ScheduledTask -TaskName "HASC backup" | Out-Null
+    $busy = @("Running", "Queued")
+    if ((Get-ScheduledTask -TaskName "HASC backup").State -in $busy) { Stop-ScheduledTask -TaskName "HASC backup" }
+    for ($i = 0; $i -lt 60 -and (Get-ScheduledTask -TaskName "HASC backup").State -in $busy; $i++) { Start-Sleep -Seconds 2 }
+    if ((Get-ScheduledTask -TaskName "HASC backup").State -in $busy) { throw "The nightly backup is still running and could not be stopped. Nothing was changed. Try again in a few minutes." }
+}
+
 function Test-HascPassword {
     try { Invoke-AsHasc "exit 0" }
     catch { $script:HascPassword = $null; throw "That is not the password of '$Account', or it could not be checked ($($_.Exception.Message)). Nothing was changed." }

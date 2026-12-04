@@ -11,6 +11,8 @@ $PythonVersion = "3.12.10"
 $PythonSha256 = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
 $NssmUrl = "https://nssm.cc/ci/nssm-2.24-101-g897c7ad.zip"
 $NssmSha256 = "99f5045fffbffb745d67fe3a065a953c4a3d9c253b868892d9b685b0ee7d07b8"
+$ResticUrl = "https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_windows_amd64.zip"
+$ResticSha256 = "bba9061c3dce081701ab353ec8cb73a78be73b71a538aad560f2d1067602b7fe"  # from the release's SHA256SUMS
 
 function Invoke-Native {
     param([string]$Exe, [string[]]$Arguments)
@@ -54,7 +56,11 @@ Expand-Archive "$work\nssm.zip" "$work\nssm"
 New-Item -ItemType Directory -Path "$stage\bin" | Out-Null
 Copy-Item (Get-ChildItem "$work\nssm" -Recurse -Filter nssm.exe | Where-Object { $_.FullName -like "*\win64\*" } | Select-Object -First 1).FullName "$stage\bin\nssm.exe"
 
-foreach ($f in @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "install.cmd", "update.cmd", "fix.cmd", "downgrade.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt")) { Copy-Item "$PSScriptRoot\$f" $stage }
+Get-Checked $ResticUrl "$work\restic.zip" $ResticSha256
+Expand-Archive "$work\restic.zip" "$work\restic"
+Copy-Item (Get-ChildItem "$work\restic" -Filter "restic_*.exe" | Select-Object -First 1).FullName "$stage\bin\restic.exe"
+
+foreach ($f in @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "install.cmd", "update.cmd", "fix.cmd", "downgrade.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt", "backup-setup.ps1")) { Copy-Item "$PSScriptRoot\$f" $stage }
 Set-Content "$stage\VERSION.txt" $Version -Encoding ASCII
 
 $zip = Join-Path $OutDir "$name.zip"

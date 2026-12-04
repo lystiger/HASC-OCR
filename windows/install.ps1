@@ -38,7 +38,7 @@ $Db = Join-Path $Data "hasc.db"
 $Py = Join-Path $InstallDir "python\python.exe"
 $Code = Join-Path $InstallDir "HASC-OCR"
 $Nssm = Join-Path $InstallDir "bin\nssm.exe"
-$ToolFiles = @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "update.cmd", "fix.cmd", "downgrade.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt")
+$ToolFiles = @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "update.cmd", "fix.cmd", "downgrade.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt", "backup-setup.ps1")
 
 function Set-Folder([string]$Path, [string]$HascRights) {
     if (-not (Test-Path $Path)) { New-Item -ItemType Directory -Path $Path | Out-Null }
@@ -78,7 +78,7 @@ function New-Shortcut([string]$Path, [string]$Target, [string]$Description) {
 
 function Install-Hasc {
     # --- Checks -----------------------------------------------------------------------------------
-    foreach ($part in @("python\python.exe", "HASC-OCR\hasc", "bin\nssm.exe")) {
+    foreach ($part in @("python\python.exe", "HASC-OCR\hasc", "bin\nssm.exe", "bin\restic.exe")) {
         if (-not (Test-Path (Join-Path $Bundle $part))) { throw "$part is missing next to install.ps1. Unzip the whole bundle first." }
     }
     if ((Resolve-Path $Bundle).Path.TrimEnd("\").StartsWith($InstallDir.TrimEnd("\"), [StringComparison]::OrdinalIgnoreCase)) {
@@ -164,6 +164,7 @@ function Install-Hasc {
 
     # --- Code and Python (install and update) -----------------------------------------------------
     Step "Stopping the services"
+    Stop-BackupTask
     foreach ($s in $Services) {
         if (Get-Service $s -ErrorAction SilentlyContinue) { Stop-Service $s -Force }
     }
@@ -184,6 +185,7 @@ function Install-Hasc {
     }
 
     Step "Copying Python, the code and NSSM into $InstallDir"
+    $script:FilesTouched = $true  # from here a failure leaves the backup task off: files are half replaced
     if (-not (Test-Path $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir | Out-Null }
     foreach ($part in @("python", "HASC-OCR", "bin")) {
         & robocopy.exe (Join-Path $Bundle $part) (Join-Path $InstallDir $part) /MIR /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -298,7 +300,7 @@ function Install-Hasc {
     }
     Invoke-Native $Nssm @("install", "hasc-web", $Py, "-m uvicorn hasc.web:create_app --factory --host 0.0.0.0 --port 443 --ssl-keyfile `"$Config\server.key`" --ssl-certfile `"$Config\server.crt`"")
     Invoke-Native $Nssm @("set", "hasc-web", "AppEnvironmentExtra", "HASC_DB_PATH=$Db", "HASC_HTTPS=1",
-        "HASC_VERSION=$version", "HASC_UPDATE_STATUS=$Tools\update-status.json")
+        "HASC_VERSION=$version", "HASC_UPDATE_STATUS=$Tools\update-status.json", "HASC_BACKUP_STATUS=$Logs\backup-status.json", "HASC_BACKUP_ENV=$Config\backup.env")
     # Port 8080 only sends browsers on to HTTPS and hands out the authority (hasc/web/redirect.py).
     Invoke-Native $Nssm @("install", "hasc-redirect", $Py, "-m uvicorn hasc.web.redirect:app --host 0.0.0.0 --port 8080")
     Invoke-Native $Nssm @("set", "hasc-redirect", "AppEnvironmentExtra", "HASC_CA_CERT=$Config\ca.crt")
@@ -380,6 +382,19 @@ function Install-Hasc {
         -Principal (New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest) `
         -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5)) -Force | Out-Null
 
+    # --- Nightly backup ---------------------------------------------------------------------------
+    # Only a PC that has config\backup.env (made by backup-setup.ps1) gets the task. Nothing is asked here.
+    $backupEnv = Join-Path $Config "backup.env"
+    Remove-Item (Join-Path $Config "backup.env.*.new"), (Join-Path $Config "backup.env.*.old") -Force -ErrorAction SilentlyContinue  # left by an interrupted setup
+    if (Test-Path $backupEnv) {
+        Step "Nightly backup task"
+        # Not fatal: the website must start. The AI page and the banner show the backup as overdue.
+        try { Register-BackupTask $InstallDir }
+        catch { Write-Warning "The nightly backup task could not be registered ($($_.Exception.Message)). Run backup-setup.ps1 again." }
+    } else {
+        Unregister-ScheduledTask -TaskName "HASC backup" -Confirm:$false -ErrorAction SilentlyContinue
+    }
+
     # --- Start and check --------------------------------------------------------------------------
     Step "Starting the services"
     foreach ($s in $Installed) {
@@ -413,6 +428,9 @@ function Install-Hasc {
 try {
     Install-Hasc
 } catch {
+    # A failed update must not leave the nightly backup switched off: only if this run switched it off and
+    # no file was replaced yet (a backup against half-copied programs could publish a bad snapshot).
+    if ($script:BackupTaskDisabled -and -not $script:FilesTouched) { Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null }
     Exit-WithError $_ "The log of each service is in $Logs."
 }
 # update.ps1 and CI read $LASTEXITCODE; without this it would be the last native command's.

@@ -47,6 +47,9 @@ jobs:
           # The bundled Python must load the app and its packages; the install step then runs it as services.
           & "$env:RUNNER_TEMP\bundle\python\python.exe" -c "import sys; sys.path.insert(0, r'$env:RUNNER_TEMP\bundle\HASC-OCR'); import hasc.web.app, hasc.worker.jobs, hasc.certs, hasc.web.redirect, openpyxl, PIL"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          # restic.exe was checked against its pinned SHA-256 by build_bundle.ps1; it must also run.
+          & "$env:RUNNER_TEMP\bundle\bin\restic.exe" version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Install, update, delete and reinstall as on the office PC (Windows PowerShell 5.1)
         shell: powershell

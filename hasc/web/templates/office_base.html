@@ -79,6 +79,11 @@
         AI vẫn tiếp tục đọc. <a href="/ai">Xem trang AI</a>
       </div>
       {% endif %}{% endif %}
+      {% if user.role == 'admin' %}{% set bak = backup_status() %}{% if bak.state == 'bad' %}
+      <div class="alert alert--error budget-alert" role="alert" id="backup-banner">
+        Sao lưu dữ liệu đang lỗi hoặc quá hạn (lần tốt gần nhất: {{ bak.ok_at|vntime if bak.ok_at else "chưa có" }}). <a href="/ai">Xem</a>
+      </div>
+      {% endif %}{% endif %}
       {% block content %}{% endblock %}
     </main>
   </div>
