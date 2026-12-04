@@ -1,7 +1,9 @@
 """The admins' backup line on /ai (backup spec R6).
 
-`python -m hasc.backup run` writes logs\\backup-status.json; the website only reads it. No file means
-backup is not switched on. An unreadable file is shown as a failure, never as silence.
+`python -m hasc.backup run` writes logs\\backup-status.json; the website only reads it. Backup is
+switched on when config\\backup.env exists (only its existence is read, never its content; HASC_BACKUP_ENV)
+or a run has written the status. Switched on with no status for over 36 h since setup is a failure: a first
+run that never started must not look like "off". An unreadable status file is a failure too.
 """
 import json
 import os
@@ -27,11 +29,19 @@ def size_text(n) -> str:
     return f"{max(round(n / 1024), 0)} KB"
 
 
-def read_backup_status(path: str | None = None, now: datetime | None = None) -> dict:
-    """{"state": "off" | "ok" | "bad", "ok_at", "photos", "size"}; ok_at is the last good backup, if any."""
+def read_backup_status(path: str | None = None, now: datetime | None = None, env_path: str | None = None) -> dict:
+    """{"state": "off" | "wait" | "ok" | "bad", "ok_at", "photos", "size"}; ok_at is the last good backup, if any."""
     path = path if path is not None else os.environ.get("HASC_BACKUP_STATUS")
-    if not path or not os.path.exists(path):
-        return {"state": "off"}
+    env_path = env_path if env_path is not None else os.environ.get("HASC_BACKUP_ENV")
+    now = now or datetime.now(timezone.utc)
+    has_status = bool(path) and os.path.exists(path)
+    if env_path and not os.path.exists(env_path):
+        return {"state": "off"}  # backup was switched off: a leftover status file means nothing
+    if not has_status:
+        if not env_path:
+            return {"state": "off"}
+        setup_at = datetime.fromtimestamp(os.path.getmtime(env_path), timezone.utc)
+        return {"state": "bad" if now - setup_at > OVERDUE else "wait", "ok_at": None}
     try:
         with open(path, encoding="utf-8-sig") as f:
             data = json.load(f)
@@ -39,7 +49,6 @@ def read_backup_status(path: str | None = None, now: datetime | None = None) -> 
             raise ValueError
     except Exception:
         return {"state": "bad", "ok_at": None}
-    now = now or datetime.now(timezone.utc)
     ok_at = _time(data.get("ok_at"))
     fresh = ok_at is not None and now - ok_at <= OVERDUE
     if not data.get("ok") or not fresh:

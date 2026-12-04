@@ -12,6 +12,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import sys
 import tempfile
 import threading
 import unittest
@@ -34,6 +35,8 @@ KEY_ID, APP_KEY, PASSWORD = "FAKEKEYID0123456789", "FAKEAPPKEY/abcdefghijklmnopq
 
 
 def find_restic() -> str | None:
+    if sys.platform == "win32":  # the real-restic tests and the sh stubs need a posix box; never fetch a Linux binary here
+        return None
     on_path = shutil.which("restic")
     if on_path:
         return on_path
@@ -80,7 +83,7 @@ class Install(unittest.TestCase):
     def write_env(self, password=PASSWORD, key=APP_KEY, repository=None):
         (self.root / "config" / "backup.env").write_text(
             f"AWS_ACCESS_KEY_ID={KEY_ID}\nAWS_SECRET_ACCESS_KEY={key}\nRESTIC_PASSWORD={password}\n"
-            f"RESTIC_REPOSITORY={repository or self.repo}\n", encoding="ascii")
+            f"RESTIC_REPOSITORY={repository or self.repo}\n", encoding="utf-8")
 
     def sheet(self, page_no):
         return create_sheet(self.conn, "form", "M1", "2026-12-04", 1, page_no)
@@ -113,6 +116,7 @@ class Install(unittest.TestCase):
         return client
 
 
+@unittest.skipIf(sys.platform == "win32", "needs a posix restic binary")
 @unittest.skipUnless(RESTIC, "no restic on PATH and the official linux release could not be downloaded")
 class RunAndRestore(Install):
     def test_run_with_wal_writes_in_flight_then_restore_test_passes(self):
@@ -177,17 +181,54 @@ class RunAndRestore(Install):
         self.assertEqual([p.name for p in busy.iterdir()], ["x.txt"])
         self.assertEqual(before, sorted(p.name for p in (self.root / "data").rglob("*")))
 
-    def test_restore_test_fails_when_the_restore_lost_the_photos(self):
-        backup.init_repository(self.setup)
-        for p in (self.root / "data" / "photos" / "2026").iterdir():
-            self.conn.execute("INSERT INTO photos (sheet_id, path, sha256, uploaded_at) VALUES (?, ?, ?, 'x')",
-                              (self.sheet(int(p.stem[1:]) + 1), str(p), p.name))
+    def photo_row(self, path, page):
+        self.conn.execute("INSERT INTO photos (sheet_id, path, sha256, uploaded_at) VALUES (?, ?, ?, 'x')",
+                          (self.sheet(page), str(path), Path(path).name))
         self.conn.commit()
-        shutil.rmtree(self.root / "data" / "photos")  # the snapshot then holds the database only
-        self.assertEqual(self.cli("run")[0], 0)
-        code, out, err = self.cli("restore-test", str(Path(self.tmp.name) / "r"))
+
+    def test_a_missing_photos_folder_fails_the_run(self):
+        backup.init_repository(self.setup)
+        shutil.rmtree(self.root / "data" / "photos")
+        code, out, err = self.cli("run")
         self.assertEqual(code, 1)
-        self.assertIn("FAIL", out)
+        self.assertIn("thư mục ảnh", err)
+        status = json.loads(self.setup.status.read_text(encoding="utf-8"))
+        self.assertFalse(status["ok"])
+
+    def test_restore_test_names_the_photo_files_the_restore_lacks(self):
+        backup.init_repository(self.setup)
+        folder = self.root / "data" / "photos" / "2026"
+        for i, p in enumerate(sorted(folder.iterdir())):
+            self.photo_row(p, i + 1)
+        self.assertEqual(self.cli("run")[0], 0)
+        code, out, err = self.cli("restore-test", str(Path(self.tmp.name) / "r1"))
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("0 photo file(s) missing", out)
+        self.photo_row(folder / "never-saved.jpg", 50)  # a row whose file is not on disk
+        self.assertEqual(self.cli("run")[0], 0)
+        code, out, err = self.cli("restore-test", str(Path(self.tmp.name) / "r2"))
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL (no photo file missing)", out)
+        self.assertIn("1 photo file(s) missing", out)
+
+    def test_restore_test_leaves_no_sqlite_files_in_the_data_folder(self):
+        backup.init_repository(self.setup)
+        self.sheet(1)
+        self.assertEqual(self.cli("run")[0], 0)
+        self.conn.close()
+        for suffix in ("-wal", "-shm"):
+            Path(f"{self.db_path}{suffix}").unlink(missing_ok=True)
+        before = sorted(str(p) for p in (self.root / "data").rglob("*"))
+        code, out, err = self.cli("restore-test", str(Path(self.tmp.name) / "r"))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(before, sorted(str(p) for p in (self.root / "data").rglob("*")))
+
+    def test_a_password_with_spaces_and_accents_works_untrimmed(self):
+        password = " mật khẩu  42 "
+        self.write_env(password=password)
+        self.assertEqual(backup.init_repository(self.setup), "Đã tạo kho lưu mới")
+        self.assertEqual(self.cli("run")[0], 0)
+        self.assertEqual(self.setup.load_env()["RESTIC_PASSWORD"], password)
 
     def test_a_bad_password_leaks_nothing_and_is_a_failed_run(self):
         backup.init_repository(self.setup)
@@ -195,6 +236,7 @@ class RunAndRestore(Install):
         self.assert_no_secret_anywhere(self.cli("run"), ["another fake pass phrase 7", APP_KEY, KEY_ID])
 
 
+@unittest.skipIf(sys.platform == "win32", "the restic stubs are sh scripts")
 class Leaks(Install):
     restic = None
 
@@ -206,17 +248,35 @@ class Leaks(Install):
         self.restic = str(path)
 
     def test_a_restic_that_prints_its_secrets_is_blanked_out_everywhere(self):
-        self.stub('echo "Fatal: Access Denied for key $AWS_ACCESS_KEY_ID secret $AWS_SECRET_ACCESS_KEY pass $RESTIC_PASSWORD" >&2\n'
+        self.stub('echo "Fatal: Access Denied for key $AWS_ACCESS_KEY_ID secret $AWS_SECRET_ACCESS_KEY pass $RESTIC_PASSWORD repo $RESTIC_REPOSITORY" >&2\n'
                   'echo "{\\"message_type\\":\\"error\\",\\"k\\":\\"$AWS_SECRET_ACCESS_KEY\\"}"\nexit 1\n')
-        self.assert_no_secret_anywhere(self.cli("run"), [KEY_ID, APP_KEY, PASSWORD])
+        self.assert_no_secret_anywhere(self.cli("run"), [KEY_ID, APP_KEY, PASSWORD, str(self.repo)])
         self.assertIn("***", self.setup.log.read_text(encoding="utf-8"))  # the line is there, blanked
 
     def test_a_run_unlocks_stale_locks_before_it_backs_up(self):
         self.stub('echo "$1" >> "$0.calls"\n'
                   '[ "$1" = backup ] && echo \'{"message_type":"summary","snapshot_id":"abc","total_files_processed":4,"data_added":9}\'\n'
+                  '[ "$1" = stats ] && echo \'{"total_size":5}\'\n'
                   'exit 0\n')
         self.assertEqual(self.cli("run")[0], 0)
         self.assertEqual(Path(self.restic + ".calls").read_text().split()[:2], ["unlock", "backup"])
+
+    def test_a_failed_stats_makes_the_run_fail(self):
+        self.stub('[ "$1" = backup ] && echo \'{"message_type":"summary","snapshot_id":"abc","total_files_processed":4,"data_added":9}\'\n'
+                  '[ "$1" = stats ] && exit 1\nexit 0\n')
+        code, out, err = self.cli("run")
+        self.assertEqual(code, 1)
+        self.assertFalse(json.loads(self.setup.status.read_text(encoding="utf-8"))["ok"])
+
+    def test_leftover_restic_overrides_are_not_passed_on(self):
+        self.stub('env | grep "^RESTIC_" > "$0.env"\nexit 1\n')
+        leftovers = {"RESTIC_PASSWORD_FILE": "/x/pw", "RESTIC_PASSWORD_COMMAND": "echo hi", "RESTIC_REPOSITORY_FILE": "/x/repo"}
+        with mock.patch.dict(os.environ, leftovers):
+            self.cli("run")
+        seen = Path(self.restic + ".env").read_text()
+        self.assertIn("RESTIC_PASSWORD=", seen)
+        for name in leftovers:
+            self.assertNotIn(name, seen)
 
     def test_no_secret_is_ever_on_a_command_line(self):
         self.stub('echo "$@" > "$0.args"\nexit 1\n')
@@ -250,6 +310,50 @@ class Status(unittest.TestCase):
         self.assertEqual(failed["ok_at"], self.NOW - timedelta(hours=30))
         self.assertEqual(self.read(None), {"state": "off"})
         self.assertEqual(self.read("not json")["state"], "bad")
+
+    def test_backup_env_decides_whether_it_is_switched_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            env, status = Path(d) / "backup.env", Path(d) / "backup-status.json"
+            env.write_text("x")
+            setup_at = self.NOW - timedelta(hours=10)
+            os.utime(env, (setup_at.timestamp(), setup_at.timestamp()))
+            read = lambda: read_backup_status(str(status), self.NOW, str(env))
+            self.assertEqual(read()["state"], "wait")  # set up 10 h ago, no run yet
+            late = self.NOW - timedelta(hours=37)
+            os.utime(env, (late.timestamp(), late.timestamp()))
+            self.assertEqual((read()["state"], read()["ok_at"]), ("bad", None))  # the first run never wrote a status
+            status.write_text(json.dumps({**self.good(5)}), encoding="utf-8")
+            self.assertEqual(read()["state"], "ok")
+            env.unlink()
+            status.write_text(json.dumps({**self.good(50), "ok": False}), encoding="utf-8")
+            self.assertEqual(read(), {"state": "off"})  # leftover status, backup switched off
+
+    def test_the_banner_follows_backup_env(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.db"
+            app = create_app(db_path=db)
+            conn = get_connection(db)
+            create_user(conn, "admin_user", hash_password("pass"), role="admin", active=1)
+            conn.close()
+            env, status = Path(d) / "backup.env", Path(d) / "backup-status.json"
+            client = TestClient(app)
+            client.post("/api/login", json={"username": "admin_user", "password": "pass"})
+
+            def office():
+                with mock.patch.dict(os.environ, {"HASC_BACKUP_STATUS": str(status), "HASC_BACKUP_ENV": str(env)}):
+                    return client.get("/office").text, client.get("/ai").text
+
+            env.write_text("x")
+            old = (datetime.now(timezone.utc) - timedelta(hours=40)).timestamp()
+            os.utime(env, (old, old))
+            page, ai = office()
+            self.assertIn("Sao lưu dữ liệu đang lỗi hoặc quá hạn (lần tốt gần nhất: chưa có)", page)
+            self.assertIn("Sao lưu lỗi/quá hạn", ai)
+            env.unlink()
+            status.write_text(json.dumps({"ok": False, "ok_at": None}), encoding="utf-8")
+            page, ai = office()
+            self.assertNotIn("Sao lưu dữ liệu đang lỗi", page)
+            self.assertIn("Chưa bật sao lưu", ai)
 
     def test_the_red_banner_is_for_admins_on_a_failed_or_overdue_backup_only(self):
         with tempfile.TemporaryDirectory() as d:
@@ -358,6 +462,22 @@ class SetupScript(unittest.TestCase):
         for part in ("-StartWhenAvailable", "-MultipleInstances IgnoreNew", "-Hours 3", '-Daily -At "02:00"', "SeBatchLogonRight", "-Password"):
             self.assertIn(part, common)
         self.assertIn("HASC backup", self.text("delete.ps1"))
+
+    def test_windows_scripts_follow_the_round_3_fixes(self):
+        setup, common, install, delete = (self.text(n) for n in ("backup-setup.ps1", "common.ps1", "install.ps1", "delete.ps1"))
+        init = next(line for line in setup.splitlines() if "Invoke-AsHasc" in line and "init" in line)
+        self.assertIn('`"`"$Py`"', init)  # the executable is quoted, inside the extra pair cmd /c needs
+        self.assertTrue(init.rstrip().endswith("$Code"))  # run from HASC-OCR, where the hasc package is
+        self.assertLess(setup.index("--env-file"), setup.index("copy /y"))  # probe the draft, then replace backup.env
+        self.assertIn("UTF8Encoding $false", setup)
+        self.assertNotIn("-Encoding ASCII", setup)
+        self.assertIn("LastTaskResult", setup)
+        self.assertIn("-WorkingDirectory (Join-Path $InstallDir \"HASC-OCR\")", common)
+        self.assertLess(install.index("Stop-BackupTask"), install.index("robocopy.exe"))
+        self.assertIn("Unregister-ScheduledTask -TaskName \"HASC backup\"", install)  # no backup.env: no task
+        self.assertIn("Enable-ScheduledTask -TaskName \"HASC backup\"", install)  # a failed update never leaves it off
+        self.assertLess(delete.index("Stop-BackupTask"), delete.index("robocopy.exe"))
+        self.assertIn("HASC_BACKUP_ENV", install)
 
 
 if __name__ == "__main__":

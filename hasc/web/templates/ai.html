@@ -157,6 +157,8 @@
     <p id="backup-line">Sao lưu: {{ backup.ok_at|vntime }} OK, <span class="num">{{ backup.photos }}</span> ảnh, {{ backup.size }}</p>
     {% elif backup.state == 'bad' %}
     <p class="alert alert--error" id="backup-line" role="alert">Sao lưu lỗi/quá hạn: {{ backup.ok_at|vntime if backup.ok_at else "chưa có bản nào" }}</p>
+    {% elif backup.state == 'wait' %}
+    <p class="muted" id="backup-line">Sao lưu: đang chờ lần chạy đầu tiên</p>
     {% else %}
     <p class="muted" id="backup-line">Chưa bật sao lưu</p>
     {% endif %}

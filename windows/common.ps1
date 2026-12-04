@@ -296,12 +296,23 @@ function Register-BackupTask([string]$InstallDir) {
     # which Windows keeps for the task. A PC that was off at 02:00 backs up when it is next on.
     $plain = (Get-HascCredential).GetNetworkCredential().Password
     Set-ServiceLogonRight (Get-AccountSid $Account) -Right SeBatchLogonRight
-    $action = New-ScheduledTaskAction -Execute (Join-Path $InstallDir "python\python.exe") `
+    # The working directory is where the hasc package is (HASC-OCR); python -m finds it there.
+    $action = New-ScheduledTaskAction -Execute "`"$(Join-Path $InstallDir 'python\python.exe')`"" `
         -Argument "-m hasc.backup --db `"$InstallDir\data\hasc.db`" run" -WorkingDirectory (Join-Path $InstallDir "HASC-OCR")
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
     Register-ScheduledTask -TaskName "HASC backup" -Action $action -Trigger (New-ScheduledTaskTrigger -Daily -At "02:00") `
         -Settings $settings -User $Account -Password $plain -RunLevel Limited -Force | Out-Null
+}
+
+function Stop-BackupTask {
+    # Install, update and delete replace python.exe and restic.exe, which a running backup holds open.
+    # Disabled while files are copied (a catch-up run at boot cannot start); Register-BackupTask enables it again.
+    $task = Get-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue
+    if (-not $task) { return }
+    Disable-ScheduledTask -TaskName "HASC backup" | Out-Null
+    Stop-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue
+    for ($i = 0; $i -lt 60 -and (Get-ScheduledTask -TaskName "HASC backup").State -eq "Running"; $i++) { Start-Sleep -Seconds 2 }
 }
 
 function Test-HascPassword {

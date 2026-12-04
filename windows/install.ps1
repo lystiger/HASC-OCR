@@ -164,6 +164,7 @@ function Install-Hasc {
 
     # --- Code and Python (install and update) -----------------------------------------------------
     Step "Stopping the services"
+    Stop-BackupTask
     foreach ($s in $Services) {
         if (Get-Service $s -ErrorAction SilentlyContinue) { Stop-Service $s -Force }
     }
@@ -298,7 +299,7 @@ function Install-Hasc {
     }
     Invoke-Native $Nssm @("install", "hasc-web", $Py, "-m uvicorn hasc.web:create_app --factory --host 0.0.0.0 --port 443 --ssl-keyfile `"$Config\server.key`" --ssl-certfile `"$Config\server.crt`"")
     Invoke-Native $Nssm @("set", "hasc-web", "AppEnvironmentExtra", "HASC_DB_PATH=$Db", "HASC_HTTPS=1",
-        "HASC_VERSION=$version", "HASC_UPDATE_STATUS=$Tools\update-status.json", "HASC_BACKUP_STATUS=$Logs\backup-status.json")
+        "HASC_VERSION=$version", "HASC_UPDATE_STATUS=$Tools\update-status.json", "HASC_BACKUP_STATUS=$Logs\backup-status.json", "HASC_BACKUP_ENV=$Config\backup.env")
     # Port 8080 only sends browsers on to HTTPS and hands out the authority (hasc/web/redirect.py).
     Invoke-Native $Nssm @("install", "hasc-redirect", $Py, "-m uvicorn hasc.web.redirect:app --host 0.0.0.0 --port 8080")
     Invoke-Native $Nssm @("set", "hasc-redirect", "AppEnvironmentExtra", "HASC_CA_CERT=$Config\ca.crt")
@@ -386,6 +387,8 @@ function Install-Hasc {
     if (Test-Path $backupEnv) {
         Step "Nightly backup task"
         Register-BackupTask $InstallDir
+    } else {
+        Unregister-ScheduledTask -TaskName "HASC backup" -Confirm:$false -ErrorAction SilentlyContinue
     }
 
     # --- Start and check --------------------------------------------------------------------------
@@ -421,6 +424,8 @@ function Install-Hasc {
 try {
     Install-Hasc
 } catch {
+    # Never leave the nightly backup switched off by a failed update.
+    Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null
     Exit-WithError $_ "The log of each service is in $Logs."
 }
 # update.ps1 and CI read $LASTEXITCODE; without this it would be the last native command's.

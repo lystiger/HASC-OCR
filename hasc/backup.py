@@ -12,14 +12,17 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import subprocess
 import sys
+import tempfile
 
 from hasc.console import make_output_safe
 from hasc.db import get_default_db_path, get_default_photos_dir
 
-SECRET_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD")
-REQUIRED_KEYS = SECRET_KEYS + ("RESTIC_REPOSITORY",)
+REQUIRED_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD", "RESTIC_REPOSITORY")
+# restic reads these before RESTIC_PASSWORD / RESTIC_REPOSITORY: a leftover from a manual restore must not win.
+RESTIC_OVERRIDES = ("RESTIC_PASSWORD_FILE", "RESTIC_PASSWORD_COMMAND", "RESTIC_REPOSITORY_FILE")
 LOG_LIMIT = 10 * 1024 * 1024
 KEEP = ("--keep-daily", "7", "--keep-weekly", "4", "--keep-monthly", "12")
 RESTIC_NO_REPOSITORY = 10  # `restic cat config` on a repository that does not exist yet
@@ -53,18 +56,18 @@ class Setup:
 
     def load_env(self) -> dict[str, str]:
         try:
-            lines = self.env_file.read_text(encoding="utf-8-sig").splitlines()
+            lines = self.env_file.read_text(encoding="utf-8-sig").splitlines()  # a password keeps its spaces
         except OSError:
             raise BackupError("Không đọc được backup.env") from None
         values = {}
         for line in lines:
             key, sep, value = line.partition("=")
             if sep and not line.lstrip().startswith("#"):
-                values[key.strip()] = value.strip()
+                values[key.strip()] = value
         missing = [k for k in REQUIRED_KEYS if not values.get(k)]
         if missing:
             raise BackupError("backup.env thiếu " + ", ".join(missing))
-        self.secrets = {k: values[k] for k in SECRET_KEYS}
+        self.secrets = {k: values[k] for k in REQUIRED_KEYS}  # the repository locator names the bucket: logs never hold it
         return {k: values[k] for k in REQUIRED_KEYS}
 
     def write_log(self, text: str) -> None:
@@ -78,7 +81,8 @@ class Setup:
     def restic_run(self, env: dict[str, str], *args: str) -> subprocess.CompletedProcess:
         """Runs restic with the secrets in its environment, logs its output blanked out, never raises on exit code."""
         try:
-            done = subprocess.run([self.restic, *args], env={**os.environ, **env}, stdin=subprocess.DEVNULL,
+            clean = {k: v for k, v in os.environ.items() if k not in RESTIC_OVERRIDES}
+            done = subprocess.run([self.restic, *args], env={**clean, **env}, stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, encoding="utf-8", errors="replace")
         except OSError:
             raise BackupError("Không chạy được restic") from None
@@ -162,20 +166,22 @@ def run_backup(setup: Setup, prune: bool = False, now: datetime | None = None) -
     try:
         env = setup.load_env()
         snap = snapshot_db(setup)
-        setup.restic_ok(env, "Mở khoá kho lưu", "unlock")  # drops a stale lock left by a power cut
-        paths = [str(snap)] + ([str(setup.photos)] if setup.photos.is_dir() else [])
-        done = setup.restic_ok(env, "Sao lưu", "backup", "--json", "--tag", "hasc", *paths)
+        setup.restic_ok(env, "Mở khoá kho lưu", "unlock")
+        if not setup.photos.is_dir():
+            raise BackupError("Không thấy thư mục ảnh")
+        # unlock only removes stale locks. After a reboot a dead run's lock can survive the first try if its
+        # process id was reused; it goes once it is over 30 minutes old, so a later night's run clears it.
+        done = setup.restic_ok(env, "Sao lưu", "backup", "--json", "--tag", "hasc", str(snap), str(setup.photos))
         summary = _summary(done.stdout)
         result = {"snapshot_id": summary.get("snapshot_id"), "files": summary.get("total_files_processed"),
                   "added_bytes": summary.get("data_added")}
         forget = ["forget", *KEEP] + (["--prune"] if prune or now.astimezone().weekday() == SUNDAY else [])
         setup.restic_ok(env, "Dọn bản cũ", *forget)
-        stats = setup.restic_run(env, "stats", "--mode", "raw-data", "--json")
-        if stats.returncode == 0:
-            try:
-                result["repo_bytes"] = json.loads(stats.stdout)["total_size"]
-            except (ValueError, KeyError):
-                pass
+        stats = setup.restic_ok(env, "Đọc kích thước kho", "stats", "--mode", "raw-data", "--json")
+        try:
+            result["repo_bytes"] = json.loads(stats.stdout)["total_size"]
+        except (ValueError, KeyError, TypeError):
+            raise BackupError("restic không báo kích thước kho") from None
     except BackupError as e:
         error = str(e)
     except Exception as e:  # sqlite or file errors: name the kind, never the text, which may hold a path or value
@@ -217,6 +223,24 @@ def _scalar(path: Path, sql: str) -> int:
         conn.close()
 
 
+def _live_sheets(setup: Setup) -> int:
+    """Counts from a copy: opening a WAL database, even read-only, can leave -wal and -shm files in data."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(f"{setup.db}{suffix}"):
+                shutil.copyfile(f"{setup.db}{suffix}", Path(tmp, "hasc.db" + suffix))
+        return _scalar(Path(tmp, "hasc.db"), "SELECT COUNT(*) FROM sheets")
+
+
+def _missing_photos(db: Path, target: Path, setup: Setup) -> int:
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        paths = [r[0] for r in conn.execute("SELECT path FROM photos")]
+    finally:
+        conn.close()
+    return sum(not _restored(target, Path(p) if Path(p).is_absolute() else setup.photos / p).is_file() for p in paths)
+
+
 def restore_test(setup: Setup, target) -> tuple[bool, str]:
     target = Path(target).resolve()
     if target == setup.data or setup.data in target.parents:
@@ -230,14 +254,15 @@ def restore_test(setup: Setup, target) -> tuple[bool, str]:
     photos = _restored(target, setup.photos)
     if not db.is_file():
         return False, "FAIL: bản khôi phục không có hasc.db"
-    sheets, live_sheets = _scalar(db, "SELECT COUNT(*) FROM sheets"), _scalar(setup.db, "SELECT COUNT(*) FROM sheets")
+    sheets, live_sheets = _scalar(db, "SELECT COUNT(*) FROM sheets"), _live_sheets(setup)
     rows = _scalar(db, "SELECT COUNT(*) FROM photos")
     files, live_files = _count_files(photos), _count_files(setup.photos)
+    missing = _missing_photos(db, target, setup)
     # The live data moves on after the snapshot, so the restore may hold less than live but never more,
-    # and it must hold a file for every photo its own database lists.
-    checks = {"integrity_check": integrity_ok(db), "sheets <= live": sheets <= live_sheets, "photo files >= photo rows": files >= rows,
+    # and it must hold the file of every photo its own database lists.
+    checks = {"integrity_check": integrity_ok(db), "sheets <= live": sheets <= live_sheets, "no photo file missing": missing == 0,
               "photo files <= live": files <= live_files}
-    line = f"sheets {sheets}/{live_sheets}, photo rows {rows}, photo files {files}/{live_files}"
+    line = f"sheets {sheets}/{live_sheets}, photo rows {rows}, photo files {files}/{live_files}, {missing} photo file(s) missing"
     failed = [name for name, passed in checks.items() if not passed]
     return (not failed), ("PASS: " + line if not failed else f"FAIL ({', '.join(failed)}): {line}")
 
@@ -246,6 +271,7 @@ def main(argv=None) -> int:
     make_output_safe()
     parser = argparse.ArgumentParser(prog="hasc.backup", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db", type=Path, default=None, help="database path (default HASC_DB_PATH)")
+    parser.add_argument("--env-file", type=Path, default=None, help="settings file to use instead of config\\backup.env (setup probes new keys with it)")
     parser.add_argument("--restic", default=None, help="restic executable (default bin\\restic.exe, else restic on PATH)")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="back up now")
@@ -255,6 +281,8 @@ def main(argv=None) -> int:
     test.add_argument("target", type=Path)
     args = parser.parse_args(argv)
     setup = Setup(args.db or get_default_db_path(), args.restic)
+    if args.env_file:
+        setup.env_file = args.env_file
     try:
         if args.command == "run":
             result = run_backup(setup, prune=args.prune)

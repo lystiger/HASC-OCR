@@ -84,6 +84,7 @@ function Remove-Hasc {
     }
 
     Step "Stopping the services"
+    Stop-BackupTask
     foreach ($s in $Services) {
         if (Get-Service $s -ErrorAction SilentlyContinue) { Stop-Service $s -Force }
     }

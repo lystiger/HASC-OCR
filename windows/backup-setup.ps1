@@ -5,7 +5,9 @@
 #   ssh admin@pc 'Set-ExecutionPolicy -Scope Process Bypass -Force; & C:\HASC\tools\backup-setup.ps1' < values-then-password
 # It writes config\backup.env as hasc (so it is EFS-encrypted to hasc), makes the repository only if it does
 # not exist yet (hasc.backup init: an existing one is kept), registers the "HASC backup" task, runs one backup
-# and prints its result. Running it again is safe.
+# and prints its result. Running it again is safe. The new keys are tried on a draft first: backup.env is
+# replaced only when they work, so a typo cannot break a working backup. The values are read and written as
+# UTF-8 without a BOM and are not trimmed: a password keeps its spaces and its accents.
 param(
     [string]$InstallDir = "C:\HASC",
     [System.Security.SecureString]$HascPassword
@@ -16,8 +18,10 @@ $NonInteractive = $true  # no windows: this runs over SSH
 
 function Read-Line([string]$What) {
     $line = [Console]::In.ReadLine()
-    if ($null -eq $line -or $line.Trim().Length -eq 0) { throw "Standard input has no $What. Nothing was changed." }
-    return $line.Trim()
+    if ($null -eq $line) { throw "Standard input has no $What. Nothing was changed." }
+    $line = $line.TrimEnd("`r", "`n")
+    if ($line.Trim().Length -eq 0) { throw "Standard input has no $What. Nothing was changed." }
+    return $line
 }
 
 function Wait-BackupTask {
@@ -34,9 +38,11 @@ $Config = Join-Path $InstallDir "config"
 $Logs = Join-Path $InstallDir "logs"
 $Db = Join-Path $InstallDir "data\hasc.db"
 $Py = Join-Path $InstallDir "python\python.exe"
+$Code = Join-Path $InstallDir "HASC-OCR"
 $Status = Join-Path $Logs "backup-status.json"
 $names = @("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD", "RESTIC_REPOSITORY")
 
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false
 try {
     $values = @($names | ForEach-Object { "$_=$(Read-Line $_)" })
     if ($HascPassword) { $script:HascPassword = $HascPassword }
@@ -45,18 +51,18 @@ try {
     Step "Checking the '$Account' password"
     Test-HascPassword
 
-    Step "Writing backup.env"
+    Step "Trying the new settings, then writing backup.env"
     # Copied into place as hasc, like zalo.env: the draft sits in the logs folder (hasc and admins only).
+    # `init` opens the repository with the draft, and makes it only if it does not exist yet. The command
+    # is wrapped in one more pair of quotes so cmd /c keeps the quotes around a path with spaces.
     $draft = Join-Path $Logs "backup.env.new"
     try {
-        Set-Content $draft -Encoding ASCII -Value $values
+        [IO.File]::WriteAllText($draft, (($values -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
+        Invoke-AsHasc "`"`"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup.log`" 2>&1`"" $Code
         Invoke-AsHasc "copy /y `"$draft`" `"$(Join-Path $Config 'backup.env')`" >nul"
     } finally {
         Remove-Item $draft -Force -ErrorAction SilentlyContinue
     }
-
-    Step "Checking the repository"
-    Invoke-AsHasc "$Py -m hasc.backup --db `"$Db`" init >> `"$Logs\backup.log`" 2>&1" $InstallDir
     Step "Registering the task HASC backup (02:00 daily)"
     Register-BackupTask $InstallDir
 
@@ -64,7 +70,9 @@ try {
     $before = if (Test-Path $Status) { (Get-Item $Status).LastWriteTimeUtc } else { [datetime]::MinValue }
     Start-ScheduledTask -TaskName "HASC backup"
     Wait-BackupTask
+    $code = (Get-ScheduledTaskInfo -TaskName "HASC backup").LastTaskResult
     $result = if ((Test-Path $Status) -and (Get-Item $Status).LastWriteTimeUtc -gt $before) { Get-Content $Status -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    if ($code -ne 0) { throw "The backup task ended with code $code. See $Logs\backup.log." }
     if ($result -and $result.ok) { Write-Host "Backup OK: snapshot $($result.snapshot_id), $($result.files) files, $($result.added_bytes) bytes added, repository $($result.repo_bytes) bytes." }
     elseif ($result) { throw "Backup failed: $($result.error)" }
     else { throw "The backup left no result. See $Logs\backup.log." }
