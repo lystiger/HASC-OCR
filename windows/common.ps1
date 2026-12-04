@@ -308,11 +308,15 @@ function Register-BackupTask([string]$InstallDir) {
 function Stop-BackupTask {
     # Install, update and delete replace python.exe and restic.exe, which a running backup holds open.
     # Disabled while files are copied (a catch-up run at boot cannot start); Register-BackupTask enables it again.
+    # Throws if a run is still going after the wait: the caller has changed nothing yet. $script:BackupTaskDisabled
+    # says this run disabled it, so a failure re-enables only a task that was enabled before.
     $task = Get-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue
     if (-not $task) { return }
+    if ($task.State -ne "Disabled") { $script:BackupTaskDisabled = $true }
     Disable-ScheduledTask -TaskName "HASC backup" | Out-Null
-    Stop-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue
+    if ((Get-ScheduledTask -TaskName "HASC backup").State -eq "Running") { Stop-ScheduledTask -TaskName "HASC backup" }
     for ($i = 0; $i -lt 60 -and (Get-ScheduledTask -TaskName "HASC backup").State -eq "Running"; $i++) { Start-Sleep -Seconds 2 }
+    if ((Get-ScheduledTask -TaskName "HASC backup").State -eq "Running") { throw "The nightly backup is still running and could not be stopped. Nothing was changed. Try again in a few minutes." }
 }
 
 function Test-HascPassword {

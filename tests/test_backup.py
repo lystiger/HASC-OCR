@@ -205,7 +205,12 @@ class RunAndRestore(Install):
         self.assertEqual(code, 0, out + err)
         self.assertIn("0 photo file(s) missing", out)
         self.photo_row(folder / "never-saved.jpg", 50)  # a row whose file is not on disk
-        self.assertEqual(self.cli("run")[0], 0)
+        code, out, err = self.cli("run")
+        self.assertEqual(code, 1)  # the nightly run fails, naming the count, but still uploads the snapshot
+        self.assertIn("1 ảnh", err)
+        status = json.loads(self.setup.status.read_text(encoding="utf-8"))
+        self.assertEqual((status["ok"], bool(status["snapshot_id"])), (False, True))
+        self.assertIn("1 ảnh", status["error"])
         code, out, err = self.cli("restore-test", str(Path(self.tmp.name) / "r2"))
         self.assertEqual(code, 1)
         self.assertIn("FAIL (no photo file missing)", out)
@@ -222,6 +227,30 @@ class RunAndRestore(Install):
         code, out, err = self.cli("restore-test", str(Path(self.tmp.name) / "r"))
         self.assertEqual(code, 0, out + err)
         self.assertEqual(before, sorted(str(p) for p in (self.root / "data").rglob("*")))
+
+    def test_a_checkpoint_during_the_live_copy_is_retried_and_the_copy_stays_inside_the_target(self):
+        backup.init_repository(self.setup)
+        self.sheet(1)
+        self.assertEqual(self.cli("run")[0], 0)
+        real, mains, hit = shutil.copyfile, [], []
+
+        def copyfile(src, dst, *a, **k):
+            result = real(src, dst, *a, **k)
+            if str(src) == str(self.setup.db) + "-wal" and not hit:  # after the -wal copy, before the main file
+                hit.append(1)
+                self.sheet(2)
+                self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            if str(src) == str(self.setup.db):
+                mains.append(Path(dst))
+            return result
+
+        target = Path(self.tmp.name) / "r"
+        with mock.patch("hasc.backup.shutil.copyfile", copyfile):
+            code, out, err = self.cli("restore-test", str(target))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(len(mains), 2)  # the first copy was torn by the checkpoint, so it was done again
+        self.assertEqual(mains[0].parent.parent, target.resolve())  # the live copy sits inside the target
+        self.assertFalse(mains[0].parent.exists())  # and is gone afterwards
 
     def test_a_password_with_spaces_and_accents_works_untrimmed(self):
         password = " mật khẩu  42 "
@@ -327,6 +356,13 @@ class Status(unittest.TestCase):
             env.unlink()
             status.write_text(json.dumps({**self.good(50), "ok": False}), encoding="utf-8")
             self.assertEqual(read(), {"state": "off"})  # leftover status, backup switched off
+
+    def test_backup_env_removed_between_the_checks_means_off_not_an_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = Path(d) / "backup.env"
+            env.write_text("x")
+            with mock.patch("hasc.web.backup_status.os.path.getmtime", side_effect=FileNotFoundError):
+                self.assertEqual(read_backup_status(str(Path(d) / "none.json"), self.NOW, str(env)), {"state": "off"})
 
     def test_the_banner_follows_backup_env(self):
         with tempfile.TemporaryDirectory() as d:
@@ -447,7 +483,7 @@ class SetupScript(unittest.TestCase):
 
     def test_backup_setup_takes_secrets_from_stdin_only_and_never_reinitialises(self):
         script = self.text("backup-setup.ps1")
-        self.assertIn("[Console]::In.ReadLine()", script)
+        self.assertIn("StdIn.ReadLine()", script)
         self.assertNotRegex(script, r"(?i)param\([^)]*(AccessKey|SecretKey|ResticPassword|Repository|AwsSecret)")
         for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD", "RESTIC_REPOSITORY"):
             self.assertIn(name, script)
@@ -463,21 +499,39 @@ class SetupScript(unittest.TestCase):
             self.assertIn(part, common)
         self.assertIn("HASC backup", self.text("delete.ps1"))
 
-    def test_windows_scripts_follow_the_round_3_fixes(self):
+    def test_windows_scripts_follow_the_round_3_and_4_fixes(self):
         setup, common, install, delete = (self.text(n) for n in ("backup-setup.ps1", "common.ps1", "install.ps1", "delete.ps1"))
         init = next(line for line in setup.splitlines() if "Invoke-AsHasc" in line and "init" in line)
-        self.assertIn('`"`"$Py`"', init)  # the executable is quoted, inside the extra pair cmd /c needs
+        self.assertIn('`"$Py`"', init)  # the executable is quoted
         self.assertTrue(init.rstrip().endswith("$Code"))  # run from HASC-OCR, where the hasc package is
-        self.assertLess(setup.index("--env-file"), setup.index("copy /y"))  # probe the draft, then replace backup.env
+        self.assertLess(setup.index("--env-file"), setup.index("copy /y `\"$draft"))  # probe the draft, then replace backup.env
         self.assertIn("UTF8Encoding $false", setup)
         self.assertNotIn("-Encoding ASCII", setup)
         self.assertIn("LastTaskResult", setup)
         self.assertIn("-WorkingDirectory (Join-Path $InstallDir \"HASC-OCR\")", common)
         self.assertLess(install.index("Stop-BackupTask"), install.index("robocopy.exe"))
         self.assertIn("Unregister-ScheduledTask -TaskName \"HASC backup\"", install)  # no backup.env: no task
-        self.assertIn("Enable-ScheduledTask -TaskName \"HASC backup\"", install)  # a failed update never leaves it off
         self.assertLess(delete.index("Stop-BackupTask"), delete.index("robocopy.exe"))
         self.assertIn("HASC_BACKUP_ENV", install)
+        # round 4: the draft is unique, in config (not logs), deleted in finally; the old env is restored if registration throws
+        self.assertIn('Join-Path $Config "backup.env.$stamp.new"', setup)
+        self.assertIn("[guid]::NewGuid()", setup)
+        self.assertNotRegex(setup, r'Join-Path \$Logs "backup\.env')
+        self.assertRegex(setup, r"finally \{\s*Remove-Item \$draft, \$old")
+        self.assertRegex(setup, r"try \{ Register-BackupTask \$InstallDir \}\s*catch \{[^}]*copy /y `\"\$old`\" `\"\$live")
+        # stdin: bytes as UTF-8 from the stdin handle, no console encoding call
+        self.assertIn("[Console]::OpenStandardInput()", setup)
+        self.assertNotRegex(setup, r"\[Console\]::InputEncoding\s*=")
+        self.assertNotIn("[Console]::In.ReadLine()", setup)
+        # the stop helper throws when the task still runs, does not swallow the stop error, and flags only what it disabled
+        stop = common[common.index("function Stop-BackupTask"):common.index("function Test-HascPassword")]
+        self.assertNotIn("SilentlyContinue\n    for", stop)
+        self.assertRegex(stop, r'Stop-ScheduledTask -TaskName "HASC backup" }')
+        self.assertIn("throw", stop)
+        self.assertIn('if ($task.State -ne "Disabled") { $script:BackupTaskDisabled = $true }', stop)
+        # re-enable only when this run disabled it
+        self.assertIn("if ($script:BackupTaskDisabled) { Enable-ScheduledTask", install)
+        self.assertIn("if ($script:BackupTaskDisabled) { Enable-ScheduledTask", delete)
 
 
 if __name__ == "__main__":

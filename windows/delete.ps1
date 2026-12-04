@@ -161,6 +161,7 @@ function Remove-Hasc {
 try {
     Remove-Hasc
 } catch {
+    if ($script:BackupTaskDisabled) { Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null }
     Exit-WithError $_
 }
 # A caller reads $LASTEXITCODE; without this it would be the last native command's (robocopy's 1 is success).

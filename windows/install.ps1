@@ -424,8 +424,8 @@ function Install-Hasc {
 try {
     Install-Hasc
 } catch {
-    # Never leave the nightly backup switched off by a failed update.
-    Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null
+    # A failed update must not leave the nightly backup switched off: only if this run switched it off.
+    if ($script:BackupTaskDisabled) { Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null }
     Exit-WithError $_ "The log of each service is in $Logs."
 }
 # update.ps1 and CI read $LASTEXITCODE; without this it would be the last native command's.

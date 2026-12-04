@@ -1,7 +1,8 @@
 # Switches the nightly off-site backup on, or rotates its keys: run as Administrator, also over SSH.
 # The secrets come from stdin only, one per line, never from arguments (a command line can be read by other
 # processes and ends up in logs): AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, RESTIC_PASSWORD, RESTIC_REPOSITORY.
-# The hasc password is the fifth line, unless the caller passes -HascPassword as update.ps1 expects. Example:
+# The hasc password is the fifth line, unless the caller passes -HascPassword as update.ps1 expects (then the
+# caller must not have read stdin first: the four values would be lost in its buffer). Example:
 #   ssh admin@pc 'Set-ExecutionPolicy -Scope Process Bypass -Force; & C:\HASC\tools\backup-setup.ps1' < values-then-password
 # It writes config\backup.env as hasc (so it is EFS-encrypted to hasc), makes the repository only if it does
 # not exist yet (hasc.backup init: an existing one is kept), registers the "HASC backup" task, runs one backup
@@ -17,7 +18,9 @@ $NonInteractive = $true  # no windows: this runs over SSH
 . (Join-Path $PSScriptRoot "common.ps1")
 
 function Read-Line([string]$What) {
-    $line = [Console]::In.ReadLine()
+    # Bytes from the stdin handle, decoded as UTF-8 with no BOM: needs no console, unlike [Console]::InputEncoding.
+    if (-not $script:StdIn) { $script:StdIn = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), (New-Object System.Text.UTF8Encoding $false), $false) }
+    $line = $script:StdIn.ReadLine()
     if ($null -eq $line) { throw "Standard input has no $What. Nothing was changed." }
     $line = $line.TrimEnd("`r", "`n")
     if ($line.Trim().Length -eq 0) { throw "Standard input has no $What. Nothing was changed." }
@@ -42,7 +45,6 @@ $Code = Join-Path $InstallDir "HASC-OCR"
 $Status = Join-Path $Logs "backup-status.json"
 $names = @("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD", "RESTIC_REPOSITORY")
 
-[Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false
 try {
     $values = @($names | ForEach-Object { "$_=$(Read-Line $_)" })
     if ($HascPassword) { $script:HascPassword = $HascPassword }
@@ -52,19 +54,32 @@ try {
     Test-HascPassword
 
     Step "Trying the new settings, then writing backup.env"
-    # Copied into place as hasc, like zalo.env: the draft sits in the logs folder (hasc and admins only).
-    # `init` opens the repository with the draft, and makes it only if it does not exist yet. The command
-    # is wrapped in one more pair of quotes so cmd /c keeps the quotes around a path with spaces.
-    $draft = Join-Path $Logs "backup.env.new"
+    # The draft sits next to backup.env in the encrypted config folder (never in logs), under a unique name,
+    # and is deleted in the finally. EFS encrypts a new file to whoever creates it, so it is decrypted here
+    # (cipher /d) and encrypted to hasc by the first hasc command (cipher /e): readable by hasc only, as soon
+    # as the first task starts. `init` opens the repository with the draft, and makes it only if it does not
+    # exist yet. The command has no leading quote, so cmd /c keeps the quotes around paths with spaces.
+    # The old backup.env is kept until the task is registered: if registering throws, it is put back.
+    $stamp = [guid]::NewGuid().ToString("N")
+    $draft = Join-Path $Config "backup.env.$stamp.new"
+    $old = Join-Path $Config "backup.env.$stamp.old"
+    $live = Join-Path $Config "backup.env"
+    $hadEnv = Test-Path $live
     try {
         [IO.File]::WriteAllText($draft, (($values -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
-        Invoke-AsHasc "`"`"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup.log`" 2>&1`"" $Code
-        Invoke-AsHasc "copy /y `"$draft`" `"$(Join-Path $Config 'backup.env')`" >nul"
+        & cipher.exe /d $draft | Out-Null
+        Invoke-AsHasc "cipher /e `"$draft`" >nul & `"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup.log`" 2>&1" $Code
+        if ($hadEnv) { Invoke-AsHasc "copy /y `"$live`" `"$old`" >nul" }
+        Invoke-AsHasc "copy /y `"$draft`" `"$live`" >nul"
+        Step "Registering the task HASC backup (02:00 daily)"
+        try { Register-BackupTask $InstallDir }
+        catch {
+            if ($hadEnv) { Invoke-AsHasc "copy /y `"$old`" `"$live`" >nul" } else { Remove-Item $live -Force -ErrorAction SilentlyContinue }
+            throw
+        }
     } finally {
-        Remove-Item $draft -Force -ErrorAction SilentlyContinue
+        Remove-Item $draft, $old -Force -ErrorAction SilentlyContinue
     }
-    Step "Registering the task HASC backup (02:00 daily)"
-    Register-BackupTask $InstallDir
 
     Step "Running the first backup (the first upload can take hours)"
     $before = if (Test-Path $Status) { (Get-Item $Status).LastWriteTimeUtc } else { [datetime]::MinValue }

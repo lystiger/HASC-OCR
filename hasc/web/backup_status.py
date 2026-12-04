@@ -40,7 +40,10 @@ def read_backup_status(path: str | None = None, now: datetime | None = None, env
     if not has_status:
         if not env_path:
             return {"state": "off"}
-        setup_at = datetime.fromtimestamp(os.path.getmtime(env_path), timezone.utc)
+        try:
+            setup_at = datetime.fromtimestamp(os.path.getmtime(env_path), timezone.utc)
+        except OSError:  # switched off between the check above and now
+            return {"state": "off"}
         return {"state": "bad" if now - setup_at > OVERDUE else "wait", "ok_at": None}
     try:
         with open(path, encoding="utf-8-sig") as f:

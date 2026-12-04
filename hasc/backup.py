@@ -105,6 +105,14 @@ def integrity_ok(path: Path) -> bool:
         conn.close()
 
 
+def photo_paths(db: Path) -> list[str]:
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        return [r[0] for r in conn.execute("SELECT path FROM photos")]
+    finally:
+        conn.close()
+
+
 def snapshot_db(setup: Setup) -> Path:
     setup.snapshot_dir.mkdir(parents=True, exist_ok=True)
     target = setup.snapshot_dir / "hasc.db"
@@ -169,6 +177,9 @@ def run_backup(setup: Setup, prune: bool = False, now: datetime | None = None) -
         setup.restic_ok(env, "Mở khoá kho lưu", "unlock")
         if not setup.photos.is_dir():
             raise BackupError("Không thấy thư mục ảnh")
+        # Every photo the database lists must be on disk. The backup still goes ahead (the rest is worth
+        # keeping), but the run ends as a failure naming the count, so the office sees it.
+        absent = sum(not (Path(p) if Path(p).is_absolute() else setup.photos / p).is_file() for p in photo_paths(snap))
         # unlock only removes stale locks. After a reboot a dead run's lock can survive the first try if its
         # process id was reused; it goes once it is over 30 minutes old, so a later night's run clears it.
         done = setup.restic_ok(env, "Sao lưu", "backup", "--json", "--tag", "hasc", str(snap), str(setup.photos))
@@ -182,6 +193,8 @@ def run_backup(setup: Setup, prune: bool = False, now: datetime | None = None) -
             result["repo_bytes"] = json.loads(stats.stdout)["total_size"]
         except (ValueError, KeyError, TypeError):
             raise BackupError("restic không báo kích thước kho") from None
+        if absent:
+            raise BackupError(f"Đã sao lưu, nhưng {absent} ảnh trong cơ sở dữ liệu không còn tệp trên đĩa")
     except BackupError as e:
         error = str(e)
     except Exception as e:  # sqlite or file errors: name the kind, never the text, which may hold a path or value
@@ -223,21 +236,24 @@ def _scalar(path: Path, sql: str) -> int:
         conn.close()
 
 
-def _live_sheets(setup: Setup) -> int:
-    """Counts from a copy: opening a WAL database, even read-only, can leave -wal and -shm files in data."""
-    with tempfile.TemporaryDirectory() as tmp:
-        for suffix in ("", "-wal", "-shm"):
+def _live_sheets(setup: Setup, workdir: Path) -> int:
+    """Counts sheets from a copy in `workdir` (inside the restore target): opening a WAL database, even
+    read-only, can leave -wal and -shm files in data. A checkpoint between the two copies would tear them,
+    so the -wal goes first, then the main file, and a main file that changed meanwhile is copied again."""
+    copy = workdir / "hasc.db"
+    for _ in range(3):
+        before = os.stat(setup.db)
+        for suffix in ("-wal", ""):
             if os.path.exists(f"{setup.db}{suffix}"):
-                shutil.copyfile(f"{setup.db}{suffix}", Path(tmp, "hasc.db" + suffix))
-        return _scalar(Path(tmp, "hasc.db"), "SELECT COUNT(*) FROM sheets")
+                shutil.copyfile(f"{setup.db}{suffix}", f"{copy}{suffix}")
+        after = os.stat(setup.db)
+        if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
+            return _scalar(copy, "SELECT COUNT(*) FROM sheets")
+    raise BackupError("Cơ sở dữ liệu đang thay đổi, thử lại sau")
 
 
 def _missing_photos(db: Path, target: Path, setup: Setup) -> int:
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    try:
-        paths = [r[0] for r in conn.execute("SELECT path FROM photos")]
-    finally:
-        conn.close()
+    paths = photo_paths(db)
     return sum(not _restored(target, Path(p) if Path(p).is_absolute() else setup.photos / p).is_file() for p in paths)
 
 
@@ -254,7 +270,11 @@ def restore_test(setup: Setup, target) -> tuple[bool, str]:
     photos = _restored(target, setup.photos)
     if not db.is_file():
         return False, "FAIL: bản khôi phục không có hasc.db"
-    sheets, live_sheets = _scalar(db, "SELECT COUNT(*) FROM sheets"), _live_sheets(setup)
+    work = Path(tempfile.mkdtemp(prefix="live-", dir=target))  # not %TEMP%: that is outside the encrypted tree
+    try:
+        sheets, live_sheets = _scalar(db, "SELECT COUNT(*) FROM sheets"), _live_sheets(setup, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     rows = _scalar(db, "SELECT COUNT(*) FROM photos")
     files, live_files = _count_files(photos), _count_files(setup.photos)
     missing = _missing_photos(db, target, setup)
