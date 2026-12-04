@@ -185,6 +185,7 @@ function Install-Hasc {
     }
 
     Step "Copying Python, the code and NSSM into $InstallDir"
+    $script:FilesTouched = $true  # from here a failure leaves the backup task off: files are half replaced
     if (-not (Test-Path $InstallDir)) { New-Item -ItemType Directory -Path $InstallDir | Out-Null }
     foreach ($part in @("python", "HASC-OCR", "bin")) {
         & robocopy.exe (Join-Path $Bundle $part) (Join-Path $InstallDir $part) /MIR /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
@@ -386,7 +387,9 @@ function Install-Hasc {
     $backupEnv = Join-Path $Config "backup.env"
     if (Test-Path $backupEnv) {
         Step "Nightly backup task"
-        Register-BackupTask $InstallDir
+        # Not fatal: the website must start. The AI page and the banner show the backup as overdue.
+        try { Register-BackupTask $InstallDir }
+        catch { Write-Warning "The nightly backup task could not be registered ($($_.Exception.Message)). Run backup-setup.ps1 again." }
     } else {
         Unregister-ScheduledTask -TaskName "HASC backup" -Confirm:$false -ErrorAction SilentlyContinue
     }
@@ -424,8 +427,9 @@ function Install-Hasc {
 try {
     Install-Hasc
 } catch {
-    # A failed update must not leave the nightly backup switched off: only if this run switched it off.
-    if ($script:BackupTaskDisabled) { Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null }
+    # A failed update must not leave the nightly backup switched off: only if this run switched it off and
+    # no file was replaced yet (a backup against half-copied programs could publish a bad snapshot).
+    if ($script:BackupTaskDisabled -and -not $script:FilesTouched) { Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null }
     Exit-WithError $_ "The log of each service is in $Logs."
 }
 # update.ps1 and CI read $LASTEXITCODE; without this it would be the last native command's.

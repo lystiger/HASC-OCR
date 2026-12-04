@@ -216,6 +216,38 @@ class RunAndRestore(Install):
         self.assertIn("FAIL (no photo file missing)", out)
         self.assertIn("1 photo file(s) missing", out)
 
+    def test_a_failed_run_never_prunes_the_complete_snapshot(self):
+        backup.init_repository(self.setup)
+        folder = self.root / "data" / "photos" / "2026"
+        for i, p in enumerate(sorted(folder.iterdir())):
+            self.photo_row(p, i + 1)
+        self.assertEqual(self.cli("run")[0], 0)
+        complete = json.loads(self.setup.status.read_text(encoding="utf-8"))["snapshot_id"]
+        self.photo_row(folder / "never-saved.jpg", 50)
+        code, out, err = self.cli("run", "--prune")  # same day, same paths: forget would keep only this newer one
+        self.assertEqual(code, 1)
+        listing = self.setup.restic_run(self.setup.load_env(), "snapshots", "--json")
+        self.assertIn(complete, [snap["id"] for snap in json.loads(listing.stdout)] + [snap["short_id"] for snap in json.loads(listing.stdout)])
+        self.assertEqual(len(json.loads(listing.stdout)), 2)  # both kept: the failed run did no retention
+
+    def test_a_retry_does_not_reuse_a_wal_the_live_database_no_longer_has(self):
+        self.sheet(1)  # lives only in the WAL while self.conn stays open
+        real, hit = shutil.copyfile, []
+
+        def copyfile(src, dst, *a, **k):
+            result = real(src, dst, *a, **k)
+            if str(src) == str(self.setup.db) + "-wal" and not hit:
+                hit.append(1)
+                self.conn.execute("DELETE FROM sheets")
+                self.conn.commit()
+                self.conn.close()  # the last connection: SQLite checkpoints and removes the WAL
+            return result
+
+        work = Path(self.tmp.name) / "work"
+        work.mkdir()
+        with mock.patch("hasc.backup.shutil.copyfile", copyfile):
+            self.assertEqual(backup._live_sheets(self.setup, work), 0)
+
     def test_restore_test_leaves_no_sqlite_files_in_the_data_folder(self):
         backup.init_repository(self.setup)
         self.sheet(1)
@@ -517,8 +549,26 @@ class SetupScript(unittest.TestCase):
         self.assertIn('Join-Path $Config "backup.env.$stamp.new"', setup)
         self.assertIn("[guid]::NewGuid()", setup)
         self.assertNotRegex(setup, r'Join-Path \$Logs "backup\.env')
-        self.assertRegex(setup, r"finally \{\s*Remove-Item \$draft, \$old")
+        self.assertRegex(setup, r"finally \{\s*Remove-Item \$draft -Force")
         self.assertRegex(setup, r"try \{ Register-BackupTask \$InstallDir \}\s*catch \{[^}]*copy /y `\"\$old`\" `\"\$live")
+        # round 5
+        self.assertRegex(setup, r"cipher\.exe /d \$draft \| Out-Null\s*if \(\$LASTEXITCODE -ne 0\) \{ throw")  # a failed decrypt stops
+        self.assertIn('cipher /e `"$draft`" >nul && `"$Py`"', setup)  # init never runs on a draft that was not encrypted
+        self.assertNotIn('>nul & `"$Py`"', setup)
+        self.assertRegex(setup, r'Mutex\(\$false, "Global\\HascBackupSetup"\)')
+        self.assertIn("$mutex.WaitOne(0)", setup)
+        self.assertRegex(setup, r"finally \{\s*\$mutex\.ReleaseMutex\(\)")
+        self.assertRegex(setup, r"\$keepOld = \$true\s*if \(\$hadEnv\)[^\n]*\n\s*\$keepOld = \$false")  # a failed copy back keeps .old
+        self.assertIn("if (-not $keepOld) { Remove-Item $old", setup)
+        self.assertRegex(install, r"try \{ Register-BackupTask \$InstallDir \}\s*catch \{ Write-Warning")  # registration is not fatal
+        self.assertLess(install.index("$script:FilesTouched = $true"), install.index("robocopy.exe"))
+        self.assertLess(delete.index("$script:FilesTouched = $true"), delete.index("robocopy.exe"))
+        for text in (install, delete):
+            self.assertIn("if ($script:BackupTaskDisabled -and -not $script:FilesTouched) { Enable-ScheduledTask", text)
+        stop = common[common.index("function Stop-BackupTask"):common.index("function Test-HascPassword")]
+        self.assertIn('-ErrorAction Stop', stop)
+        self.assertIn('Category -eq "ObjectNotFound"', stop)
+        self.assertIn('$busy = @("Running", "Queued")', stop)
         # stdin: bytes as UTF-8 from the stdin handle, no console encoding call
         self.assertIn("[Console]::OpenStandardInput()", setup)
         self.assertNotRegex(setup, r"\[Console\]::InputEncoding\s*=")
@@ -526,12 +576,10 @@ class SetupScript(unittest.TestCase):
         # the stop helper throws when the task still runs, does not swallow the stop error, and flags only what it disabled
         stop = common[common.index("function Stop-BackupTask"):common.index("function Test-HascPassword")]
         self.assertNotIn("SilentlyContinue\n    for", stop)
-        self.assertRegex(stop, r'Stop-ScheduledTask -TaskName "HASC backup" }')
+        self.assertRegex(stop, r'Stop-ScheduledTask -TaskName "HASC backup" \}')
         self.assertIn("throw", stop)
         self.assertIn('if ($task.State -ne "Disabled") { $script:BackupTaskDisabled = $true }', stop)
         # re-enable only when this run disabled it
-        self.assertIn("if ($script:BackupTaskDisabled) { Enable-ScheduledTask", install)
-        self.assertIn("if ($script:BackupTaskDisabled) { Enable-ScheduledTask", delete)
 
 
 if __name__ == "__main__":

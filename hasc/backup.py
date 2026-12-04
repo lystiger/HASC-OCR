@@ -186,6 +186,8 @@ def run_backup(setup: Setup, prune: bool = False, now: datetime | None = None) -
         summary = _summary(done.stdout)
         result = {"snapshot_id": summary.get("snapshot_id"), "files": summary.get("total_files_processed"),
                   "added_bytes": summary.get("data_added")}
+        if absent:  # no retention after an incomplete backup: the older complete snapshots must survive
+            raise BackupError(f"Đã sao lưu, nhưng {absent} ảnh trong cơ sở dữ liệu không còn tệp trên đĩa")
         forget = ["forget", *KEEP] + (["--prune"] if prune or now.astimezone().weekday() == SUNDAY else [])
         setup.restic_ok(env, "Dọn bản cũ", *forget)
         stats = setup.restic_ok(env, "Đọc kích thước kho", "stats", "--mode", "raw-data", "--json")
@@ -193,8 +195,6 @@ def run_backup(setup: Setup, prune: bool = False, now: datetime | None = None) -
             result["repo_bytes"] = json.loads(stats.stdout)["total_size"]
         except (ValueError, KeyError, TypeError):
             raise BackupError("restic không báo kích thước kho") from None
-        if absent:
-            raise BackupError(f"Đã sao lưu, nhưng {absent} ảnh trong cơ sở dữ liệu không còn tệp trên đĩa")
     except BackupError as e:
         error = str(e)
     except Exception as e:  # sqlite or file errors: name the kind, never the text, which may hold a path or value
@@ -242,6 +242,8 @@ def _live_sheets(setup: Setup, workdir: Path) -> int:
     so the -wal goes first, then the main file, and a main file that changed meanwhile is copied again."""
     copy = workdir / "hasc.db"
     for _ in range(3):
+        for suffix in ("-wal", "-shm", ""):  # nothing from the last attempt: a WAL that is gone must not linger
+            Path(f"{copy}{suffix}").unlink(missing_ok=True)
         before = os.stat(setup.db)
         for suffix in ("-wal", ""):
             if os.path.exists(f"{setup.db}{suffix}"):

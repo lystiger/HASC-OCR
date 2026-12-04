@@ -45,6 +45,10 @@ $Code = Join-Path $InstallDir "HASC-OCR"
 $Status = Join-Path $Logs "backup-status.json"
 $names = @("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD", "RESTIC_REPOSITORY")
 
+# One setup at a time: two would share backup.env and the task, and one's rollback could undo the other.
+$mutex = New-Object System.Threading.Mutex($false, "Global\HascBackupSetup")
+try { $held = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $held = $true }
+if (-not $held) { Write-Host "Another backup setup is running on this PC. Wait for it to finish, then run this again." -ForegroundColor Red; exit 1 }
 try {
     $values = @($names | ForEach-Object { "$_=$(Read-Line $_)" })
     if ($HascPassword) { $script:HascPassword = $HascPassword }
@@ -65,20 +69,26 @@ try {
     $old = Join-Path $Config "backup.env.$stamp.old"
     $live = Join-Path $Config "backup.env"
     $hadEnv = Test-Path $live
+    $keepOld = $false
     try {
         [IO.File]::WriteAllText($draft, (($values -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
         & cipher.exe /d $draft | Out-Null
-        Invoke-AsHasc "cipher /e `"$draft`" >nul & `"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup.log`" 2>&1" $Code
+        if ($LASTEXITCODE -ne 0) { throw "Could not decrypt the draft settings (cipher /d exit code $LASTEXITCODE). Nothing was changed." }
+        Invoke-AsHasc "cipher /e `"$draft`" >nul && `"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup.log`" 2>&1" $Code
         if ($hadEnv) { Invoke-AsHasc "copy /y `"$live`" `"$old`" >nul" }
         Invoke-AsHasc "copy /y `"$draft`" `"$live`" >nul"
         Step "Registering the task HASC backup (02:00 daily)"
         try { Register-BackupTask $InstallDir }
         catch {
+            # If the copy back fails too, the saved old file stays for the operator.
+            $keepOld = $true
             if ($hadEnv) { Invoke-AsHasc "copy /y `"$old`" `"$live`" >nul" } else { Remove-Item $live -Force -ErrorAction SilentlyContinue }
+            $keepOld = $false
             throw
         }
     } finally {
-        Remove-Item $draft, $old -Force -ErrorAction SilentlyContinue
+        Remove-Item $draft -Force -ErrorAction SilentlyContinue
+        if (-not $keepOld) { Remove-Item $old -Force -ErrorAction SilentlyContinue }
     }
 
     Step "Running the first backup (the first upload can take hours)"
@@ -94,5 +104,7 @@ try {
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1
+} finally {
+    $mutex.ReleaseMutex()
 }
 exit 0
