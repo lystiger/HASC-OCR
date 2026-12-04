@@ -1,0 +1,75 @@
+# Switches the nightly off-site backup on, or rotates its keys: run as Administrator, also over SSH.
+# The secrets come from stdin only, one per line, never from arguments (a command line can be read by other
+# processes and ends up in logs): AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, RESTIC_PASSWORD, RESTIC_REPOSITORY.
+# The hasc password is the fifth line, unless the caller passes -HascPassword as update.ps1 expects. Example:
+#   ssh admin@pc 'Set-ExecutionPolicy -Scope Process Bypass -Force; & C:\HASC\tools\backup-setup.ps1' < values-then-password
+# It writes config\backup.env as hasc (so it is EFS-encrypted to hasc), makes the repository only if it does
+# not exist yet (hasc.backup init: an existing one is kept), registers the "HASC backup" task, runs one backup
+# and prints its result. Running it again is safe.
+param(
+    [string]$InstallDir = "C:\HASC",
+    [System.Security.SecureString]$HascPassword
+)
+$ErrorActionPreference = "Stop"
+$NonInteractive = $true  # no windows: this runs over SSH
+. (Join-Path $PSScriptRoot "common.ps1")
+
+function Read-Line([string]$What) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line -or $line.Trim().Length -eq 0) { throw "Standard input has no $What. Nothing was changed." }
+    return $line.Trim()
+}
+
+function Wait-BackupTask {
+    for ($i = 0; $i -lt 400; $i++) {
+        Start-Sleep -Seconds 30
+        $state = (Get-ScheduledTask -TaskName "HASC backup").State
+        if ($state -notin @("Queued", "Running")) { return }
+    }
+    throw "The backup is still running after 3 hours. It keeps going; see $Logs\backup.log."
+}
+
+if (-not (Test-Admin)) { throw "Run this as Administrator." }
+$Config = Join-Path $InstallDir "config"
+$Logs = Join-Path $InstallDir "logs"
+$Db = Join-Path $InstallDir "data\hasc.db"
+$Py = Join-Path $InstallDir "python\python.exe"
+$Status = Join-Path $Logs "backup-status.json"
+$names = @("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD", "RESTIC_REPOSITORY")
+
+try {
+    $values = @($names | ForEach-Object { "$_=$(Read-Line $_)" })
+    if ($HascPassword) { $script:HascPassword = $HascPassword }
+    else { $script:HascPassword = ConvertTo-SecureString (Read-Line "hasc password") -AsPlainText -Force }
+    if (-not (Test-Path (Join-Path $InstallDir "bin\restic.exe"))) { throw "bin\restic.exe is missing: update HASC first. Nothing was changed." }
+    Step "Checking the '$Account' password"
+    Test-HascPassword
+
+    Step "Writing backup.env"
+    # Copied into place as hasc, like zalo.env: the draft sits in the logs folder (hasc and admins only).
+    $draft = Join-Path $Logs "backup.env.new"
+    try {
+        Set-Content $draft -Encoding ASCII -Value $values
+        Invoke-AsHasc "copy /y `"$draft`" `"$(Join-Path $Config 'backup.env')`" >nul"
+    } finally {
+        Remove-Item $draft -Force -ErrorAction SilentlyContinue
+    }
+
+    Step "Checking the repository"
+    Invoke-AsHasc "$Py -m hasc.backup --db `"$Db`" init >> `"$Logs\backup.log`" 2>&1" $InstallDir
+    Step "Registering the task HASC backup (02:00 daily)"
+    Register-BackupTask $InstallDir
+
+    Step "Running the first backup (the first upload can take hours)"
+    $before = if (Test-Path $Status) { (Get-Item $Status).LastWriteTimeUtc } else { [datetime]::MinValue }
+    Start-ScheduledTask -TaskName "HASC backup"
+    Wait-BackupTask
+    $result = if ((Test-Path $Status) -and (Get-Item $Status).LastWriteTimeUtc -gt $before) { Get-Content $Status -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+    if ($result -and $result.ok) { Write-Host "Backup OK: snapshot $($result.snapshot_id), $($result.files) files, $($result.added_bytes) bytes added, repository $($result.repo_bytes) bytes." }
+    elseif ($result) { throw "Backup failed: $($result.error)" }
+    else { throw "The backup left no result. See $Logs\backup.log." }
+} catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    exit 1
+}
+exit 0

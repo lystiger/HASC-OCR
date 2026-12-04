@@ -354,6 +354,22 @@ The certificate names the PC's addresses at the time of the install or update, s
 
 *Turning it off.* The switch is on the Tailscale side, not on this PC: in the Tailscale admin console, remove the ACL rule that lets Lystiger's laptop reach this PC on port 22, or remove the PC from the tailnet. Nobody else can connect, because the firewall refuses addresses outside Tailscale and only the one key logs in. There is no off script on the PC. As a last resort at the PC, in PowerShell as Administrator: `Stop-Service sshd; Set-Service sshd -StartupType Disabled`. **HASC delete** does not undo autopilot.
 
+### Sao lưu và khôi phục
+
+Every night at 02:00 the task **HASC backup** (runs as `hasc`, so it can read the encrypted data) copies the database with SQLite's backup command, checks the copy, and uploads it and the photos folder to a private Backblaze B2 bucket with `restic` (`C:\HASC\bin\restic.exe`), which encrypts everything first. It keeps 7 daily, 4 weekly and 12 monthly snapshots and prunes on Sundays. A PC that was off at 02:00 backs up when it is next on. The result is in `C:\HASC\logs\backup-status.json` and `backup.log`, and one line shows at the top of the **AI** page for admins: green `Sao lưu: <time> OK, <n> ảnh, <size>`, red `Sao lưu lỗi/quá hạn` if the last run failed or the last good one is over 36 hours old, `Chưa bật sao lưu` if it is not set up.
+
+**Switch it on (admin, once; also to rotate keys):** pipe the four values and the `hasc` password on stdin, one per line, in this order: key ID, application key, restic password, repository (`s3:https://s3.<region>.backblazeb2.com/<bucket>/hasc`), then the `hasc` password. Never put them in an argument.
+
+```powershell
+& C:\HASC\tools\backup-setup.ps1    # reads 5 lines from stdin, or take -HascPassword like update.ps1
+```
+
+It writes `config\backup.env` as `hasc`, creates the repository only if none exists (an existing one is kept), registers the task and runs the first backup, which can take hours. Install and update keep the task when `backup.env` exists and never ask about it.
+
+**Test a restore (any time, ideally monthly):** as `hasc`, `C:\HASC\python\python.exe -m hasc.backup --db C:\HASC\data\hasc.db restore-test D:\restore-test`. The folder must be empty and outside `C:\HASC\data`. It restores the latest snapshot there, checks the database and counts the sheets and photo files, and prints `PASS` or `FAIL`.
+
+**Restore on a new PC:** (1) install HASC with `install.cmd`, with a fresh start. (2) Put `restic.exe` and the four values to hand (they live in the password manager, not on the PC). (3) In a PowerShell with `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `RESTIC_PASSWORD` and `RESTIC_REPOSITORY` set, run `restic restore latest --target D:\restore`. The database is `D:\restore\C\HASC\data\backups\nightly\hasc.db` and the photos are `D:\restore\C\HASC\data\photos`. (4) Delete HASC (erase everything), install again with **Yes** to existing data, and pick that `hasc.db` and its `photos` folder: the installer's import option copies both and fixes the photo paths. (5) Run `backup-setup.ps1` again to switch the nightly backup on.
+
 The numbered steps below do the same by hand, for when the installer cannot be used. They set up the website on plain HTTP (port 8080) only; HTTPS, with its certificates, third service and trusted authority, comes with the bundle installer.
 
 ### 1. Check the Windows edition

@@ -38,7 +38,7 @@ $Db = Join-Path $Data "hasc.db"
 $Py = Join-Path $InstallDir "python\python.exe"
 $Code = Join-Path $InstallDir "HASC-OCR"
 $Nssm = Join-Path $InstallDir "bin\nssm.exe"
-$ToolFiles = @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "update.cmd", "fix.cmd", "downgrade.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt")
+$ToolFiles = @("common.ps1", "install.ps1", "update.ps1", "delete.ps1", "check_update.ps1", "update.cmd", "fix.cmd", "downgrade.cmd", "delete.cmd", "autopilot.ps1", "autopilot.cmd", "autopilot_keys.txt", "backup-setup.ps1")
 
 function Set-Folder([string]$Path, [string]$HascRights) {
     if (-not (Test-Path $Path)) { New-Item -ItemType Directory -Path $Path | Out-Null }
@@ -78,7 +78,7 @@ function New-Shortcut([string]$Path, [string]$Target, [string]$Description) {
 
 function Install-Hasc {
     # --- Checks -----------------------------------------------------------------------------------
-    foreach ($part in @("python\python.exe", "HASC-OCR\hasc", "bin\nssm.exe")) {
+    foreach ($part in @("python\python.exe", "HASC-OCR\hasc", "bin\nssm.exe", "bin\restic.exe")) {
         if (-not (Test-Path (Join-Path $Bundle $part))) { throw "$part is missing next to install.ps1. Unzip the whole bundle first." }
     }
     if ((Resolve-Path $Bundle).Path.TrimEnd("\").StartsWith($InstallDir.TrimEnd("\"), [StringComparison]::OrdinalIgnoreCase)) {
@@ -298,7 +298,7 @@ function Install-Hasc {
     }
     Invoke-Native $Nssm @("install", "hasc-web", $Py, "-m uvicorn hasc.web:create_app --factory --host 0.0.0.0 --port 443 --ssl-keyfile `"$Config\server.key`" --ssl-certfile `"$Config\server.crt`"")
     Invoke-Native $Nssm @("set", "hasc-web", "AppEnvironmentExtra", "HASC_DB_PATH=$Db", "HASC_HTTPS=1",
-        "HASC_VERSION=$version", "HASC_UPDATE_STATUS=$Tools\update-status.json")
+        "HASC_VERSION=$version", "HASC_UPDATE_STATUS=$Tools\update-status.json", "HASC_BACKUP_STATUS=$Logs\backup-status.json")
     # Port 8080 only sends browsers on to HTTPS and hands out the authority (hasc/web/redirect.py).
     Invoke-Native $Nssm @("install", "hasc-redirect", $Py, "-m uvicorn hasc.web.redirect:app --host 0.0.0.0 --port 8080")
     Invoke-Native $Nssm @("set", "hasc-redirect", "AppEnvironmentExtra", "HASC_CA_CERT=$Config\ca.crt")
@@ -379,6 +379,14 @@ function Install-Hasc {
     Register-ScheduledTask -TaskName "HASC update check" -Action $checkAction -Trigger @($atStartup, (New-ScheduledTaskTrigger -Daily -At "12:00")) `
         -Principal (New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest) `
         -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 5)) -Force | Out-Null
+
+    # --- Nightly backup ---------------------------------------------------------------------------
+    # Only a PC that has config\backup.env (made by backup-setup.ps1) gets the task. Nothing is asked here.
+    $backupEnv = Join-Path $Config "backup.env"
+    if (Test-Path $backupEnv) {
+        Step "Nightly backup task"
+        Register-BackupTask $InstallDir
+    }
 
     # --- Start and check --------------------------------------------------------------------------
     Step "Starting the services"

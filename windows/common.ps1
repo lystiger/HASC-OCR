@@ -290,6 +290,20 @@ function Invoke-AsHascTask([string]$Command, [string]$WorkingDirectory) {
     if ($code -ne 0) { throw "As ${Account}: '$Command' failed with exit code $code" }
 }
 
+function Register-BackupTask([string]$InstallDir) {
+    # The nightly backup (backup-setup.ps1, install.ps1): 02:00 daily as hasc, since its data and config
+    # are EFS-encrypted to hasc. Logon type Password needs "Log on as a batch job" and hasc's password,
+    # which Windows keeps for the task. A PC that was off at 02:00 backs up when it is next on.
+    $plain = (Get-HascCredential).GetNetworkCredential().Password
+    Set-ServiceLogonRight (Get-AccountSid $Account) -Right SeBatchLogonRight
+    $action = New-ScheduledTaskAction -Execute (Join-Path $InstallDir "python\python.exe") `
+        -Argument "-m hasc.backup --db `"$InstallDir\data\hasc.db`" run" -WorkingDirectory (Join-Path $InstallDir "HASC-OCR")
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 3)
+    Register-ScheduledTask -TaskName "HASC backup" -Action $action -Trigger (New-ScheduledTaskTrigger -Daily -At "02:00") `
+        -Settings $settings -User $Account -Password $plain -RunLevel Limited -Force | Out-Null
+}
+
 function Test-HascPassword {
     try { Invoke-AsHasc "exit 0" }
     catch { $script:HascPassword = $null; throw "That is not the password of '$Account', or it could not be checked ($($_.Exception.Message)). Nothing was changed." }

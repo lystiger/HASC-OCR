@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from hasc.db import get_connection
 from hasc.web import security
 from hasc.web.auth import get_db
+from hasc.web.backup_status import read_backup_status
 from hasc.web.errors import AppError
 from hasc.web.roles import require_role
 
@@ -229,7 +230,8 @@ def _render(request, conn, user, name, **extra):
         request=request, name=name,
         context={"user": user, "ai": ai_overview(conn, datetime.now(VN).date()),
                  "zalo": zalo_overview(conn, datetime.now(timezone.utc)),
-                 "settings": get_settings(conn), **extra})
+                 "settings": get_settings(conn),
+                 "backup": read_backup_status() if user["role"] == "admin" else None, **extra})
 
 
 @router.get("/ai", response_class=HTMLResponse)
