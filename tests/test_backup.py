@@ -251,6 +251,47 @@ class Status(unittest.TestCase):
         self.assertEqual(self.read(None), {"state": "off"})
         self.assertEqual(self.read("not json")["state"], "bad")
 
+    def test_the_red_banner_is_for_admins_on_a_failed_or_overdue_backup_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Path(d) / "t.db"
+            app = create_app(db_path=db)
+            conn = get_connection(db)
+            for n, r in (("emp_user", "employee"), ("boss_user", "boss"), ("admin_user", "admin")):
+                create_user(conn, n, hash_password("pass"), role=r, active=1)
+            conn.close()
+            status = Path(d) / "backup-status.json"
+            now = datetime.now(timezone.utc)
+
+            def seen(user, data):
+                status.unlink(missing_ok=True)
+                if data is not None:
+                    status.write_text(json.dumps(data), encoding="utf-8")
+                client = TestClient(app)
+                client.post("/api/login", json={"username": user, "password": "pass"})
+                with mock.patch.dict(os.environ, {"HASC_BACKUP_STATUS": str(status)}):
+                    pages = [client.get(path).text for path in ("/office", "/ai")]
+                return ["Sao lưu dữ liệu đang lỗi hoặc quá hạn" in text for text in pages][0]
+
+            ok = {"ok": True, "ok_at": (now - timedelta(hours=2)).isoformat(), "files": 3}
+            overdue = {**ok, "ok_at": (now - timedelta(hours=40)).isoformat()}
+            failed = {**ok, "ok": False, "error": "x"}
+            self.assertTrue(seen("admin_user", failed))
+            self.assertTrue(seen("admin_user", overdue))
+            for data in (ok, None):
+                self.assertFalse(seen("admin_user", data))
+            for user in ("emp_user", "boss_user"):
+                for data in (failed, overdue, ok, None):
+                    self.assertFalse(seen(user, data), user)
+            client = TestClient(app)
+            client.post("/api/login", json={"username": "admin_user", "password": "pass"})
+            status.write_text(json.dumps(failed), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HASC_BACKUP_STATUS": str(status)}):
+                office = client.get("/office").text
+                ai = client.get("/ai").text
+            self.assertRegex(office, r'alert--error budget-alert" role="alert" id="backup-banner">\s*Sao lưu dữ liệu đang lỗi hoặc quá hạn \(lần tốt gần nhất: \d\d/\d\d/\d{4} \d\d:\d\d\)\. <a href="/ai">Xem</a>')
+            self.assertLess(ai.index('id="zalo-senders"'), ai.index('id="backup-card"'))
+            self.assertIn("<h2 class=\"card__title\">Sao lưu dữ liệu</h2>", ai)
+
     def test_the_ai_page_shows_each_state_to_admins_only(self):
         with tempfile.TemporaryDirectory() as d:
             db = Path(d) / "t.db"

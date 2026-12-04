@@ -52,6 +52,7 @@ from hasc.web.errors import AppError
 from hasc.web.roles import require_role
 from hasc.web import security
 from hasc.web.ai_stats import budget_alert, vnd
+from hasc.web.backup_status import read_backup_status
 from hasc.web.update_status import read_update_status
 from hasc.web.security import (
     generate_session_id,
@@ -164,6 +165,7 @@ def create_app(
     # Admin pages: the installed version and, when the daily check found one, a newer release.
     templates.env.globals["update_status"] = read_update_status
     templates.env.globals["ai_budget"] = budget_alert
+    templates.env.globals["backup_status"] = read_backup_status
     templates.env.filters["vnd"] = vnd
     templates.env.globals["app_version"] = os.environ.get("HASC_VERSION", "")
     app.state.templates = templates
