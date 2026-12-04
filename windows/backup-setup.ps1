@@ -49,6 +49,8 @@ $names = @("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "RESTIC_PASSWORD", "RES
 $mutex = New-Object System.Threading.Mutex($false, "Global\HascBackupSetup")
 try { $held = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $held = $true }
 if (-not $held) { Write-Host "Another backup setup is running on this PC. Wait for it to finish, then run this again." -ForegroundColor Red; exit 1 }
+# Drafts left by an interrupted setup (power cut, killed session): plaintext settings must not stay.
+Remove-Item (Join-Path $Config "backup.env.*.new"), (Join-Path $Config "backup.env.*.old") -Force -ErrorAction SilentlyContinue
 try {
     $values = @($names | ForEach-Object { "$_=$(Read-Line $_)" })
     if ($HascPassword) { $script:HascPassword = $HascPassword }

@@ -216,37 +216,26 @@ class RunAndRestore(Install):
         self.assertIn("FAIL (no photo file missing)", out)
         self.assertIn("1 photo file(s) missing", out)
 
-    def test_a_failed_run_never_prunes_the_complete_snapshot(self):
+    def test_an_incomplete_snapshot_is_never_forgotten_and_never_displaces_a_complete_one(self):
         backup.init_repository(self.setup)
         folder = self.root / "data" / "photos" / "2026"
         for i, p in enumerate(sorted(folder.iterdir())):
             self.photo_row(p, i + 1)
-        self.assertEqual(self.cli("run")[0], 0)
-        complete = json.loads(self.setup.status.read_text(encoding="utf-8"))["snapshot_id"]
+        env = self.setup.load_env()
+        snap = backup.snapshot_db(self.setup)  # A: a complete snapshot from an earlier day, tagged as a good run tags it
+        self.setup.restic_ok(env, "A", "backup", "--tag", "hasc", "--tag", "ok", "--time", "2026-11-30 10:00:00", str(snap), str(self.setup.photos))
         self.photo_row(folder / "never-saved.jpg", 50)
-        code, out, err = self.cli("run", "--prune")  # same day, same paths: forget would keep only this newer one
-        self.assertEqual(code, 1)
-        listing = self.setup.restic_run(self.setup.load_env(), "snapshots", "--json")
-        self.assertIn(complete, [snap["id"] for snap in json.loads(listing.stdout)] + [snap["short_id"] for snap in json.loads(listing.stdout)])
-        self.assertEqual(len(json.loads(listing.stdout)), 2)  # both kept: the failed run did no retention
-
-    def test_a_retry_does_not_reuse_a_wal_the_live_database_no_longer_has(self):
-        self.sheet(1)  # lives only in the WAL while self.conn stays open
-        real, hit = shutil.copyfile, []
-
-        def copyfile(src, dst, *a, **k):
-            result = real(src, dst, *a, **k)
-            if str(src) == str(self.setup.db) + "-wal" and not hit:
-                hit.append(1)
-                self.conn.execute("DELETE FROM sheets")
-                self.conn.commit()
-                self.conn.close()  # the last connection: SQLite checkpoints and removes the WAL
-            return result
-
-        work = Path(self.tmp.name) / "work"
-        work.mkdir()
-        with mock.patch("hasc.backup.shutil.copyfile", copyfile):
-            self.assertEqual(backup._live_sheets(self.setup, work), 0)
+        self.assertEqual(self.cli("run")[0], 1)  # B: a photo is missing, so the snapshot stays untagged
+        bad = json.loads(self.setup.status.read_text(encoding="utf-8"))["snapshot_id"]
+        self.conn.execute("DELETE FROM photos WHERE path LIKE '%never-saved.jpg'")
+        self.conn.commit()
+        self.assertEqual(self.cli("run", "--prune")[0], 0)  # C: healthy again, with retention
+        good = json.loads(self.setup.status.read_text(encoding="utf-8"))["snapshot_id"]
+        snaps = {x["id"]: x for x in json.loads(self.setup.restic_run(env, "snapshots", "--json").stdout)}
+        self.assertEqual(len(snaps), 3)  # A kept, B not forgotten, C new
+        self.assertIn("ok", snaps[good]["tags"])
+        self.assertNotIn("ok", snaps[bad]["tags"])
+        self.assertTrue(any("ok" in x["tags"] and x["id"] not in (good, bad) for x in snaps.values()))
 
     def test_restore_test_leaves_no_sqlite_files_in_the_data_folder(self):
         backup.init_repository(self.setup)
@@ -259,30 +248,6 @@ class RunAndRestore(Install):
         code, out, err = self.cli("restore-test", str(Path(self.tmp.name) / "r"))
         self.assertEqual(code, 0, out + err)
         self.assertEqual(before, sorted(str(p) for p in (self.root / "data").rglob("*")))
-
-    def test_a_checkpoint_during_the_live_copy_is_retried_and_the_copy_stays_inside_the_target(self):
-        backup.init_repository(self.setup)
-        self.sheet(1)
-        self.assertEqual(self.cli("run")[0], 0)
-        real, mains, hit = shutil.copyfile, [], []
-
-        def copyfile(src, dst, *a, **k):
-            result = real(src, dst, *a, **k)
-            if str(src) == str(self.setup.db) + "-wal" and not hit:  # after the -wal copy, before the main file
-                hit.append(1)
-                self.sheet(2)
-                self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
-            if str(src) == str(self.setup.db):
-                mains.append(Path(dst))
-            return result
-
-        target = Path(self.tmp.name) / "r"
-        with mock.patch("hasc.backup.shutil.copyfile", copyfile):
-            code, out, err = self.cli("restore-test", str(target))
-        self.assertEqual(code, 0, out + err)
-        self.assertEqual(len(mains), 2)  # the first copy was torn by the checkpoint, so it was done again
-        self.assertEqual(mains[0].parent.parent, target.resolve())  # the live copy sits inside the target
-        self.assertFalse(mains[0].parent.exists())  # and is gone afterwards
 
     def test_a_password_with_spaces_and_accents_works_untrimmed(self):
         password = " mật khẩu  42 "
@@ -550,6 +515,8 @@ class SetupScript(unittest.TestCase):
         self.assertIn("[guid]::NewGuid()", setup)
         self.assertNotRegex(setup, r'Join-Path \$Logs "backup\.env')
         self.assertRegex(setup, r"finally \{\s*Remove-Item \$draft -Force")
+        for text in (setup, install):  # round 6: leftovers of an interrupted setup are deleted
+            self.assertIn('Remove-Item (Join-Path $Config "backup.env.*.new"), (Join-Path $Config "backup.env.*.old") -Force', text)
         self.assertRegex(setup, r"try \{ Register-BackupTask \$InstallDir \}\s*catch \{[^}]*copy /y `\"\$old`\" `\"\$live")
         # round 5
         self.assertRegex(setup, r"cipher\.exe /d \$draft \| Out-Null\s*if \(\$LASTEXITCODE -ne 0\) \{ throw")  # a failed decrypt stops

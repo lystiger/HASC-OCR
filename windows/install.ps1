@@ -385,6 +385,7 @@ function Install-Hasc {
     # --- Nightly backup ---------------------------------------------------------------------------
     # Only a PC that has config\backup.env (made by backup-setup.ps1) gets the task. Nothing is asked here.
     $backupEnv = Join-Path $Config "backup.env"
+    Remove-Item (Join-Path $Config "backup.env.*.new"), (Join-Path $Config "backup.env.*.old") -Force -ErrorAction SilentlyContinue  # left by an interrupted setup
     if (Test-Path $backupEnv) {
         Step "Nightly backup task"
         # Not fatal: the website must start. The AI page and the banner show the backup as overdue.

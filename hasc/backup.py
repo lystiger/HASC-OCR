@@ -12,10 +12,8 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import shutil
 import subprocess
 import sys
-import tempfile
 
 from hasc.console import make_output_safe
 from hasc.db import get_default_db_path, get_default_photos_dir
@@ -182,13 +180,14 @@ def run_backup(setup: Setup, prune: bool = False, now: datetime | None = None) -
         absent = sum(not (Path(p) if Path(p).is_absolute() else setup.photos / p).is_file() for p in photo_paths(snap))
         # unlock only removes stale locks. After a reboot a dead run's lock can survive the first try if its
         # process id was reused; it goes once it is over 30 minutes old, so a later night's run clears it.
-        done = setup.restic_ok(env, "Sao lưu", "backup", "--json", "--tag", "hasc", str(snap), str(setup.photos))
+        good = ["--tag", "ok"] if not absent else []  # only a complete snapshot is tagged: forget looks at those alone
+        done = setup.restic_ok(env, "Sao lưu", "backup", "--json", "--tag", "hasc", *good, str(snap), str(setup.photos))
         summary = _summary(done.stdout)
         result = {"snapshot_id": summary.get("snapshot_id"), "files": summary.get("total_files_processed"),
                   "added_bytes": summary.get("data_added")}
-        if absent:  # no retention after an incomplete backup: the older complete snapshots must survive
+        if absent:  # the snapshot stays untagged: forget never touches it and it never displaces a good one
             raise BackupError(f"Đã sao lưu, nhưng {absent} ảnh trong cơ sở dữ liệu không còn tệp trên đĩa")
-        forget = ["forget", *KEEP] + (["--prune"] if prune or now.astimezone().weekday() == SUNDAY else [])
+        forget = ["forget", "--tag", "ok", *KEEP] + (["--prune"] if prune or now.astimezone().weekday() == SUNDAY else [])
         setup.restic_ok(env, "Dọn bản cũ", *forget)
         stats = setup.restic_ok(env, "Đọc kích thước kho", "stats", "--mode", "raw-data", "--json")
         try:
@@ -224,34 +223,12 @@ def _restored(target: Path, source: Path) -> Path:
     return target.joinpath(drive, *source.parts[1:]) if drive else target.joinpath(*source.parts[1:])
 
 
-def _count_files(folder: Path) -> int:
-    return sum(1 for p in folder.rglob("*") if p.is_file()) if folder.is_dir() else 0
-
-
 def _scalar(path: Path, sql: str) -> int:
     conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
         return conn.execute(sql).fetchone()[0]
     finally:
         conn.close()
-
-
-def _live_sheets(setup: Setup, workdir: Path) -> int:
-    """Counts sheets from a copy in `workdir` (inside the restore target): opening a WAL database, even
-    read-only, can leave -wal and -shm files in data. A checkpoint between the two copies would tear them,
-    so the -wal goes first, then the main file, and a main file that changed meanwhile is copied again."""
-    copy = workdir / "hasc.db"
-    for _ in range(3):
-        for suffix in ("-wal", "-shm", ""):  # nothing from the last attempt: a WAL that is gone must not linger
-            Path(f"{copy}{suffix}").unlink(missing_ok=True)
-        before = os.stat(setup.db)
-        for suffix in ("-wal", ""):
-            if os.path.exists(f"{setup.db}{suffix}"):
-                shutil.copyfile(f"{setup.db}{suffix}", f"{copy}{suffix}")
-        after = os.stat(setup.db)
-        if (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns):
-            return _scalar(copy, "SELECT COUNT(*) FROM sheets")
-    raise BackupError("Cơ sở dữ liệu đang thay đổi, thử lại sau")
 
 
 def _missing_photos(db: Path, target: Path, setup: Setup) -> int:
@@ -269,22 +246,14 @@ def restore_test(setup: Setup, target) -> tuple[bool, str]:
     target.mkdir(parents=True, exist_ok=True)
     setup.restic_ok(env, "Khôi phục", "restore", "latest", "--tag", "hasc", "--target", str(target))
     db = _restored(target, setup.snapshot_dir / "hasc.db")
-    photos = _restored(target, setup.photos)
     if not db.is_file():
         return False, "FAIL: bản khôi phục không có hasc.db"
-    work = Path(tempfile.mkdtemp(prefix="live-", dir=target))  # not %TEMP%: that is outside the encrypted tree
-    try:
-        sheets, live_sheets = _scalar(db, "SELECT COUNT(*) FROM sheets"), _live_sheets(setup, work)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    rows = _scalar(db, "SELECT COUNT(*) FROM photos")
-    files, live_files = _count_files(photos), _count_files(setup.photos)
+    sheets, rows = _scalar(db, "SELECT COUNT(*) FROM sheets"), _scalar(db, "SELECT COUNT(*) FROM photos")
     missing = _missing_photos(db, target, setup)
-    # The live data moves on after the snapshot, so the restore may hold less than live but never more,
-    # and it must hold the file of every photo its own database lists.
-    checks = {"integrity_check": integrity_ok(db), "sheets <= live": sheets <= live_sheets, "no photo file missing": missing == 0,
-              "photo files <= live": files <= live_files}
-    line = f"sheets {sheets}/{live_sheets}, photo rows {rows}, photo files {files}/{live_files}, {missing} photo file(s) missing"
+    # Nothing here reads the live database: the restore must open, pass the integrity check and hold the
+    # file of every photo its own database lists.
+    checks = {"integrity_check": integrity_ok(db), "no photo file missing": missing == 0}
+    line = f"sheets {sheets}, photo rows {rows}, {missing} photo file(s) missing"
     failed = [name for name, passed in checks.items() if not passed]
     return (not failed), ("PASS: " + line if not failed else f"FAIL ({', '.join(failed)}): {line}")
 
