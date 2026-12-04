@@ -180,13 +180,22 @@ def run_backup(setup: Setup, prune: bool = False, now: datetime | None = None) -
         absent = sum(not (Path(p) if Path(p).is_absolute() else setup.photos / p).is_file() for p in photo_paths(snap))
         # unlock only removes stale locks. After a reboot a dead run's lock can survive the first try if its
         # process id was reused; it goes once it is over 30 minutes old, so a later night's run clears it.
-        good = ["--tag", "ok"] if not absent else []  # only a complete snapshot is tagged: forget looks at those alone
-        done = setup.restic_ok(env, "Sao lưu", "backup", "--json", "--tag", "hasc", *good, str(snap), str(setup.photos))
+        # restic exits 3 when some files could not be read: restic_ok then fails the run before any tag is added.
+        done = setup.restic_ok(env, "Sao lưu", "backup", "--json", "--tag", "hasc", str(snap), str(setup.photos))
         summary = _summary(done.stdout)
         result = {"snapshot_id": summary.get("snapshot_id"), "files": summary.get("total_files_processed"),
                   "added_bytes": summary.get("data_added")}
         if absent:  # the snapshot stays untagged: forget never touches it and it never displaces a good one
             raise BackupError(f"Đã sao lưu, nhưng {absent} ảnh trong cơ sở dữ liệu không còn tệp trên đĩa")
+        # Only a complete snapshot is tagged, after restic exited 0: forget looks at those alone. Tagging makes a new id.
+        tagged = setup.restic_ok(env, "Đánh dấu bản tốt", "tag", "--add", "ok", "--json", str(result["snapshot_id"]))
+        for line in tagged.stdout.splitlines():
+            try:
+                changed = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(changed, dict) and changed.get("message_type") == "changed":
+                result["snapshot_id"] = changed.get("new_snapshot_id")
         forget = ["forget", "--tag", "ok", *KEEP] + (["--prune"] if prune or now.astimezone().weekday() == SUNDAY else [])
         setup.restic_ok(env, "Dọn bản cũ", *forget)
         stats = setup.restic_ok(env, "Đọc kích thước kho", "stats", "--mode", "raw-data", "--json")

@@ -237,6 +237,28 @@ class RunAndRestore(Install):
         self.assertNotIn("ok", snaps[bad]["tags"])
         self.assertTrue(any("ok" in x["tags"] and x["id"] not in (good, bad) for x in snaps.values()))
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads a chmod 000 file")
+    def test_a_snapshot_restic_exits_3_on_is_never_tagged_ok_or_forgotten(self):
+        backup.init_repository(self.setup)
+        env = self.setup.load_env()
+        snap = backup.snapshot_db(self.setup)  # A: complete, from an earlier day, tagged as a good run tags it
+        self.setup.restic_ok(env, "A", "backup", "--tag", "hasc", "--tag", "ok", "--time", "2026-11-30 10:00:00", str(snap), str(self.setup.photos))
+        unreadable = self.root / "data" / "photos" / "2026" / "p0.jpg"
+        unreadable.chmod(0)
+        try:
+            code, out, err = self.cli("run")  # B: the file exists but cannot be read, restic exits 3
+        finally:
+            unreadable.chmod(0o644)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.cli("run", "--prune")[0], 0)  # C: healthy, with retention
+        snaps = json.loads(self.setup.restic_run(env, "snapshots", "--json").stdout)
+        tags = sorted(tuple(x["tags"]) for x in snaps)
+        self.assertEqual(tags, [("hasc",), ("hasc", "ok"), ("hasc", "ok")])  # A and C tagged, B (exit 3) not, and B was kept
+        old = next(x for x in snaps if x["time"].startswith("2026-11-30"))
+        out_dir = Path(self.tmp.name) / "a-restored"
+        self.setup.restic_ok(env, "restore A", "restore", old["id"], "--target", str(out_dir))
+        self.assertEqual(len(list(out_dir.rglob("p?.jpg"))), 3)  # every photo A holds is still there
+
     def test_restore_test_leaves_no_sqlite_files_in_the_data_folder(self):
         backup.init_repository(self.setup)
         self.sheet(1)

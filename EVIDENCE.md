@@ -2,7 +2,7 @@
 
 The earlier Zalo-intake evidence is kept at [docs/evidence/zalo-intake.md](docs/evidence/zalo-intake.md).
 
-Branch `feat/backup`. Linux proofs ran with a real `restic 0.20.0` (the official linux amd64 release, SHA-256 `0ccd9fa7...07f7` checked against its `SHA256SUMS`, cached in the ignored `.venv/restic-0.20.0/`) on a local repository. All keys, passwords and data are fake. The tests are in `tests/test_backup.py`; run `PYTHONPATH=. python -m unittest -v tests.test_backup` (23 tests, about 47 s).
+Branch `feat/backup`. Linux proofs ran with a real `restic 0.20.0` (the official linux amd64 release, SHA-256 `0ccd9fa7...07f7` checked against its `SHA256SUMS`, cached in the ignored `.venv/restic-0.20.0/`) on a local repository. All keys, passwords and data are fake. The tests are in `tests/test_backup.py`; run `PYTHONPATH=. python -m unittest -v tests.test_backup` (24 tests, about 56 s).
 
 | # | Criterion | Proof |
 |---|---|---|
@@ -92,7 +92,14 @@ Linux proofs: `PYTHONPATH=. python -m unittest tests.test_backup` (23 tests, rea
 
 ## Known limits
 
-- **H2, power cut during setup.** Between the admin's `cipher /d` and the hasc task's `cipher /e` (seconds on a healthy PC, no hard bound) the draft holds the four settings in plaintext in `config\`. Power loss in that window leaves the file until the next setup or update deletes it (Round 6), and deleted plaintext can stay in unused disk space. Accepted: the PC is in the office and the keys are rotated by running setup again.
+- **H2, power cut during setup.** Between the admin's `cipher /d` and the hasc task's `cipher /e` (seconds on a healthy PC, no hard bound) the draft holds the four settings in plaintext in `config\`. Plaintext settings can remain on disk after a power cut during the hand-over, until the next setup or install (update) run deletes the leftover draft (Round 6), and deleted plaintext can stay in unused disk space. Accepted: the PC is in the office and the keys are rotated by running setup again.
 - **L1, failed overwrite of `backup.env`.** `copy /y` over the live file can fail part way; the saved `.old` is restored only if task registration then throws, not if the copy itself fails. Running `backup-setup.ps1` again fixes it.
 - **L2, disabled task after a failed registration.** An install whose `Register-BackupTask` throws warns and goes on; the task may stay disabled and `/ai` keeps showing the last healthy status until 36 h pass, then turns red. Running `backup-setup.ps1` again re-registers it.
 - **Untagged snapshots.** Snapshots of failed runs are not forgotten by the nightly job, so a long run of failing nights adds snapshots until someone fixes the cause and runs `restic forget` by hand.
+
+## Round 7: fix for TEST gate r5 (`VERDICT-backup-r5.md`)
+
+| # | Finding | Fix | Proof |
+|---|---|---|---|
+| N1 | A snapshot restic wrote while exiting 3 (some files unreadable) carried the `ok` tag, so `forget --tag ok` could drop a complete one | `run_backup` (`hasc/backup.py`) no longer pre-assigns the tag. `restic backup` must exit 0 (`restic_ok` fails the run on 3 or any other code, leaving the snapshot untagged); then, with no photo missing, `restic tag --add ok --json <id>` is run and the new snapshot id from its `changed` message goes into the status file (tagging makes a new id) | `test_a_snapshot_restic_exits_3_on_is_never_tagged_ok_or_forgotten` (real restic, a `chmod 0` photo: A complete from an earlier day, B exits 3 and the run fails, C healthy with `--prune`: tags are A `ok`, B untagged and kept, C `ok`, and every photo of A restores). Skipped when run as root. |
+| H2 | Power-cut window of the setup hand-over | No code change (accepted by Lystiger); "Known limits" now says plaintext settings can remain on disk until the next setup or install run | n/a |
