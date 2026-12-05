@@ -509,6 +509,13 @@ class SetupScript(unittest.TestCase):
         self.assertNotIn("restic init", script)  # `hasc.backup init` creates the repository only when it does not exist
         self.assertIn("hasc.backup", script)
 
+    def test_setup_init_does_not_redirect_into_backup_log(self):
+        # hasc.backup opens backup.log itself; a cmd redirect holding it open makes that append fail on Windows.
+        script = self.text("backup-setup.ps1")
+        init = next(l for l in script.splitlines() if "hasc.backup" in l and " init " in l)
+        self.assertNotIn("backup.log", init)
+        self.assertIn("backup-setup.log", init)
+
     def test_install_registers_the_task_only_when_backup_env_exists(self):
         install = self.text("install.ps1")
         self.assertTrue(re.search(r'if \(Test-Path \$backupEnv\) \{[^}]*Register-BackupTask', install))
