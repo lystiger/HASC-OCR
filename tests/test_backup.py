@@ -532,18 +532,18 @@ class SetupScript(unittest.TestCase):
         self.assertIn("Unregister-ScheduledTask -TaskName \"HASC backup\"", install)  # no backup.env: no task
         self.assertLess(delete.index("Stop-BackupTask"), delete.index("robocopy.exe"))
         self.assertIn("HASC_BACKUP_ENV", install)
-        # round 4: the draft is unique, in config (not logs), deleted in finally; the old env is restored if registration throws
-        self.assertIn('Join-Path $Config "backup.env.$stamp.new"', setup)
+        # the draft is unique, in logs (config is EFS-encrypted: admin cannot create files there), deleted in finally; the old env is restored if registration throws
+        self.assertIn('Join-Path $Logs "backup.env.$stamp.new"', setup)
+        self.assertNotIn('Join-Path $Config "backup.env.$stamp.new"', setup)
+        self.assertIn('Join-Path $Config "backup.env.$stamp.old"', setup)  # the old copy is made as hasc, in config
         self.assertIn("[guid]::NewGuid()", setup)
-        self.assertNotRegex(setup, r'Join-Path \$Logs "backup\.env')
         self.assertRegex(setup, r"finally \{\s*Remove-Item \$draft -Force")
         for text in (setup, install):  # round 6: leftovers of an interrupted setup are deleted
-            self.assertIn('Remove-Item (Join-Path $Config "backup.env.*.new"), (Join-Path $Config "backup.env.*.old") -Force', text)
+            self.assertIn('Remove-Item (Join-Path $Logs "backup.env.*.new"), (Join-Path $Config "backup.env.*.new"), (Join-Path $Config "backup.env.*.old") -Force', text)
         self.assertRegex(setup, r"try \{ Register-BackupTask \$InstallDir \}\s*catch \{[^}]*copy /y `\"\$old`\" `\"\$live")
         # round 5
-        self.assertRegex(setup, r"cipher\.exe /d \$draft \| Out-Null\s*if \(\$LASTEXITCODE -ne 0\) \{ throw")  # a failed decrypt stops
-        self.assertIn('cipher /e `"$draft`" >nul && `"$Py`"', setup)  # init never runs on a draft that was not encrypted
-        self.assertNotIn('>nul & `"$Py`"', setup)
+        self.assertNotIn("cipher", setup)  # no EFS hand-over: the draft is in logs and only hasc writes to config
+        self.assertNotIn("[IO.File]::WriteAllText($live", setup)  # admin never creates a file in config
         self.assertRegex(setup, r'Mutex\(\$false, "Global\\HascBackupSetup"\)')
         self.assertIn("$mutex.WaitOne(0)", setup)
         self.assertRegex(setup, r"finally \{\s*\$mutex\.ReleaseMutex\(\)")
