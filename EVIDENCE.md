@@ -114,3 +114,11 @@ Live failure, office PC, 2026-12-04, v1.4.7: `backup-setup.ps1` as admin over ke
 | The draft is `$Logs\backup.env.<guid>.new`, written by the admin as plain UTF-8 (no BOM), like the `zalo.env` draft in `install.ps1`. The `cipher /d` and `cipher /e` steps are gone: hasc runs `init --env-file <draft>` and then copies the draft to `config\backup.env`, which is encrypted to hasc because the folder is. `.old` is still made and put back by hasc in config. The `finally` still deletes the draft | `windows/backup-setup.ps1` (draft and `init` command), comment above the block updated | `SetupScript.test_windows_scripts_follow_the_round_3_and_4_fixes` (draft path under `$Logs` and not `$Config`, no `cipher` in the script, `.old` in config, `finally` deletes the draft). UNPROVEN on Windows until the PC run. |
 | Leftover cleanup also covers `$Logs\backup.env.*.new`; the config patterns stay for v1.4.7 drafts | `windows/backup-setup.ps1` (start of script), `windows/install.ps1` (nightly backup block) | Same test, both scripts |
 | Nothing else creates a file in `$Config` as admin for the backup: `backup-setup.ps1` writes only the draft (logs) and the status/log files are read; `install.ps1` writes `worker.env`, `known_names.json` and the Zalo draft as before (first install, before encryption, or as hasc), none of them backup files | Reviewed with `grep` for `WriteAllText`, `Set-Content`, `Copy-Item`, `New-Item` in both scripts | n/a |
+
+## Fix: setup `init` no longer redirects into backup.log (`fix/backup-setup-log`)
+
+Live failure, office PC, 2026-12-05, v1.4.8: `backup-setup.ps1` over SSH, the `init` step exited 1; `backup.log` ended with `PermissionError: [Errno 13] ... 'C:\HASC\logs\backup.log'` from `write_log`. The script ran `init >> "$Logs\backup.log" 2>&1`, so cmd held the file open for writing while `hasc/backup.py` opened it to append, and Windows refused the second writer.
+
+| Change | Where | Proof |
+|---|---|---|
+| `init` output goes to `$Logs\backup-setup.log`; rest of the command unchanged. No other script redirects into `backup.log` (`grep` for `>>`, `Out-File`, `Tee-Object` in `windows/*.ps1`) | `windows/backup-setup.ps1:79` | `SetupScript.test_setup_init_does_not_redirect_into_backup_log`. UNPROVEN on Windows until the PC run. |

@@ -76,7 +76,7 @@ try {
     $keepOld = $false
     try {
         [IO.File]::WriteAllText($draft, (($values -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
-        Invoke-AsHasc "`"`"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup.log`" 2>&1`"" $Code
+        Invoke-AsHasc "`"`"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup-setup.log`" 2>&1`"" $Code
         if ($hadEnv) { Invoke-AsHasc "copy /y `"$live`" `"$old`" >nul" }
         Invoke-AsHasc "copy /y `"$draft`" `"$live`" >nul"
         Step "Registering the task HASC backup (02:00 daily)"
