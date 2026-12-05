@@ -50,7 +50,8 @@ $mutex = New-Object System.Threading.Mutex($false, "Global\HascBackupSetup")
 try { $held = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $held = $true }
 if (-not $held) { Write-Host "Another backup setup is running on this PC. Wait for it to finish, then run this again." -ForegroundColor Red; exit 1 }
 # Drafts left by an interrupted setup (power cut, killed session): plaintext settings must not stay.
-Remove-Item (Join-Path $Config "backup.env.*.new"), (Join-Path $Config "backup.env.*.old") -Force -ErrorAction SilentlyContinue
+# The config patterns catch drafts of v1.4.7, which wrote them there.
+Remove-Item (Join-Path $Logs "backup.env.*.new"), (Join-Path $Config "backup.env.*.new"), (Join-Path $Config "backup.env.*.old") -Force -ErrorAction SilentlyContinue
 try {
     $values = @($names | ForEach-Object { "$_=$(Read-Line $_)" })
     if ($HascPassword) { $script:HascPassword = $HascPassword }
@@ -60,23 +61,22 @@ try {
     Test-HascPassword
 
     Step "Trying the new settings, then writing backup.env"
-    # The draft sits next to backup.env in the encrypted config folder (never in logs), under a unique name,
-    # and is deleted in the finally. EFS encrypts a new file to whoever creates it, so it is decrypted here
-    # (cipher /d) and encrypted to hasc by the first hasc command (cipher /e): readable by hasc only, as soon
-    # as the first task starts. `init` opens the repository with the draft, and makes it only if it does not
-    # exist yet. The command has no leading quote, so cmd /c keeps the quotes around paths with spaces.
-    # The old backup.env is kept until the task is registered: if registering throws, it is put back.
+    # The draft sits in the logs folder (hasc and admins only), under a unique name, and is deleted in the
+    # finally, like zalo.env in install.ps1. It cannot be written in config: that folder is EFS-encrypted, a
+    # new file there is encrypted to its creator, and an admin over key-only SSH has no usable EFS key. hasc
+    # reads the draft: `init` opens the repository with it (and makes it only if it does not exist yet), then
+    # hasc copies it to config\backup.env, which is encrypted to hasc. The command has no leading quote, so
+    # cmd /c keeps the quotes around paths with spaces. The old backup.env is made and put back by hasc too,
+    # and is kept until the task is registered: if registering throws, it is put back.
     $stamp = [guid]::NewGuid().ToString("N")
-    $draft = Join-Path $Config "backup.env.$stamp.new"
+    $draft = Join-Path $Logs "backup.env.$stamp.new"
     $old = Join-Path $Config "backup.env.$stamp.old"
     $live = Join-Path $Config "backup.env"
     $hadEnv = Test-Path $live
     $keepOld = $false
     try {
         [IO.File]::WriteAllText($draft, (($values -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding $false))
-        & cipher.exe /d $draft | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "Could not decrypt the draft settings (cipher /d exit code $LASTEXITCODE). Nothing was changed." }
-        Invoke-AsHasc "cipher /e `"$draft`" >nul && `"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup.log`" 2>&1" $Code
+        Invoke-AsHasc "`"`"$Py`" -m hasc.backup --db `"$Db`" --env-file `"$draft`" init >> `"$Logs\backup.log`" 2>&1`"" $Code
         if ($hadEnv) { Invoke-AsHasc "copy /y `"$live`" `"$old`" >nul" }
         Invoke-AsHasc "copy /y `"$draft`" `"$live`" >nul"
         Step "Registering the task HASC backup (02:00 daily)"
