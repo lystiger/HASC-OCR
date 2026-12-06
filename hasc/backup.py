@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -245,6 +246,23 @@ def _missing_photos(db: Path, target: Path, setup: Setup) -> int:
     return sum(not _restored(target, Path(p) if Path(p).is_absolute() else setup.photos / p).is_file() for p in paths)
 
 
+TIMESTAMP_ERROR = re.compile(r'failed to restore timestamp of "(.+?)": ')
+ERROR_COUNT = re.compile(r"Fatal: There were \d+ errors?")
+
+
+def _restore(setup: Setup, env, target: Path) -> None:
+    """restic restore. Windows: it also restores security descriptors, so a folder that copies the read-only ACL of
+    the real one cannot get its timestamp set by hasc. Exit 1 passes only when every error is that, on a folder."""
+    done = setup.restic_run(env, "restore", "latest", "--tag", "hasc", "--target", str(target))
+    if done.returncode == 0:
+        return
+    errors = [line for line in done.stderr.splitlines() if line.strip() and not ERROR_COUNT.fullmatch(line.strip())]
+    hits = [TIMESTAMP_ERROR.search(line) for line in errors]
+    if done.returncode != 1 or not errors or not all(m and Path(m.group(1).replace("\\\\", "\\")).is_dir() for m in hits):
+        raise BackupError(f"Khôi phục thất bại (mã {done.returncode}), xem backup.log")
+    setup.write_log(f"restore-test: ignored {len(errors)} folder timestamp error(s), the data checks decide")
+
+
 def restore_test(setup: Setup, target) -> tuple[bool, str]:
     target = Path(target).resolve()
     if target == setup.data or setup.data in target.parents:
@@ -253,7 +271,7 @@ def restore_test(setup: Setup, target) -> tuple[bool, str]:
         raise BackupError("Thư mục khôi phục phải trống")
     env = setup.load_env()
     target.mkdir(parents=True, exist_ok=True)
-    setup.restic_ok(env, "Khôi phục", "restore", "latest", "--tag", "hasc", "--target", str(target))
+    _restore(setup, env, target)
     db = _restored(target, setup.snapshot_dir / "hasc.db")
     if not db.is_file():
         return False, "FAIL: bản khôi phục không có hasc.db"

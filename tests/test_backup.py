@@ -284,6 +284,46 @@ class RunAndRestore(Install):
         self.assert_no_secret_anywhere(self.cli("run"), ["another fake pass phrase 7", APP_KEY, KEY_ID])
 
 
+@unittest.skipIf(sys.platform == "win32", "needs a posix restic binary")
+@unittest.skipUnless(RESTIC, "no restic on PATH and the official linux release could not be downloaded")
+class RestoreTimestampErrors(Install):
+    """Windows restic restores security descriptors, so setting a folder's timestamp can fail after the data is in."""
+    restic = RESTIC
+    FOLDER_ERROR = ('echo "ignoring error for $t: failed to restore timestamp of \\"$t\\": Access is denied." >&2\n'
+                    'echo "Fatal: There were 1 errors" >&2')
+
+    def restore_with(self, errors, name, missing_photo=False):
+        """Real backup, then a restore through a wrapper that runs the real restore and exits 1 with `errors` on stderr."""
+        backup.init_repository(self.setup)
+        photos = sorted((self.root / "data" / "photos" / "2026").iterdir()) + ([self.root / "never-saved.jpg"] if missing_photo else [])
+        for i, p in enumerate(photos):
+            self.conn.execute("INSERT INTO photos (sheet_id, path, sha256, uploaded_at) VALUES (?, ?, ?, 'x')",
+                              (self.sheet(i + 1), str(p), p.name))
+        self.conn.commit()
+        self.cli("run")
+        wrapper = Path(self.tmp.name) / "restic-wrap"
+        wrapper.write_text(f'#!/bin/sh\n"{RESTIC}" "$@"\n[ "$1" = restore ] || exit $?\nfor t; do :; done\n{errors}\nexit 1\n')
+        wrapper.chmod(0o755)
+        self.restic = str(wrapper)
+        return self.cli("restore-test", str(Path(self.tmp.name) / name))
+
+    def test_exit_1_with_only_folder_timestamp_errors_and_good_data_passes(self):
+        code, out, err = self.restore_with(self.FOLDER_ERROR, "r1")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(out.startswith("PASS"), out)
+        self.assertIn("ignored 1 folder timestamp error(s)", self.setup.log.read_text(encoding="utf-8"))
+
+    def test_exit_1_with_another_error_fails(self):
+        code, out, err = self.restore_with(self.FOLDER_ERROR + '\necho "ignoring error for x: no space left" >&2', "r2")
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED", err)
+
+    def test_exit_1_with_timestamp_errors_but_a_missing_photo_fails(self):
+        code, out, err = self.restore_with(self.FOLDER_ERROR, "r3", missing_photo=True)
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL (no photo file missing)", out)
+
+
 @unittest.skipIf(sys.platform == "win32", "the restic stubs are sh scripts")
 class Leaks(Install):
     restic = None
