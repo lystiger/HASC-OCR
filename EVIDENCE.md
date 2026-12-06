@@ -122,3 +122,14 @@ Live failure, office PC, 2026-12-05, v1.4.8: `backup-setup.ps1` over SSH, the `i
 | Change | Where | Proof |
 |---|---|---|
 | `init` output goes to `$Logs\backup-setup.log`; rest of the command unchanged. No other script redirects into `backup.log` (`grep` for `>>`, `Out-File`, `Tee-Object` in `windows/*.ps1`) | `windows/backup-setup.ps1:79` | `SetupScript.test_setup_init_does_not_redirect_into_backup_log`. UNPROVEN on Windows until the PC run. |
+
+## Fix: restore-test tolerates folder timestamp errors on Windows (`fix/restore-test`)
+
+Live failure, office PC, 2026-12-05, v1.4.9, restic 0.20.0: `restore-test` restored 21/22 files, then restic exited 1 with `failed to restore timestamp of "C:\HASC\logs\restore-test-20261205\C\HASC": Access is denied.` and `restore_test` raised. The data was fine (integrity ok, 3 sheets, 3 photos, 0 missing). Cause: restic restores Windows security descriptors, so the restored `C\HASC` gets the ACL of the real `C:\HASC` (hasc has read+execute only) and hasc cannot then set its timestamp.
+
+| Choice | Why |
+|---|---|
+| No restic option used | `restic restore --help` of 0.20.0 (the binary the tests use) lists `--exclude-xattr`/`--include-xattr` (extended attributes), `--ownership-by-name`, `--overwrite`, `--verify`, ... and nothing that skips security descriptors. A restic forum thread on 0.17 "Access is denied" errors also says such an option would have to be added. |
+| `_restore` in `hasc/backup.py:253` (used by `restore_test`) accepts exit code 1 only if every error line on stderr (the `Fatal: There were N errors` summary excluded) is `failed to restore timestamp of "<path>"` and `<path>` is a folder; it logs the ignored count to `backup.log` | Smallest correct rule: any other error line, any other exit code, or a non-folder path still raises `BackupError`. The checks after it (hasc.db present, integrity_check, no photo file missing) stay the verdict. `restic_ok` and the run/init/forget paths are unchanged. |
+
+Proof (real restic 0.20.0 through an sh wrapper that runs the real restore, then prints the errors and exits 1): `RestoreTimestampErrors.test_exit_1_with_only_folder_timestamp_errors_and_good_data_passes`, `.test_exit_1_with_another_error_fails`, `.test_exit_1_with_timestamp_errors_but_a_missing_photo_fails`. The real Windows ACL behaviour is UNPROVEN until the PC run; the error text is taken from the live log in the report.
