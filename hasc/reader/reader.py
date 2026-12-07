@@ -131,7 +131,7 @@ class CloudReader:
                 self._count(reply)
                 try:
                     result = self._parse(reply)
-                except InvalidReply as error:
+                except Exception as error:  # an odd reply shape that _parse trips over is as unusable as InvalidReply
                     traces.reject(error)
                     raise
             except (TransportError, InvalidReply) as error:
@@ -165,7 +165,9 @@ class CloudReader:
             except (KeyError, IndexError, TypeError):
                 words = []
                 traces.reject("reply has no content")
-        word = words[0].strip(".,") if words else ""
+            word = words[0].strip(".,") if words else ""
+            if word not in TURNS and words:
+                traces.reject(f"unrecognised turn answer {word[:40]!r}")
         return TURNS.get(word, 0), dict(self.spent)
 
     def _count(self, reply):

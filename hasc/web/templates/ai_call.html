@@ -22,7 +22,7 @@
       <div><dt>Thời gian</dt><dd class="num">{{ (call.latency_ms / 1000)|round(1) ~ " s" if call.latency_ms is not none else "—" }}</dd></div>
       <div><dt>Token vào / ra</dt><dd class="num">{{ call.prompt_tokens if call.prompt_tokens is not none else "—" }} / {{ call.completion_tokens if call.completion_tokens is not none else "—" }}</dd></div>
       <div><dt>Chi phí (USD)</dt><dd class="num">{{ call.cost_usd if call.cost_usd is not none else "—" }}</dd></div>
-      <div><dt>Ảnh</dt><dd>{% if sheet_id %}<a href="/office/sheets/{{ sheet_id }}">Biểu mẫu #{{ sheet_id }}</a>{% elif call.photo_id %}<span class="num">#{{ call.photo_id }}</span>{% else %}—{% endif %}</dd></div>
+      <div><dt>Ảnh</dt><dd>{% if call.photo_id %}<span class="num">#{{ call.photo_id }}</span>{% if sheet_id %} · <a href="/office/sheets/{{ sheet_id }}">Biểu mẫu #{{ sheet_id }}</a>{% endif %}{% else %}—{% endif %}</dd></div>
       <div><dt>Việc đọc</dt><dd class="num">{{ call.read_job_id or "—" }}</dd></div>
       <div><dt>Lượt cổng Zalo</dt><dd class="num">{{ call.gate_call_id or "—" }}</dd></div>
       <div><dt>Lỗi</dt><dd>{{ call.error or "—" }}</dd></div>

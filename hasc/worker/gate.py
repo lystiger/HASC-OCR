@@ -135,7 +135,11 @@ def _dispatch(conn, reader, inbox_id, jpeg, stamp):
                 WHERE id = ?
             """, (int(error is None), number("cost"), number("prompt_tokens"), number("completion_tokens"), error,
                   call_id))
-        gate = parse_gate(text) if error is None else None
+        try:
+            gate = parse_gate(text) if error is None else None
+        except Exception as failure:
+            traces.reject(f"gate reply cannot be parsed: {type(failure).__name__}")
+            raise
         if gate is None and reply is not None:  # an HTTP 200 the gate cannot use
             traces.reject("gate reply has no usable layout")
     return gate

@@ -143,6 +143,14 @@ class Gate(GateTest):
         self.assertEqual((call["outcome"], call["raw_reply"]), ("invalid_reply", "I cannot read this photo"))
         self.assertEqual(self.conn.execute("SELECT ok FROM gate_calls").fetchone()["ok"], 1, "gate_calls rows are as before")
 
+    def test_criterion_23_a_gate_reply_that_is_not_text_is_invalid_reply(self):
+        self.deliver(vn(2026, 10, 19, 15))
+        self.transport.replies.append(["not", "text"])
+        run_counts = gate.run_gate_batch(self.conn, self.reader, self.photos, vn(2026, 10, 19, 23))
+        self.assertEqual(run_counts["error"], 1)
+        (call,) = self.conn.execute("SELECT outcome FROM ai_calls").fetchall()
+        self.assertEqual(call["outcome"], "invalid_reply")
+
     def test_criterion_7_gate_calls_are_unchanged_when_the_trace_write_fails(self):
         self.deliver(vn(2026, 10, 19, 15))
         self.batch(front())
@@ -247,6 +255,65 @@ class Failures(TraceTest):
         self.assertNotIn("MARKER", first["raw_reply"])
 
 
+class RoundTwo(TraceTest):
+    NOW = datetime(2026, 12, 7, 3, 0, tzinfo=timezone.utc)
+
+    def seed(self, count, age):
+        at = (self.NOW - age).isoformat(timespec="microseconds")
+        with self.conn:
+            self.conn.executemany("INSERT INTO ai_calls (at, kind, outcome, raw_reply) VALUES (?, 'read', 'ok', 'text')",
+                                  [(at,)] * count)
+
+    def test_criterion_23_markers_nested_inside_choices_are_not_stored(self):
+        envelope = {"id": "gen-9", "model": "m", "usage": USAGE, "choices": [
+            {"finish_reason": "stop", "index": 0, "echo": "CHOICE-MARKER",
+             "message": {"role": "assistant", "content": None, "refusal": "no", "prompt": "PROMPT-MARKER",
+                         "images": ["IMAGE-MARKER"]}}]}
+        self.traced(envelope, reply(GOOD)).read(b"jpg")
+        stored = self.calls()[0]["raw_reply"]
+        self.assertNotIn("MARKER", stored)
+        self.assertEqual(json.loads(stored)["choices"],
+                         [{"finish_reason": "stop", "index": 0, "message": {"role": "assistant", "refusal": "no"}}])
+
+    def test_criterion_23_a_reply_the_parser_trips_over_is_invalid_reply(self):
+        cloud = self.traced({"choices": [{"message": {"content": ["not", "text"]}}], "usage": USAGE})
+        with self.assertRaises(TypeError):  # the reader's own behaviour, unchanged
+            cloud.read(b"jpg")
+        self.assertEqual([r["outcome"] for r in self.calls()], ["invalid_reply"])
+
+    def test_criterion_23_an_unrecognised_turn_word_is_invalid_reply_and_keeps_rotation_zero(self):
+        cloud = self.traced(reply("sideways"), reply("left"))
+        self.assertEqual(cloud.turn(jpeg())[0], 0)
+        self.assertEqual(cloud.turn(jpeg())[0], 90)
+        self.assertEqual([r["outcome"] for r in self.calls()], ["invalid_reply", "ok"])
+
+    def test_criterion_24_a_lock_held_for_most_of_the_budget_is_waited_out_within_it(self):
+        import threading
+        import time
+        self.seed(10, timedelta(days=100))
+        self.conn.commit()
+        holder = sqlite3.connect(self.db_path, check_same_thread=False)
+        holder.execute("BEGIN IMMEDIATE")
+        threading.Timer(2.5, holder.rollback).start()
+        self.addCleanup(holder.close)
+        started = time.monotonic()
+        done = traces.blank_old_replies(self.conn, self.NOW, budget=3, busy_ms=300)
+        self.assertTrue(done, "the lock was released inside the budget, so the pass finished")
+        self.assertLess(time.monotonic() - started, 3 + 0.5)
+        self.conn.commit()
+        holder.close()
+        # a lock that outlasts the budget ends the pass at about budget + one busy wait
+        self.seed(10, timedelta(days=100))
+        self.conn.commit()
+        other = sqlite3.connect(self.db_path)
+        other.execute("BEGIN IMMEDIATE")
+        self.addCleanup(other.close)
+        started = time.monotonic()
+        self.assertFalse(traces.blank_old_replies(self.conn, self.NOW, budget=1, busy_ms=300))
+        self.assertLess(time.monotonic() - started, 1 + 0.5)
+        self.assertEqual(self.conn.execute("PRAGMA busy_timeout").fetchone()[0], 5000, "the connection's own wait is restored")
+
+
 class Retention(TraceTest):
     NOW = datetime(2026, 12, 7, 3, 0, tzinfo=timezone.utc)
 
@@ -319,6 +386,7 @@ class Pages(TraceTest):
         self.assertEqual(detail.status_code, 200)
         self.assertIn("RAW-SECRET-REPLY", detail.text)
         self.assertIn(f"/office/sheets/{self.sheet}", detail.text)
+        self.assertIn(f'<span class="num">#{self.photo}</span>', detail.text)
         self.assertNotIn("RAW-SECRET-REPLY", page.text, "the list carries no raw reply")
         for name in ("boss_user", "emp_user"):
             other = self.client(name)
@@ -326,6 +394,24 @@ class Pages(TraceTest):
             ai = other.get("/ai")
             self.assertNotIn("RAW-SECRET-REPLY", ai.text)
             self.assertNotIn("Lượt gọi AI", ai.text)
+
+    def test_criterion_8_a_failed_reads_error_text_reaches_admins_only(self):
+        from hasc.worker import jobs as worker_jobs
+        cloud = CloudReader(traces.TracedTransport(lambda body: reply("layout=MARKER-CUSTOMER"), lambda: self.conn),
+                            NAMES, "primary", sleep=lambda s: None)
+        reader = type("R", (), {"turn": lambda s, i: cloud.turn(i),
+                                "read": lambda s, p: read_sheet(cloud, Path(p).read_bytes())})()
+        worker_jobs.run_pending(self.conn, reader, self.root / "scratch")
+        self.assertEqual(self.conn.execute("SELECT status FROM read_jobs").fetchone()[0], "failed")
+        admin = self.client("admin_user")
+        for path in ("/ai", "/ai/partial", "/api/ai/stats"):
+            self.assertIn("MARKER-CUSTOMER", admin.get(path).text, path)
+        boss = self.client("boss_user")
+        for path in ("/ai", "/ai/partial", "/api/ai/stats"):
+            res = boss.get(path)
+            self.assertEqual(res.status_code, 200, path)
+            self.assertNotIn("MARKER-CUSTOMER", res.text, path)
+        self.assertIn("đọc ảnh không được", boss.get("/ai/partial").text)
 
     def test_criterion_8_the_list_filters_by_kind_outcome_and_sheet(self):
         with self.conn:

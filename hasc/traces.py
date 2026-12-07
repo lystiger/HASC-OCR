@@ -17,7 +17,10 @@ log = logging.getLogger(__name__)
 RETENTION_DAYS = 90
 BATCH = 500
 BUDGET_SECONDS = 10
+BUSY_MS = 1000  # retention's own lock wait, so a held lock cannot push a pass far past its budget
 ENVELOPE_KEYS = ("id", "model", "choices", "usage", "error")  # all that is kept of a reply with no message text
+CHOICE_KEYS = ("finish_reason", "index")  # and of each choice, with only role and refusal of its message
+MESSAGE_KEYS = ("role", "refusal")
 _current: ContextVar[dict | None] = ContextVar("hasc_trace_links", default=None)
 
 
@@ -56,6 +59,15 @@ def _prompt_text(body):
     return "\n".join(parts)
 
 
+def _choice(choice):
+    if not isinstance(choice, dict):
+        return None
+    kept = {k: choice[k] for k in CHOICE_KEYS if k in choice}
+    if isinstance(choice.get("message"), dict):
+        kept["message"] = {k: choice["message"][k] for k in MESSAGE_KEYS if k in choice["message"]}
+    return kept
+
+
 def _raw_reply(reply):
     try:
         text = reply["choices"][0]["message"]["content"]
@@ -64,7 +76,10 @@ def _raw_reply(reply):
     if isinstance(text, str):
         return text
     if isinstance(reply, dict):
-        return json.dumps({k: reply[k] for k in ENVELOPE_KEYS if k in reply}, ensure_ascii=False, default=str)
+        kept = {k: reply[k] for k in ENVELOPE_KEYS if k in reply}
+        if isinstance(kept.get("choices"), list):
+            kept["choices"] = [_choice(c) for c in kept["choices"]]
+        return json.dumps(kept, ensure_ascii=False, default=str)
     return None
 
 
@@ -141,23 +156,33 @@ class TracedTransport:
         self._guard(update, "result")
 
 
-def blank_old_replies(conn, now, budget=BUDGET_SECONDS, batch=BATCH, clock=time.monotonic):
+def blank_old_replies(conn, now, budget=BUDGET_SECONDS, batch=BATCH, clock=time.monotonic, busy_ms=BUSY_MS):
     """Set raw_reply to NULL on rows strictly older than 90 days, `batch` rows per short transaction, for at most
-    `budget` seconds. True when no eligible row is left, False when it stopped early (time or a held lock): the
-    next run goes on. It never raises on a busy database."""
+    `budget` seconds. True when no eligible row is left, False when it stopped early (time or a lock still held
+    when the budget ran out): the next run goes on. It never raises on a busy database."""
     cutoff = (now.astimezone(timezone.utc) - timedelta(days=RETENTION_DAYS)).isoformat(timespec="microseconds")
     started = clock()
+    normal = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    conn.execute(f"PRAGMA busy_timeout = {int(busy_ms)}")
     try:
         while True:
-            with conn:
-                blanked = conn.execute("""
-                    UPDATE ai_calls SET raw_reply = NULL WHERE id IN (
-                        SELECT id FROM ai_calls WHERE at < ? AND raw_reply IS NOT NULL LIMIT ?)
-                """, (cutoff, batch)).rowcount
+            try:
+                with conn:
+                    blanked = conn.execute("""
+                        UPDATE ai_calls SET raw_reply = NULL WHERE id IN (
+                            SELECT id FROM ai_calls WHERE at < ? AND raw_reply IS NOT NULL LIMIT ?)
+                    """, (cutoff, batch)).rowcount
+            except sqlite3.OperationalError as error:
+                if "locked" not in str(error) and "busy" not in str(error):
+                    log.warning("AI trace retention stopped: %s", error)
+                    return False
+                if clock() - started >= budget:
+                    log.warning("AI trace retention stopped, the database stayed locked: %s", error)
+                    return False
+                continue
             if blanked < batch:
                 return True
             if clock() - started >= budget:
                 return False
-    except sqlite3.OperationalError as error:
-        log.warning("AI trace retention stopped: %s", error)
-        return False
+    finally:
+        conn.execute(f"PRAGMA busy_timeout = {normal}")
