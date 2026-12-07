@@ -150,6 +150,10 @@
   </section>
   {% endif %}
 
+  {% if calls is not none %}
+  {% include "ai_calls_partial.html" %}
+  {% endif %}
+
   {% if backup %}
   <section class="card" id="backup-card">
     <h2 class="card__title">Sao lưu dữ liệu</h2>

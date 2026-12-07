@@ -18,7 +18,7 @@ from hasc.web import security
 from hasc.web.auth import get_db
 from hasc.web.backup_status import read_backup_status
 from hasc.web.errors import AppError
-from hasc.web.roles import require_role
+from hasc.web.roles import ROLE_PERMISSIONS, require_role
 
 router = APIRouter()
 
@@ -238,13 +238,16 @@ def _render(request, conn, user, name, **extra):
 def ai_page(request: Request, user: dict = Depends(require_role("view_ai")),
             conn: sqlite3.Connection = Depends(get_db)):
     from hasc.web.zalo_inbox import zalo_admin_context
+    from hasc.web.ai_calls import calls_overview
     zalo_admin = zalo_admin_context(conn) if user["role"] == "admin" else None
+    calls = calls_overview(conn, request.query_params) if user["role"] in ROLE_PERMISSIONS["view_ai_calls"] else None
     zalo_done = request.query_params.get("zalo_done")
     zalo_error = request.query_params.get("zalo_error")
     return _render(
         request, conn, user, "ai.html",
         saved=request.query_params.get("saved") == "1",
         zalo_admin=zalo_admin,
+        calls=calls,
         zalo_done=zalo_done[:300] if zalo_done else None,
         zalo_error=zalo_error[:300] if zalo_error else None,
     )

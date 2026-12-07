@@ -32,6 +32,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "manage_ai_budget": {"admin"},
     # 12. Zalo inbox on the AI page: bosses and admins see it, only admins retry a failed download
     "manage_zalo": {"admin"},
+    # 14. AI call traces with the model's raw reply (decision 011): admins only
+    "view_ai_calls": {"admin"},
     # 13. Move one sheet to another date, shift and page (zalo-intake spec R8): employees, bosses and admins (Lystiger, 2026-12-02)
     "move_sheet": {"employee", "boss", "admin"},
 }

@@ -561,6 +561,7 @@ def create_app(
     from hasc.web.corrections import router as corrections_router
     from hasc.web.review import router as review_router
     from hasc.web.ai_stats import router as ai_router
+    from hasc.web.ai_calls import router as ai_calls_router
     from hasc.web.zalo_inbox import router as zalo_router
     from hasc.web.forms import router as forms_router
 
@@ -572,6 +573,7 @@ def create_app(
     app.include_router(review_router)
     app.include_router(ai_router)
     app.include_router(zalo_router)
+    app.include_router(ai_calls_router)
     app.include_router(forms_router)
 
     # -------------------------------------------------------------------------

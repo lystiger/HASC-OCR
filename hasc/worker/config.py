@@ -11,6 +11,8 @@ import os
 import sys
 from pathlib import Path
 
+from hasc import traces
+from hasc.db import get_connection
 from hasc.reader.reader import CloudReader, openrouter_transport
 from hasc.reader.reading import read_sheet
 
@@ -49,7 +51,8 @@ def cloud_reader_from_env(env_path=None):
         if not values.get(name):
             sys.exit(f"{name} missing from {env_path}")
     names = json.loads(Path(values["HASC_KNOWN_NAMES"]).read_text(encoding="utf-8"))
-    cloud = CloudReader(openrouter_transport(values["OPENROUTER_API_KEY"]), names,
+    cloud = CloudReader(traces.TracedTransport(openrouter_transport(values["OPENROUTER_API_KEY"]),
+                                                  lambda: get_connection(auto_migrate=False)), names,
                         values["HASC_READER_MODEL"], values.get("HASC_READER_FALLBACK") or None)
     return CloudPhotoReader(cloud)
 
