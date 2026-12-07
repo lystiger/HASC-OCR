@@ -1,4 +1,4 @@
-"""Spec R9 and criteria 14 and 18: nothing but the summary sends a Zalo message, and no test touches private data."""
+"""Spec R9 and criteria 14 and 18: only the modules listed below send a Zalo message, and no test touches private data."""
 import ast
 from pathlib import Path
 import unittest
@@ -7,7 +7,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # The only modules that may ask the Bot API to send a message:
 # - hasc/zalo/summary.py: 9:00 daily summary (P151)
 # - hasc/zalo/join.py: single confirmation reply on a valid factory join code (Decision 007)
-SENDERS = {"hasc/zalo/summary.py", "hasc/zalo/join.py"}
+# - hasc/notify.py: health alerts to ZALO_ALERT_CHAT_ID (decision 011, watchdog spec R9)
+SENDERS = {"hasc/zalo/summary.py", "hasc/zalo/join.py", "hasc/notify.py"}
 PRIVATE = ("Documents/" + "HASC", ".config/" + "hasc-ocr")
 
 

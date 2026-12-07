@@ -84,6 +84,7 @@ function Remove-Hasc {
     }
 
     Step "Stopping the services"
+    Stop-WatchdogTask
     Stop-BackupTask
     foreach ($s in $Services) {
         if (Get-Service $s -ErrorAction SilentlyContinue) { Stop-Service $s -Force }
@@ -115,6 +116,7 @@ function Remove-Hasc {
     Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -eq $CaSubject } | Remove-Item
     Unregister-ScheduledTask -TaskName "HASC update check" -Confirm:$false -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName "HASC backup" -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName "HASC watchdog" -Confirm:$false -ErrorAction SilentlyContinue
     if (Test-Path $InstallDir) {
         Remove-Item $InstallDir -Recurse -Force
     }
@@ -163,6 +165,7 @@ try {
     Remove-Hasc
 } catch {
     if ($script:BackupTaskDisabled -and -not $script:FilesTouched) { Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null }
+    if ($script:WatchdogTaskDisabled -and -not $script:FilesTouched) { Enable-ScheduledTask -TaskName "HASC watchdog" -ErrorAction SilentlyContinue | Out-Null }
     Exit-WithError $_
 }
 # A caller reads $LASTEXITCODE; without this it would be the last native command's (robocopy's 1 is success).

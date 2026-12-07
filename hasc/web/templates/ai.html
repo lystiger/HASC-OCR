@@ -154,6 +154,55 @@
   {% include "ai_calls_partial.html" %}
   {% endif %}
 
+  {% if watchdog %}
+  <section class="card" id="watchdog-card">
+    <h2 class="card__title">Giám sát hệ thống</h2>
+    {% if watchdog.stale %}
+    <p class="alert alert--error" id="watchdog-last-run" role="alert">Lần kiểm tra cuối: {{ watchdog.last_run|vntime }}. Đã quá 30 phút, bộ giám sát không chạy.</p>
+    {% elif watchdog.last_run %}
+    <p id="watchdog-last-run">Lần kiểm tra cuối: {{ watchdog.last_run|vntime }}</p>
+    {% else %}
+    <p class="muted" id="watchdog-last-run">Bộ giám sát chưa chạy lần nào</p>
+    {% endif %}
+    {% if watchdog.checks %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Mục</th><th>Trạng thái</th><th style="min-width: 14rem">Lý do</th><th>Từ lúc</th></tr></thead>
+        <tbody>
+          {% for c in watchdog.checks %}
+          <tr>
+            <td>{{ c.label }}</td>
+            <td>{% if c.state == 'ok' %}<span class="badge badge--ok">Ổn</span>{% else %}<span class="badge badge--danger">Lỗi</span>{% endif %}</td>
+            <td>{{ c.reason or "—" }}</td>
+            <td class="num">{{ c.since|vntime }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+    <h3 style="margin-top: 1.25rem">Tin cảnh báo gần đây</h3>
+    {% if watchdog.notifications %}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Tạo lúc</th><th style="min-width: 14rem">Nội dung</th><th>Trạng thái</th></tr></thead>
+        <tbody>
+          {% for n in watchdog.notifications %}
+          <tr>
+            <td class="num">{{ n.created_at|vntime }}</td>
+            <td>{{ n.text }}</td>
+            <td>{{ n.status_label }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted">Chưa có tin nào.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if backup %}
   <section class="card" id="backup-card">
     <h2 class="card__title">Sao lưu dữ liệu</h2>

@@ -13,61 +13,20 @@ import sqlite3
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from hasc.budget import VN, budget_status, gate_month, get_settings, month_cost_usd, month_window
 from hasc.db import get_connection
 from hasc.web import security
 from hasc.web.auth import get_db
 from hasc.web.backup_status import read_backup_status
 from hasc.web.errors import AppError
 from hasc.web.roles import ROLE_PERMISSIONS, require_role
+from hasc.web.watchdog_status import watchdog_overview
 
 router = APIRouter()
 
-VN = timezone(timedelta(hours=7))
-DEFAULT_RATE = 26000  # VND per USD until an admin sets one
-ALERT_AT = 0.8
 HEATMAP_WEEKS = 26
 # Days are counted in Vietnam time; stored times are UTC ISO text.
 LOCAL_DAY = "date(substr({col}, 1, 19), '+7 hours')"
-
-
-def get_settings(conn: sqlite3.Connection) -> dict:
-    rows = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM app_settings")}
-    return {"budget_vnd": int(rows.get("ai_budget_vnd", 0)), "rate": int(rows.get("usd_vnd_rate", DEFAULT_RATE))}
-
-
-def month_window(today: date) -> tuple[str, str]:
-    """The Vietnam calendar month holding `today`, as UTC ISO bounds [start, end)."""
-    start = datetime(today.year, today.month, 1, tzinfo=VN)
-    end = datetime(today.year + (today.month == 12), today.month % 12 + 1, 1, tzinfo=VN)
-    return start.astimezone(timezone.utc).isoformat(), end.astimezone(timezone.utc).isoformat()
-
-
-def month_cost_usd(conn: sqlite3.Connection, today: date) -> float:
-    start, end = month_window(today)
-    row = conn.execute("""
-        SELECT COALESCE(SUM(cost_usd), 0) AS usd FROM read_jobs
-        WHERE COALESCE(finished_at, started_at) >= ? AND COALESCE(finished_at, started_at) < ?
-    """, (start, end)).fetchone()
-    return float(row["usd"]) + _gate_month(conn, start, end)["cost_usd"]
-
-
-def _gate_month(conn: sqlite3.Connection, start: str, end: str) -> dict:
-    """What the Zalo gate's dispatches cost in [start, end): every dispatch is a paid call, failed ones included."""
-    row = conn.execute("""
-        SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
-               COALESCE(SUM(prompt_tokens), 0) + COALESCE(SUM(completion_tokens), 0) AS tokens
-        FROM gate_calls WHERE at >= ? AND at < ?
-    """, (start, end)).fetchone()
-    return {"cost_usd": float(row["cost_usd"]), "tokens": int(row["tokens"])}
-
-
-def budget_status(conn: sqlite3.Connection, today: date) -> dict:
-    settings = get_settings(conn)
-    spent_vnd = round(month_cost_usd(conn, today) * settings["rate"])
-    budget = settings["budget_vnd"]
-    share = spent_vnd / budget if budget else 0.0
-    level = "over" if budget and share >= 1 else "near" if budget and share >= ALERT_AT else None
-    return {"spent_vnd": spent_vnd, "budget_vnd": budget, "share": share, "level": level, "rate": settings["rate"]}
 
 
 def accuracy(conn: sqlite3.Connection, start_day: str, end_day: str) -> dict:
@@ -172,7 +131,7 @@ def ai_overview(conn: sqlite3.Connection, today: date, full_errors: bool = False
     heat_start = today - timedelta(days=today.weekday() + 7 * (HEATMAP_WEEKS - 1))
     per_day = daily(conn, heat_start, today)
     reads = int(month["reads"] or 0)
-    gate = _gate_month(conn, start, end)
+    gate = gate_month(conn, start, end)
     cost_vnd = round((float(month["cost_usd"]) + gate["cost_usd"]) * budget["rate"])
     recent = [(today - timedelta(days=i)) for i in range(14)]
     return {
@@ -254,6 +213,7 @@ def ai_page(request: Request, user: dict = Depends(require_role("view_ai")),
         saved=request.query_params.get("saved") == "1",
         zalo_admin=zalo_admin,
         calls=calls,
+        watchdog=watchdog_overview(conn) if user["role"] == "admin" else None,
         zalo_done=zalo_done[:300] if zalo_done else None,
         zalo_error=zalo_error[:300] if zalo_error else None,
     )

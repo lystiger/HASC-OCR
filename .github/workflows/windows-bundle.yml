@@ -140,6 +140,13 @@ jobs:
           $efs = cipher /c C:\HASC\data\hasc.db | Out-String
           Check "database encrypted to hasc" ($efs -cmatch '(?ms)^E hasc\.db.*Users who can decrypt:\s+(\S+\\)?hasc\b')
           Check "tools installed" (Test-Path C:\HASC\tools\delete.ps1)
+          # The health watchdog: registered as hasc, and a real run under it may query the services and trusts HTTPS.
+          $wd = Get-ScheduledTask -TaskName "HASC watchdog"
+          Check "watchdog task runs as hasc every 15 minutes ($($wd.Principal.UserId), $($wd.Triggers[0].Repetition.Interval), $($wd.Settings.MultipleInstances), $($wd.Settings.ExecutionTimeLimit))" (($wd.Principal.UserId -like "*hasc") -and ($wd.Triggers[0].Repetition.Interval -eq "PT15M") -and ($wd.Settings.MultipleInstances -eq "IgnoreNew") -and ($wd.Settings.ExecutionTimeLimit -eq "PT5M"))
+          Start-ScheduledTask -TaskName "HASC watchdog"
+          $wdLog = ""
+          for ($i = 0; $i -lt 60 -and -not ($wdLog -match "run: "); $i++) { Start-Sleep -Seconds 2; $wdLog = Get-Content C:\HASC\logs\watchdog.log -Raw -Encoding UTF8 -ErrorAction SilentlyContinue }
+          Check "watchdog run as hasc sees services and website ok ($wdLog)" (($wdLog -match "services=ok") -and ($wdLog -match "website=ok"))
           # Job C: the daily check task exists, and a run writes the latest release for the admins' banner.
           Check "update check task registered" ([bool](Get-ScheduledTask -TaskName "HASC update check" -ErrorAction SilentlyContinue))
           $task = Get-ScheduledTask -TaskName "HASC update check"
@@ -230,6 +237,7 @@ jobs:
           Check "HASC authority no longer trusted" (-not (Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $_.Subject -eq "CN=HASC local CA" }))
           Check "hasc-redirect service removed" (-not (Get-Service hasc-redirect -ErrorAction SilentlyContinue))
           Check "update check task removed" (-not (Get-ScheduledTask -TaskName "HASC update check" -ErrorAction SilentlyContinue))
+          Check "watchdog task removed" (-not (Get-ScheduledTask -TaskName "HASC watchdog" -ErrorAction SilentlyContinue))
           Check "profile removed, or a startup task will remove it" ((-not (Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -like "*\hasc" })) -or [bool](Get-ScheduledTask -TaskName "HASC remove profile *" -ErrorAction SilentlyContinue))
           $users = & "$b\python\python.exe" -c "import sqlite3; print(sqlite3.connect(r'C:\hasc-keep\hasc.db').execute('select count(*) from users').fetchone()[0])"
           Check "kept database readable by an administrator ($users users)" ([int]$users -ge 1)
@@ -252,6 +260,7 @@ jobs:
           $backup = Get-ChildItem C:\HASC\data\backups\before-* -Directory | Sort-Object Name -Descending | Select-Object -First 1
           Check "update over SSH: hasc copied the encrypted database to $($backup.Name)" (Test-Path (Join-Path $backup.FullName "hasc.db"))
           Check "update over SSH left no task behind" (-not (Get-ScheduledTask -TaskName "HASC as hasc *" -ErrorAction SilentlyContinue))
+          Check "update over SSH leaves the watchdog enabled" ((Get-ScheduledTask -TaskName "HASC watchdog").State -ne "Disabled")
 
           # 4b. fix.cmd and downgrade.cmd (update.ps1 -Repair, -Choose) with the real GitHub releases.
           Check "fix.cmd and downgrade.cmd installed" ((Test-Path C:\HASC\tools\fix.cmd) -and (Test-Path C:\HASC\tools\downgrade.cmd))

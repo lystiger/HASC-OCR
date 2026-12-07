@@ -1,6 +1,7 @@
 """Zalo bot receiver: keep photos from allowed senders and groups in the HASC Zalo inbox.
 
-This module never sends a chat message; the only send is the daily summary (hasc.zalo.summary, P151).
+This module never sends a chat message; the sends are the daily summary (hasc.zalo.summary, P151), the join
+reply (hasc.zalo.join) and the watchdog's alerts (hasc.notify).
 It long-polls getUpdates, keeps image events from allowed sources, and drops every other event
 without storing it.
 
@@ -37,11 +38,11 @@ class ZaloError(Exception):
 
 
 class ZaloUncertain(ZaloError):
-    """The request was sent but no usable answer came back (timeout, cut-off or unreadable reply).
+    """The request was sent but no usable answer came back (timeout, cut-off, unreadable reply or HTTP 5xx).
     Zalo may have acted on it, so a send must not be repeated."""
 
 
-def call(token, method, payload=None):
+def call(token, method, payload=None, timeout=POLL_TIMEOUT + 10):
     """POST one Bot API method and return its `result`. An empty long poll returns None."""
     try:
         request = urllib.request.Request(
@@ -50,11 +51,13 @@ def call(token, method, payload=None):
     except ValueError:  # its message holds the URL, so the token
         raise ZaloError(f"{method}: token có ký tự không hợp lệ") from None
     try:
-        with urllib.request.urlopen(request, timeout=POLL_TIMEOUT + 10) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as error:  # Zalo answered with an error status
         if method == "getUpdates" and error.code in (408, 504):
             return None
+        if method != "getUpdates" and error.code >= 500:  # a gateway may fail after Zalo accepted a send
+            raise ZaloUncertain(f"{method}: HTTP {error.code}") from None
         raise ZaloError(f"{method}: HTTP {error.code}") from None
     except urllib.error.URLError as error:  # urllib wraps failures while connecting or sending the request
         if isinstance(error.reason, (socket.gaierror, ConnectionRefusedError)):  # nothing reached Zalo

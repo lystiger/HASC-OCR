@@ -321,6 +321,51 @@ function Stop-BackupTask {
     if ((Get-ScheduledTask -TaskName "HASC backup").State -in $busy) { throw "The nightly backup is still running and could not be stopped. Nothing was changed. Try again in a few minutes." }
 }
 
+function Grant-ServiceQuery([string]$Sid) {
+    # By default only interactive users, services and administrators may ask a service for its state, and a
+    # scheduled task's logon is none of these: hasc is added, so the watchdog can run `sc query`. Services are
+    # reinstalled by every install, so this is granted again each time.
+    foreach ($s in $Services) {
+        if (-not (Get-Service $s -ErrorAction SilentlyContinue)) { continue }
+        $sddl = ((& sc.exe sdshow $s) -join "").Trim()
+        if ($LASTEXITCODE -ne 0) { throw "sc.exe sdshow $s failed with exit code $LASTEXITCODE" }
+        if ($sddl.Contains(";;;$Sid)")) { continue }
+        $ace = "(A;;CCLCSWLOCRRC;;;$Sid)"  # read only: what interactive users have
+        $at = $sddl.IndexOf("S:(")
+        $new = if ($at -ge 0) { $sddl.Insert($at, $ace) } else { $sddl + $ace }
+        Invoke-Native sc.exe @("sdset", $s, $new) | Out-Null
+    }
+}
+
+function Register-WatchdogTask([string]$InstallDir) {
+    # The health watchdog (install.ps1): every 15 minutes from midnight, so 07:30 is a run, as hasc like the
+    # backup task. Registering also enables a task that Stop-WatchdogTask disabled.
+    $plain = (Get-HascCredential).GetNetworkCredential().Password
+    $sid = Get-AccountSid $Account
+    Set-ServiceLogonRight $sid -Right SeBatchLogonRight
+    Grant-ServiceQuery $sid
+    $action = New-ScheduledTaskAction -Execute "`"$(Join-Path $InstallDir 'python\python.exe')`"" `
+        -Argument "-m hasc.watchdog --db `"$InstallDir\data\hasc.db`" run" -WorkingDirectory (Join-Path $InstallDir "HASC-OCR")
+    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 15)
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+        -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    Register-ScheduledTask -TaskName "HASC watchdog" -Action $action -Trigger $trigger `
+        -Settings $settings -User $Account -Password $plain -RunLevel Limited -Force | Out-Null
+}
+
+function Stop-WatchdogTask {
+    # Install, update and delete replace python.exe, which a running watchdog holds open. Disabled while files
+    # are copied; a run already going is waited for (its time limit is 5 minutes), never stopped, since it may
+    # be sending. $script:WatchdogTaskDisabled says this run disabled it. No task is fine.
+    try { $task = Get-ScheduledTask -TaskName "HASC watchdog" -ErrorAction Stop }
+    catch { if ($_.CategoryInfo.Category -eq "ObjectNotFound") { return }; throw }
+    if ($task.State -ne "Disabled") { $script:WatchdogTaskDisabled = $true }
+    Disable-ScheduledTask -TaskName "HASC watchdog" | Out-Null
+    $busy = @("Running", "Queued")
+    for ($i = 0; $i -lt 150 -and (Get-ScheduledTask -TaskName "HASC watchdog").State -in $busy; $i++) { Start-Sleep -Seconds 2 }
+    if ((Get-ScheduledTask -TaskName "HASC watchdog").State -in $busy) { throw "The health watchdog is still running after 5 minutes. Nothing was changed. Try again in a few minutes." }
+}
+
 function Test-HascPassword {
     try { Invoke-AsHasc "exit 0" }
     catch { $script:HascPassword = $null; throw "That is not the password of '$Account', or it could not be checked ($($_.Exception.Message)). Nothing was changed." }
