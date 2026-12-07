@@ -8,6 +8,7 @@ import io
 import json
 import logging
 import multiprocessing
+import os
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -47,6 +48,14 @@ class Script:
         if isinstance(answer, BaseException):
             raise answer
         return answer
+
+
+def die_in_transport(db_path):
+    """Child process of criterion 22: the process ends inside the transport, after the prewrite."""
+    conn = get_connection(db_path)
+    transport = traces.TracedTransport(lambda body: os._exit(9), lambda: conn)
+    with traces.links(kind="read"):
+        transport({"model": "primary", "messages": []})
 
 
 def jpeg(size=(200, 100)):
@@ -225,15 +234,9 @@ class Failures(TraceTest):
         self.assertEqual(len(logs.records), 1)
 
     def test_criterion_22_a_call_killed_after_a_good_prewrite_leaves_interrupted_with_null_usage(self):
-        ctx = multiprocessing.get_context("fork")
+        ctx = multiprocessing.get_context("spawn")  # Windows has no fork
         self.conn.commit()
-
-        def child():
-            conn = get_connection(self.db_path)
-            transport = traces.TracedTransport(lambda body: __import__("os")._exit(9), lambda: conn)
-            with traces.links(kind="read"):
-                transport({"model": "primary", "messages": []})
-        process = ctx.Process(target=child)
+        process = ctx.Process(target=die_in_transport, args=(self.db_path,))
         process.start()
         process.join(20)
         self.assertEqual(process.exitcode, 9)
