@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS notifications (
     key TEXT NOT NULL UNIQUE,
     chat_id TEXT NOT NULL,
     text TEXT NOT NULL,
-    status TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'waiting', 'sent', 'failed', 'expired')),
+    status TEXT NOT NULL CHECK (status IN ('queued', 'sending', 'waiting', 'sent', 'failed', 'expired', 'skipped')),
     attempts INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,  -- never sent at or after this time

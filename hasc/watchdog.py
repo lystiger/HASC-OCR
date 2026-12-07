@@ -45,8 +45,6 @@ QUEUED_OLD = timedelta(minutes=15)
 RUNNING_OLD = timedelta(minutes=30)
 FAILED_READS = 3
 REMIND = timedelta(hours=6)
-QUIET_FROM, QUIET_UNTIL = clock_time(22, 0), clock_time(6, 0)
-MORNING_FROM, MORNING_UNTIL = clock_time(7, 30), clock_time(12, 0)
 
 OK = ("ok", "")
 
@@ -229,11 +227,6 @@ def run_checks(conn, setup, now, probes, checks=CHECKS) -> dict:
     return results
 
 
-def _quiet(moment: datetime) -> bool:
-    local = moment.astimezone(VN).time()
-    return local >= QUIET_FROM or local < QUIET_UNTIL
-
-
 def _broken_text(name, reason):
     return f"❌ HASC: {name} — {reason}"
 
@@ -262,7 +255,7 @@ def store_results(conn, results, now, chat_id) -> None:
             if now >= slot:
                 while slot + REMIND <= now:  # a PC that was off sends one reminder, not a backlog
                     slot += REMIND
-                if not (_quiet(slot) or _quiet(now)):
+                if not (notify.quiet(slot) or notify.quiet(now)):
                     send(f"{name}:remind:{slot.isoformat()}", _broken_text(name, reason))
                 last_alert = slot.isoformat()
         elif row is not None and changed:
@@ -277,13 +270,13 @@ def store_results(conn, results, now, chat_id) -> None:
 def queue_morning(conn, results, now, chat_id) -> None:
     """One message a Vietnam day, from the first run in [07:30, 12:00); unsent at 12:00 it expires."""
     local = now.astimezone(VN)
-    if not chat_id or not MORNING_FROM <= local.time() < MORNING_UNTIL:
+    if not chat_id or not notify.MORNING_FROM <= local.time() < notify.MORNING_UNTIL:
         return
     day = local.strftime("%d/%m")
     down = [_broken_text(name, r[1]) for name, r in results.items() if r and r[0] == "broken"]
     text = "\n".join([f"HASC {day}, đang lỗi:", *down]) if down else f"HASC ổn ✓ {day}"
     notify.queue(conn, chat_id, f"morning:{local.date().isoformat()}", text, now,
-                 expires_at=datetime.combine(local.date(), MORNING_UNTIL, VN))
+                 expires_at=datetime.combine(local.date(), notify.MORNING_UNTIL, VN))
 
 
 def alert_settings(setup) -> tuple[str | None, str | None]:

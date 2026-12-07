@@ -6,7 +6,8 @@ STALE = timedelta(minutes=30)
 CHECKS = {"services": "Dịch vụ", "website": "Trang web", "disk": "Ổ đĩa", "gate": "Cổng Zalo", "bot": "Bot Zalo",
           "backup": "Sao lưu", "budget": "Ngân sách AI", "reads": "Đọc ảnh"}
 STATUSES = {"queued": "Chờ gửi", "sending": "Đang gửi", "waiting": "Chờ thử lại", "sent": "Đã gửi",
-            "failed": "Gửi lỗi", "expired": "Hết hạn"}
+            "failed": "Gửi lỗi", "expired": "Hết hạn",
+            "skipped": "Bỏ qua (giờ đêm)"}
 
 
 def watchdog_overview(conn: sqlite3.Connection, now: datetime | None = None) -> dict:

@@ -38,7 +38,7 @@ class ZaloError(Exception):
 
 
 class ZaloUncertain(ZaloError):
-    """The request was sent but no usable answer came back (timeout, cut-off or unreadable reply).
+    """The request was sent but no usable answer came back (timeout, cut-off, unreadable reply or HTTP 5xx).
     Zalo may have acted on it, so a send must not be repeated."""
 
 
@@ -56,6 +56,8 @@ def call(token, method, payload=None, timeout=POLL_TIMEOUT + 10):
     except urllib.error.HTTPError as error:  # Zalo answered with an error status
         if method == "getUpdates" and error.code in (408, 504):
             return None
+        if method != "getUpdates" and error.code >= 500:  # a gateway may fail after Zalo accepted a send
+            raise ZaloUncertain(f"{method}: HTTP {error.code}") from None
         raise ZaloError(f"{method}: HTTP {error.code}") from None
     except urllib.error.URLError as error:  # urllib wraps failures while connecting or sending the request
         if isinstance(error.reason, (socket.gaierror, ConnectionRefusedError)):  # nothing reached Zalo

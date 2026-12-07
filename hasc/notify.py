@@ -2,10 +2,13 @@
 
 A row is marked `sending` before the call, so a crash leaves it `failed`, never sent twice. Only a failure known not
 to have delivered (ZaloError) waits RETRY and tries again, up to MAX_ATTEMPTS. A row past `expires_at` is never sent.
+Times of day are checked at send time too, from the key: a reminder (`<check>:remind:...`) is never sent at night, and
+the morning message (`morning:<date>`) only inside that date's morning window. All times are Vietnam time.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time as clock_time, timedelta, timezone
 import time
 
+from hasc.intake import VN
 from hasc.zalo.receiver import ZaloError, ZaloUncertain, call
 
 MAX_ATTEMPTS = 3
@@ -13,10 +16,28 @@ RETRY = timedelta(minutes=10)
 LIFETIME = timedelta(hours=24)
 SEND_TIMEOUT = 15  # seconds one send may wait
 RUN_SECONDS = 120  # no send starts after this much of one send_due call
+QUIET_FROM, QUIET_UNTIL = clock_time(22, 0), clock_time(6, 0)
+MORNING_FROM, MORNING_UNTIL = clock_time(7, 30), clock_time(12, 0)
 
 
 def _stamp(moment: datetime) -> str:
     return moment.astimezone(timezone.utc).isoformat()
+
+
+def quiet(moment: datetime) -> bool:
+    local = moment.astimezone(VN).time()
+    return local >= QUIET_FROM or local < QUIET_UNTIL
+
+
+def _drop(row, now: datetime) -> str | None:
+    """The status that ends a row which must not be sent at `now`, or None."""
+    if now >= datetime.fromisoformat(row["expires_at"]):
+        return "expired"
+    if row["key"].startswith("morning:"):
+        local = now.astimezone(VN)
+        inside = row["key"] == f"morning:{local.date().isoformat()}" and MORNING_FROM <= local.time() < MORNING_UNTIL
+        return None if inside else "expired"
+    return "skipped" if ":remind:" in row["key"] and quiet(now) else None
 
 
 def queue(conn, chat_id, key, text, now: datetime, expires_at: datetime | None = None) -> None:
@@ -35,19 +56,27 @@ def send_due(conn, token, call=call, clock=lambda: datetime.now(timezone.utc), m
     rows = conn.execute("SELECT * FROM notifications WHERE status IN ('queued', 'waiting') ORDER BY id").fetchall()
     for row in rows:
         now = clock()
-        if now >= datetime.fromisoformat(row["expires_at"]):
-            _save(conn, row["id"], "expired", row["last_error"])
+        if status := _drop(row, now):
+            _end_unsent(conn, row, status)
             continue
         if row["status"] == "waiting" and now - datetime.fromisoformat(row["last_try_at"]) < RETRY:
             continue
         if monotonic() - started >= RUN_SECONDS:
             continue  # the next run sends it
         attempts = row["attempts"] + 1
-        with conn:
+        with conn:  # `attempts` too: another drain may have tried this row and put it back since it was listed
             claimed = conn.execute("""
-                UPDATE notifications SET status = 'sending', attempts = ?, last_try_at = ? WHERE id = ? AND status = ?
-            """, (attempts, _stamp(now), row["id"], row["status"])).rowcount
+                UPDATE notifications SET status = 'sending', attempts = ?, last_try_at = ?
+                WHERE id = ? AND status IN ('queued', 'waiting') AND attempts = ?
+            """, (attempts, _stamp(now), row["id"], row["attempts"])).rowcount
         if not claimed:
+            continue
+        now = clock()  # the claim may have waited for a lock: check both limits again right before the call
+        status = _drop(row, now)
+        if status or monotonic() - started >= RUN_SECONDS:
+            with conn:  # nothing left this PC: undo the claim
+                conn.execute("UPDATE notifications SET status = ?, attempts = ?, last_try_at = ? WHERE id = ?",
+                             (status or row["status"], row["attempts"], row["last_try_at"], row["id"]))
             continue
         try:
             call(token, "sendMessage", {"chat_id": row["chat_id"], "text": row["text"]}, timeout=SEND_TIMEOUT)
@@ -57,6 +86,12 @@ def send_due(conn, token, call=call, clock=lambda: datetime.now(timezone.utc), m
             _save(conn, row["id"], "failed" if attempts >= MAX_ATTEMPTS else "waiting", str(error))
         else:
             _save(conn, row["id"], "sent", None, sent_at=_stamp(now))
+
+
+def _end_unsent(conn, row, status):
+    with conn:  # only a row still waiting for its turn: another drain may have taken it
+        conn.execute("UPDATE notifications SET status = ? WHERE id = ? AND status IN ('queued', 'waiting')",
+                     (status, row["id"]))
 
 
 def _save(conn, row_id, status, error, sent_at=None):

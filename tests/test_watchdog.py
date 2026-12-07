@@ -16,6 +16,8 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
+import urllib.error
 
 from fastapi.testclient import TestClient
 
@@ -347,6 +349,93 @@ class Messages(WatchdogTest):
         self.assertEqual(left(), 1, "the day is done")
         self.run_at(vn(8, 0, 0))
         self.assertEqual(left(), 0)
+
+
+class RoundTwo(WatchdogTest):
+    """Replays from VERDICT-watchdog-r1 (B1-B3, N1, N3)."""
+
+    def put(self, key, now, **kwargs):
+        with self.conn:
+            notify.queue(self.conn, "alert-chat", key, f"text {key}", now, **kwargs)
+
+    def status(self):
+        return [(n["status"], n["attempts"]) for n in self.notes()]
+
+    def test_criterion_13_a_reminder_that_failed_at_21_45_is_not_retried_at_night(self):
+        self.zalo()
+        self.free = GB
+        call = Call()
+        self.run_at(vn(7, 15, 45), call)
+        call.error = ZaloError("sendMessage: không kết nối được tới Zalo")
+        self.run_at(vn(7, 21, 45), call)
+        self.assertEqual(len(call.sent), 2)
+        call.error = None
+        self.run_at(vn(7, 22, 0), call)
+        self.run_at(vn(8, 6, 15), call)
+        self.assertEqual(len(call.sent), 2)
+        self.assertEqual(self.notes("disk:remind:%")[0]["status"], "skipped")
+
+    def test_criterion_13_breaks_and_recoveries_still_send_at_night(self):
+        self.zalo()
+        call = Call()
+        self.free = GB
+        self.run_at(vn(7, 23, 0), call)
+        self.free = 100 * GB
+        self.run_at(vn(8, 2, 0), call)
+        self.assertEqual([t[0] for t in call.texts], ["❌", "✅"])
+
+    def morning(self):
+        self.put("morning:2026-12-07", vn(7, 7, 45), expires_at=vn(7, 12, 0))
+
+    def test_criterion_29_a_queued_morning_row_is_not_sent_after_the_clock_moves_back_to_07_29(self):
+        self.morning()
+        call = Call()
+        notify.send_due(self.conn, "t", call=call, clock=lambda: vn(7, 7, 29))
+        self.assertEqual((call.sent, self.status()), ([], [("expired", 0)]))
+
+    def test_criterion_29_a_claim_that_crosses_noon_does_not_send(self):
+        self.morning()
+        call = Call()
+        times = iter([vn(7, 11, 59, 59), vn(7, 12, 0)])  # listed, then claimed
+        notify.send_due(self.conn, "t", call=call, clock=lambda: next(times))
+        self.assertEqual((call.sent, self.status()), ([], [("expired", 0)]))
+
+    def test_criterion_15_a_5xx_answer_to_a_send_is_never_retried(self):
+        sent = []
+
+        def gateway(request, timeout):
+            sent.append(request.data)
+            raise urllib.error.HTTPError(request.full_url, 504, "Gateway Timeout", {}, None)
+        self.put("a", vn(7, 10))
+        with mock.patch("urllib.request.urlopen", gateway):
+            for minute in (0, 15, 30):
+                notify.send_due(self.conn, "t", clock=lambda: vn(7, 10, minute))
+        self.assertEqual((len(sent), self.status()), (1, [("failed", 1)]))
+
+    def test_criterion_15_two_overlapping_drains_try_a_row_once(self):
+        self.put("a", vn(7, 10))
+        call = Call(ZaloError("sendMessage: không kết nối được tới Zalo"))
+        notify.send_due(self.conn, "t", call=call, clock=lambda: vn(7, 10))
+        other = get_connection(self.setup_.db, auto_migrate=False)
+        self.addCleanup(other.close)
+        ran = []
+
+        def clock():  # the second drain runs after the first listed the row and before it claims it
+            if not ran:
+                ran.append(True)
+                notify.send_due(other, "t", call=call, clock=lambda: vn(7, 10, 15))
+            return vn(7, 10, 15)
+        notify.send_due(self.conn, "t", call=call, clock=clock)
+        self.assertEqual((len(call.sent), self.status()), (2, [("waiting", 2)]))
+
+    def test_criterion_28_a_claim_that_crosses_120_seconds_does_not_start_the_send(self):
+        self.put("a", vn(7, 10))
+        call = Call()
+        seconds = iter([0.0, 119.0, 121.0])  # start, before the claim, after the claim
+        notify.send_due(self.conn, "t", call=call, clock=lambda: vn(7, 10), monotonic=lambda: next(seconds))
+        self.assertEqual((call.sent, self.status()), ([], [("queued", 0)]))
+        notify.send_due(self.conn, "t", call=call, clock=lambda: vn(7, 10, 15))
+        self.assertEqual(self.status(), [("sent", 1)])
 
 
 class Sender(WatchdogTest):
