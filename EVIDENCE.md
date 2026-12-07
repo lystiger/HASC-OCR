@@ -39,3 +39,45 @@ Also: `tests/test_import_boundaries.py::test_traces_imports_no_web_reader_worker
 
 - A4: the `invalid_reply` rewrite happens right after the HTTP reply returns. If the process dies in that instant, the row stays `ok` although the reader rejected the reply (the read is retried or fails on its own). Accepted.
 - The read job's `last_error` is still written to `events` ("read_failed" detail) as before; the review history shows only action labels, not that detail. Not changed here.
+
+# PR B: watchdog (spec r2, part B: criteria 10-21 and 25-30)
+
+Branch `feat/watchdog`, stacked on `feat/traces`. Migration `hasc/db/migrations/012_watchdog.sql`; `hasc/watchdog.py` (`python -m hasc.watchdog [--db PATH] run`), `hasc/notify.py`, card `hasc/web/watchdog_status.py` in `ai.html`, task functions in `windows/common.ps1`. Tests are in `tests/test_watchdog.py` (fake probes, clocks and Zalo `call`; no real message); run `PYTHONPATH=. python -m unittest -v tests.test_watchdog`.
+
+| # | Criterion | Proof |
+|---|---|---|
+| 10 | Each check is `broken` on a breaking fixture and `ok` on a healthy one | `Checks.test_criterion_10_services`, `..._website`, `..._disk`, `..._gate`, `..._bot`, `..._backup`, `..._budget`, `..._reads`, `..._the_sc_query_probe_reads_the_state_number` |
+| 11 | A check that raises is `broken` with the error type | `Checks.test_criterion_11_a_check_that_raises_is_broken_with_the_error_type` (the website probe's `OSError`s are a website failure with their own reason, not a check error) |
+| 12 | One `❌` on break, nothing while broken, one `✅` | `Messages.test_criterion_12_one_message_per_change`, `..._the_check_results_are_committed_before_any_send` |
+| 13 | Reminders every 6 h, skipped 22:00-06:00 | `Messages.test_criterion_13_reminders_every_6_hours_except_at_night` (14:00, 20:00, 08:00, 14:00) |
+| 14 | Morning message once; lists broken checks; 11:50 yes, 12:10 no | `Messages.test_criterion_14_the_morning_message_is_sent_once_and_lists_the_broken_checks`, `..._a_first_run_at_11_50_sends_and_at_12_10_does_not` |
+| 15 | One row per key; retry rules; never twice | `Sender.test_criterion_15_*` (five tests) |
+| 16 | No alert chat: states stored, nothing queued or sent | `Messages.test_criterion_16_without_an_alert_chat_states_are_stored_and_nothing_is_queued_or_sent` |
+| 17 | No customer, sender or sheet value in any message | `Messages.test_criterion_17_no_message_holds_a_customer_sender_or_sheet_value` (all 8 checks and the morning message) |
+| 18 | Task as `hasc`, 15 min, IgnoreNew, 5 min limit, no prompt | `Scripts.test_criterion_18_the_task_runs_as_hasc_every_15_minutes_with_no_prompt` (script text). A one-off `pwsh` run with mocked cmdlets showed those task settings. CI checks added to `windows-bundle.yml`: UNPROVEN until that workflow runs |
+| 19 | `/ai` card for admins only; red after 30 min | `Card.test_criterion_19_*` (three tests); viewed at 1440 and 375 px |
+| 20 | A run with the website timing out ends under 30 s | `Messages.test_criterion_20_a_full_run_with_a_website_that_never_answers_stays_under_30_seconds` (real probe against a silent local socket; services probe faked) |
+| 21 | Suite passes; import boundary | `./scripts/check`; `TestImportBoundaries.test_watchdog_and_notify_do_not_load_web_or_reader` |
+| 25 | Gate cap reason; no new message at midnight; recovery only when clear | `Scenarios.test_criterion_25_a_spent_gate_cap_changes_the_reason_without_a_new_message` |
+| 26 | Running 31 min broken; failures by Vietnam date; queued 15 min ok | `Scenarios.test_criterion_26_*` (three tests, one in subprocesses under other `TZ`) |
+| 27 | Old last poll despite a heartbeat; bad backup status | `Scenarios.test_criterion_27_*` (two tests) |
+| 28 | No send starts after 120 s; 25 h alert expires | `Sender.test_criterion_28_*` (two tests) |
+| 29 | Window [07:30, 12:00); expiry; clock moved back | `Scenarios.test_criterion_29_*` (three tests) |
+| 30 | Disable and wait before copying, enable after; failure and repair | `Scripts.test_criterion_30_*` (script text); the mocked `pwsh` run showed `Stop-WatchdogTask` waiting out a run and throwing if it never ends. Real Task Scheduler: UNPROVEN |
+
+R11's once-a-day retention: `Messages.test_r11_old_raw_replies_are_blanked_once_a_vietnam_day` (calls `traces.blank_old_replies`).
+
+## Choices the spec left open
+
+- A PC without `config\zalo.env` has no `hasc-zalo` service: `services` does not expect it and there is no `bot` check. With gating off there is no `gate` check. A check that does not apply has no row.
+- `Grant-ServiceQuery` gives `hasc` read access to the four services' state. A task logon is not an interactive or service logon, which Windows' default service permissions name, so `sc query` would be refused. UNPROVEN on Windows.
+- The watchdog logs to `logs\watchdog.log` (1 MB, one older file), with one `run: name=state` line per run.
+- The task is registered after the services are up, and a failed registration fails the install.
+- `budget_status` moved to `hasc/budget.py` and `read_env` to `hasc/envfile.py`, so the watchdog imports neither `hasc.web` nor `hasc.reader`.
+- `delete.ps1` stops and removes the task. `-ZaloAlertChatId` sets the ID on a first Zalo setup.
+
+## Known limits
+
+- An update that fails after files were replaced leaves the task disabled, as for the backup task; `fix.cmd` registers it again. No morning message is the phone-side signal.
+- Downgrading to a release without the watchdog leaves the task behind; its runs fail and send nothing.
+- UNPROVEN, for the live trial: the HTTPS probe under the `hasc` task account, catch-up after a boot, and phone arrival.

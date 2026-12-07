@@ -10,6 +10,7 @@ param(
     [System.Security.SecureString]$ZaloToken,
     [string]$ZaloSenderIds = "",
     [string]$ZaloSummaryChatId = "",
+    [string]$ZaloAlertChatId = "",
     [switch]$SkipZalo,
     [string]$KnownNames = "",
     [string]$AdminPassword = "",
@@ -145,6 +146,7 @@ function Install-Hasc {
             $ZaloToken = Read-Text "Paste the Zalo bot token. It is stored encrypted, readable only by '$Account'." -Secret
             $ZaloSenderIds = Read-Text "Sender IDs that may send photos to the bot, separated by commas (ZALO_STAGING_SENDER_IDS)."
             $ZaloSummaryChatId = Read-Text "Group ID for the 9:00 summary (ZALO_SUMMARY_CHAT_ID). Leave it empty to send nothing."
+            $ZaloAlertChatId = Read-Text "Private chat ID for system health alerts (ZALO_ALERT_CHAT_ID). Leave it empty to send none."
             $needZalo = $true
         }
         if ($needZalo) {
@@ -164,6 +166,7 @@ function Install-Hasc {
 
     # --- Code and Python (install and update) -----------------------------------------------------
     Step "Stopping the services"
+    Stop-WatchdogTask
     Stop-BackupTask
     foreach ($s in $Services) {
         if (Get-Service $s -ErrorAction SilentlyContinue) { Stop-Service $s -Force }
@@ -226,7 +229,8 @@ function Install-Hasc {
             Set-Content $draft -Encoding ASCII -Value @(
                 "ZALO_BOT_TOKEN=$((Get-Plain $ZaloToken).Trim())",
                 "ZALO_STAGING_SENDER_IDS=$($ZaloSenderIds.Trim())",
-                "ZALO_SUMMARY_CHAT_ID=$($ZaloSummaryChatId.Trim())")
+                "ZALO_SUMMARY_CHAT_ID=$($ZaloSummaryChatId.Trim())",
+                "ZALO_ALERT_CHAT_ID=$($ZaloAlertChatId.Trim())")
             Invoke-AsHasc "copy /y `"$draft`" `"$zaloEnv`" >nul"
         } finally {
             Remove-Item $draft -Force -ErrorAction SilentlyContinue
@@ -413,6 +417,11 @@ function Install-Hasc {
         elseif ($status -ne "Running") { throw "$s is $status. See the log in $Logs" }
     }
 
+    # --- Health watchdog --------------------------------------------------------------------------
+    # Registered (and so enabled) only now, with the services up, so no run reports the update itself.
+    Step "Health watchdog task"
+    Register-WatchdogTask $InstallDir
+
     $addresses = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" }).IPAddress
     $phones = ($addresses | ForEach-Object { "  https://${_}/login" }) -join "`n"
     $trust = ($addresses | ForEach-Object { "  http://${_}:8080/ca.crt" }) -join "`n"
@@ -431,6 +440,7 @@ try {
     # A failed update must not leave the nightly backup switched off: only if this run switched it off and
     # no file was replaced yet (a backup against half-copied programs could publish a bad snapshot).
     if ($script:BackupTaskDisabled -and -not $script:FilesTouched) { Enable-ScheduledTask -TaskName "HASC backup" -ErrorAction SilentlyContinue | Out-Null }
+    if ($script:WatchdogTaskDisabled -and -not $script:FilesTouched) { Enable-ScheduledTask -TaskName "HASC watchdog" -ErrorAction SilentlyContinue | Out-Null }
     Exit-WithError $_ "The log of each service is in $Logs."
 }
 # update.ps1 and CI read $LASTEXITCODE; without this it would be the last native command's.

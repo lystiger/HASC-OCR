@@ -1,4 +1,6 @@
 import ast
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -96,6 +98,13 @@ class TestImportBoundaries(unittest.TestCase):
         imports = extract_imports((REPO_ROOT / "hasc" / "traces.py").read_text(encoding="utf-8"), REPO_ROOT / "hasc" / "traces.py")
         bad = [i for i in imports if i.split(".")[:2] in (["hasc", "web"], ["hasc", "reader"], ["hasc", "worker"], ["hasc", "db"])]
         self.assertEqual(bad, [], f"hasc/traces.py must stay free of web, reader, worker and db: {bad}")
+
+    def test_watchdog_and_notify_do_not_load_web_or_reader(self):
+        # In a fresh interpreter, so an import through another module counts too.
+        code = ("import sys, hasc.watchdog, hasc.notify; "
+                "print([m for m in sys.modules if m.split('.')[:2] in (['hasc', 'web'], ['hasc', 'reader'])])")
+        out = subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip(), "[]")
 
     def test_boundary_checker_catches_violations(self):
         sample_web = REPO_ROOT / "hasc" / "web" / "sample.py"

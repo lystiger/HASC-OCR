@@ -414,7 +414,7 @@ class TestMigration010(unittest.TestCase):
         tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertNotIn("zalo_senders", tables)
 
-        self.assertEqual(migrate(self.conn), ["010_zalo_senders.sql", "011_ai_calls.sql"])
+        self.assertEqual(migrate(self.conn), ["010_zalo_senders.sql", "011_ai_calls.sql", "012_watchdog.sql"])
         after = [tuple(r) for r in self.conn.execute("SELECT id, message_id, status FROM zalo_inbox")]
         self.assertEqual(after, before)
         self.conn.execute("""

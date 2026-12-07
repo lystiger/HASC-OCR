@@ -13,6 +13,7 @@ from pathlib import Path
 
 from hasc import traces
 from hasc.db import get_connection
+from hasc.envfile import read_env
 from hasc.reader.reader import CloudReader, openrouter_transport
 from hasc.reader.reading import read_sheet
 
@@ -30,16 +31,6 @@ class CloudPhotoReader:
 
     def read(self, image_path):
         return read_sheet(self.cloud, Path(image_path).read_bytes())
-
-
-def read_env(path):
-    values = {}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#") and "=" in line:
-            name, value = line.split("=", 1)
-            values[name.strip()] = value.strip()
-    return values
 
 
 def cloud_reader_from_env(env_path=None):

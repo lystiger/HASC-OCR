@@ -107,6 +107,8 @@ ZALO_STAGING_SENDER_IDS=sender_id_of_the_tester
 # ZALO_PILOT_SENDER_IDS=worker_id_1,worker_id_2
 # Group that gets the daily summary at 9:00 (optional; without it the bot sends nothing).
 # ZALO_SUMMARY_CHAT_ID=office_group_id
+# Private chat that gets the system health alerts (optional; without it no alert is sent).
+# ZALO_ALERT_CHAT_ID=admin_chat_id
 ```
 
 ```bash
@@ -119,6 +121,8 @@ python3 -m hasc.zalo --once   # one poll, then exit
 To find a worker's sender ID, start the receiver with `--show-ids` and have the worker send the bot one photo. The log prints `Ignored: message.image.received in PRIVATE chat from sender <ID>, not allowed`. Add that ID to the file and restart without `--show-ids`. Without the flag, the log shows only the last 5 characters of each ID.
 
 **Daily summary (P151).** With `ZALO_SUMMARY_CHAT_ID=<group id>` in the file, the receiver posts yesterday's numbers to that group at 9:00 Vietnam time: kg and rolls per shift and machine, sheets not received, and sheets not confirmed. Each day is sent at most once. A failed send is retried every 10 minutes, up to 3 tries. A timeout is never retried, because the message may already have arrived. The AI page shows the latest summary or its error. Without the setting the bot sends nothing. To find a group's ID, mention the bot in the group while the receiver runs with `--show-ids`.
+
+**Health alerts (watchdog).** `python -m hasc.watchdog run` checks the services, the website, disk space, the gate, the bot, the backup, the AI budget and the reads. With `ZALO_ALERT_CHAT_ID=<private chat id>` in the file it sends that chat a message when a check breaks (`❌`), when it is fine again (`✅`), a reminder every 6 hours while it stays broken (not 22:00-06:00), and one status each morning from 07:30 (`HASC ổn ✓`). No morning message by 07:45 means the PC, the internet or the watchdog is down: open the **AI** page (card **Giám sát hệ thống**, admins only) or check that the PC is on. Messages hold no customer or sheet data. Zalo lets a bot write to a private chat only after that person has written to it; a test on 2026-12-07 showed this still working 4 days later (longer is untested). On the Windows PC the installer registers the task **HASC watchdog** (every 15 minutes, as `hasc`; log `C:\HASC\logs\watchdog.log`). Way back: remove the ID, or delete the task.
 
 Run only one receiver per bot. The receiver stops without changing anything if the bot has a webhook set, because `getUpdates` does not work while one is set.
 
@@ -324,7 +328,7 @@ Each tool is a double-click: Windows asks to allow it to make changes (choose **
 4. On Windows Pro a black window opens as `hasc` to back up the encryption key: type a password for the key file there. Then copy the selected `hasc-efs-key.pfx` to a USB stick before pressing OK.
 5. The website opens when it is done. The last window lists the phone addresses, where each device gets the certificate (see HTTPS below), and what to do by hand: BIOS power-on after power loss, a fixed address in the router, Windows Update paused.
 
-**Zalo bot (optional):** install and update ask "Set up the Zalo bot now?" until it is set up. Yes asks for the bot token, the sender IDs allowed to send photos, and the group ID for the 9:00 summary (empty sends nothing). They are saved as `C:\HASC\config\zalo.env`, encrypted to `hasc` like the worker settings, and the installer adds the `hasc-zalo` service (log: `C:\HASC\logs\zalo.log`). A wrong token or no internet does not fail the install: the bot keeps retrying, and the AI page shows the error. To change a setting later, delete `C:\HASC\config\zalo.env` (as an administrator) and run **HASC update**, which asks again.
+**Zalo bot (optional):** install and update ask "Set up the Zalo bot now?" until it is set up. Yes asks for the bot token, the sender IDs allowed to send photos, the group ID for the 9:00 summary (empty sends nothing), and the private chat ID for health alerts (`ZALO_ALERT_CHAT_ID`, empty sends none). They are saved as `C:\HASC\config\zalo.env`, encrypted to `hasc` like the worker settings, and the installer adds the `hasc-zalo` service (log: `C:\HASC\logs\zalo.log`). A wrong token or no internet does not fail the install: the bot keeps retrying, and the AI page shows the error. To change a setting later, delete `C:\HASC\config\zalo.env` (as an administrator) and run **HASC update**, which asks again. To add only `ZALO_ALERT_CHAT_ID` to an existing file, edit it as `hasc` (`runas /user:hasc "notepad C:\HASC\config\zalo.env"`); the watchdog reads it at its next run.
 
 The installer adds **HASC website** and **HASC update** to the desktop, and those plus **HASC fix**, **HASC downgrade** and **HASC delete** to the Start menu.
 
