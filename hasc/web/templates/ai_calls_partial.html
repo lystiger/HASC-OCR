@@ -1,0 +1,45 @@
+<section class="card" id="ai-calls">
+  <h2 class="card__title">Lượt gọi AI</h2>
+  <form method="get" action="/ai#ai-calls" class="form-row">
+    <div class="form-field">
+      <label for="calls-kind">Loại</label>
+      <select id="calls-kind" name="kind">
+        <option value="">Tất cả</option>
+        {% for key, label in calls.kinds.items() %}<option value="{{ key }}"{% if calls.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="form-field">
+      <label for="calls-outcome">Kết quả</label>
+      <select id="calls-outcome" name="outcome">
+        <option value="">Tất cả</option>
+        {% for key, label in calls.outcomes.items() %}<option value="{{ key }}"{% if calls.outcome == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    {% if calls.sheet %}<input type="hidden" name="sheet" value="{{ calls.sheet }}" />{% endif %}
+    <button type="submit" class="btn btn--secondary">Lọc</button>
+  </form>
+  {% if calls.sheet %}<p class="muted">Chỉ các lượt của biểu mẫu <span class="num">#{{ calls.sheet }}</span>. <a href="/ai#ai-calls">Bỏ lọc</a></p>{% endif %}
+  {% if calls.rows %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Lúc</th><th>Loại</th><th>Mô hình</th><th>Lần</th><th>Kết quả</th><th>Thời gian</th><th>Token</th><th></th></tr></thead>
+      <tbody>
+        {% for c in calls.rows %}
+        <tr>
+          <td class="num">{{ c.at|vntime }}</td>
+          <td>{{ calls.kinds.get(c.kind, c.kind) }}</td>
+          <td class="muted">{{ c.model or "—" }}</td>
+          <td class="num">{{ c.attempt }}</td>
+          <td>{{ calls.outcomes.get(c.outcome, c.outcome) }}</td>
+          <td class="num">{{ (c.latency_ms / 1000)|round(1) ~ " s" if c.latency_ms is not none else "—" }}</td>
+          <td class="num">{{ (c.prompt_tokens or 0) + (c.completion_tokens or 0) if c.prompt_tokens is not none or c.completion_tokens is not none else "—" }}</td>
+          <td><a href="/ai/calls/{{ c.id }}">Chi tiết</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">Chưa có lượt gọi AI nào khớp.</p>
+  {% endif %}
+</section>

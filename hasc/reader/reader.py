@@ -15,6 +15,7 @@ import urllib.request
 
 from PIL import Image
 
+from hasc import traces
 from hasc.images import TURNS
 
 FIELDS = ["machine", "customer", "film_type", "roll_code", "pellet_formula", "mixing_shift_date",
@@ -116,6 +117,10 @@ class CloudReader:
         return result
 
     def _read_with(self, model, image, effort):
+        with traces.links(kind=traces.current("kind", "read")):  # one attempt count per model
+            return self._attempts(model, image, effort)
+
+    def _attempts(self, model, image, effort):
         last = None
         for attempt in range(TRIES):
             if attempt:
@@ -124,7 +129,11 @@ class CloudReader:
             try:
                 reply = self.transport(self._body(model, image, effort))
                 self._count(reply)
-                result = self._parse(reply)
+                try:
+                    result = self._parse(reply)
+                except Exception as error:  # an odd reply shape that _parse trips over is as unusable as InvalidReply
+                    traces.reject(error)
+                    raise
             except (TransportError, InvalidReply) as error:
                 last = error
                 continue
@@ -145,16 +154,20 @@ class CloudReader:
         self.spent = {"cost": 0.0, "prompt_tokens": 0, "completion_tokens": 0, "tries": 1}
         body = self._body(self.model, out.getvalue(), "low", prompt=TURN_PROMPT)
         body["max_tokens"] = 2000
-        try:
-            reply = self.transport(body)
-        except TransportError:
-            return 0, dict(self.spent)
-        self._count(reply)
-        try:
-            words = (reply["choices"][0]["message"]["content"] or "").lower().split()
-        except (KeyError, IndexError, TypeError):
-            words = []
-        word = words[0].strip(".,") if words else ""
+        with traces.links(kind="turn"):
+            try:
+                reply = self.transport(body)
+            except TransportError:
+                return 0, dict(self.spent)
+            self._count(reply)
+            try:
+                words = (reply["choices"][0]["message"]["content"] or "").lower().split()
+            except (KeyError, IndexError, TypeError):
+                words = []
+                traces.reject("reply has no content")
+            word = words[0].strip(".,") if words else ""
+            if word not in TURNS and words:
+                traces.reject(f"unrecognised turn answer {word[:40]!r}")
         return TURNS.get(word, 0), dict(self.spent)
 
     def _count(self, reply):

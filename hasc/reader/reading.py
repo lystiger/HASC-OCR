@@ -3,6 +3,7 @@
 A re-read only replaces a row when the new reading passes the rule and the row count matches;
 otherwise the first reading stays and the row is flagged for a person.
 """
+from hasc import traces
 from hasc.reader.reader import ReaderError
 from hasc.rules import rules
 
@@ -15,7 +16,8 @@ def read_sheet(reader, image):
     if failing:
         result["rereads"] = 1
         try:
-            second = reader.read(image, effort="high")
+            with traces.links(kind="read_second"):
+                second = reader.read(image, effort="high")
         except ReaderError as error:
             second = None
             second_usage = error.usage

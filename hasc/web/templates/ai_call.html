@@ -1,0 +1,40 @@
+{% extends "office_base.html" %}
+
+{% block nav_ai_active %}is-active{% endblock %}
+
+{% block title %}Lượt gọi AI #{{ call.id }} – HASC VN{% endblock %}
+
+{% block content %}
+<div class="page">
+  <a href="/ai#ai-calls" class="back-link">&larr; Quay lại trang AI</a>
+  <div class="page-header">
+    <div>
+      <h1>Lượt gọi AI #{{ call.id }}</h1>
+      <p class="page-header__sub">{{ kinds.get(call.kind, call.kind) }} · {{ outcomes.get(call.outcome, call.outcome) }}</p>
+    </div>
+  </div>
+  <section class="card">
+    <dl>
+      <div><dt>Lúc</dt><dd class="num">{{ call.at|vntime }}</dd></div>
+      <div><dt>Mô hình</dt><dd>{{ call.model or "—" }}</dd></div>
+      <div><dt>Mã lời nhắc</dt><dd class="num">{{ call.prompt_hash or "—" }}</dd></div>
+      <div><dt>Lần thử</dt><dd class="num">{{ call.attempt }}</dd></div>
+      <div><dt>Thời gian</dt><dd class="num">{{ (call.latency_ms / 1000)|round(1) ~ " s" if call.latency_ms is not none else "—" }}</dd></div>
+      <div><dt>Token vào / ra</dt><dd class="num">{{ call.prompt_tokens if call.prompt_tokens is not none else "—" }} / {{ call.completion_tokens if call.completion_tokens is not none else "—" }}</dd></div>
+      <div><dt>Chi phí (USD)</dt><dd class="num">{{ call.cost_usd if call.cost_usd is not none else "—" }}</dd></div>
+      <div><dt>Ảnh</dt><dd>{% if call.photo_id %}<span class="num">#{{ call.photo_id }}</span>{% if sheet_id %} · <a href="/office/sheets/{{ sheet_id }}">Biểu mẫu #{{ sheet_id }}</a>{% endif %}{% else %}—{% endif %}</dd></div>
+      <div><dt>Việc đọc</dt><dd class="num">{{ call.read_job_id or "—" }}</dd></div>
+      <div><dt>Lượt cổng Zalo</dt><dd class="num">{{ call.gate_call_id or "—" }}</dd></div>
+      <div><dt>Lỗi</dt><dd>{{ call.error or "—" }}</dd></div>
+    </dl>
+  </section>
+  <section class="card">
+    <h2 class="card__title">Trả lời gốc của AI</h2>
+    {% if call.raw_reply is not none %}
+    <pre id="raw-reply" style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ call.raw_reply }}</pre>
+    {% else %}
+    <p class="muted">Không có (chưa nhận được trả lời, hoặc đã xóa sau 90 ngày).</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

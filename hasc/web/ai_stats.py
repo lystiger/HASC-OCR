@@ -18,7 +18,7 @@ from hasc.web import security
 from hasc.web.auth import get_db
 from hasc.web.backup_status import read_backup_status
 from hasc.web.errors import AppError
-from hasc.web.roles import require_role
+from hasc.web.roles import ROLE_PERMISSIONS, require_role
 
 router = APIRouter()
 
@@ -154,7 +154,7 @@ def _day_row(day: date, info: dict, rate: int) -> dict:
             "cost_vnd": round(float(info.get("cost_usd") or 0) * rate)}
 
 
-def ai_overview(conn: sqlite3.Connection, today: date) -> dict:
+def ai_overview(conn: sqlite3.Connection, today: date, full_errors: bool = False) -> dict:
     start, end = month_window(today)
     month = conn.execute("""
         SELECT SUM(status = 'done') AS reads, SUM(status = 'failed') AS failed,
@@ -185,12 +185,14 @@ def ai_overview(conn: sqlite3.Connection, today: date) -> dict:
         "quality": accuracy(conn, first.isoformat(), next_month.isoformat()),
         "weeks": heatmap(per_day, today, budget["rate"]),
         "recent": [_day_row(d, per_day.get(d.isoformat(), {}), budget["rate"]) for d in recent],
-        "openrouter": openrouter_status(conn),
+        "openrouter": openrouter_status(conn, full_errors),
     }
 
 
-def openrouter_status(conn: sqlite3.Connection) -> dict:
-    """The model behind the latest read and the latest failure, from recorded reads only: no paid probe."""
+def openrouter_status(conn: sqlite3.Connection, full_errors: bool = False) -> dict:
+    """The model behind the latest read and the latest failure, from recorded reads only: no paid probe.
+
+    An error text can hold what the model wrote, so only admins (who may read raw replies) get it."""
     ok = conn.execute("""
         SELECT reader_name, finished_at FROM read_jobs WHERE status = 'done' ORDER BY finished_at DESC LIMIT 1
     """).fetchone()
@@ -199,7 +201,7 @@ def openrouter_status(conn: sqlite3.Connection) -> dict:
     """).fetchone()
     return {
         "model": ok["reader_name"] if ok else None, "last_ok_at": ok["finished_at"] if ok else None,
-        "last_error": (failed["last_error"] or "")[:200] if failed else None,
+        "last_error": ((failed["last_error"] or "")[:200] if full_errors else "đọc ảnh không được") if failed else None,
         "last_error_at": failed["finished_at"] if failed else None,
     }
 
@@ -224,11 +226,15 @@ def budget_alert(request: Request) -> dict | None:
     return status if status["level"] else None
 
 
+def _may_see_replies(user: dict) -> bool:
+    return user["role"] in ROLE_PERMISSIONS["view_ai_calls"]
+
+
 def _render(request, conn, user, name, **extra):
     from hasc.web.zalo_inbox import zalo_overview  # it builds on this module's month helpers
     return request.app.state.templates.TemplateResponse(
         request=request, name=name,
-        context={"user": user, "ai": ai_overview(conn, datetime.now(VN).date()),
+        context={"user": user, "ai": ai_overview(conn, datetime.now(VN).date(), _may_see_replies(user)),
                  "zalo": zalo_overview(conn, datetime.now(timezone.utc)),
                  "settings": get_settings(conn),
                  "backup": read_backup_status() if user["role"] == "admin" else None, **extra})
@@ -238,13 +244,16 @@ def _render(request, conn, user, name, **extra):
 def ai_page(request: Request, user: dict = Depends(require_role("view_ai")),
             conn: sqlite3.Connection = Depends(get_db)):
     from hasc.web.zalo_inbox import zalo_admin_context
+    from hasc.web.ai_calls import calls_overview
     zalo_admin = zalo_admin_context(conn) if user["role"] == "admin" else None
+    calls = calls_overview(conn, request.query_params) if _may_see_replies(user) else None
     zalo_done = request.query_params.get("zalo_done")
     zalo_error = request.query_params.get("zalo_error")
     return _render(
         request, conn, user, "ai.html",
         saved=request.query_params.get("saved") == "1",
         zalo_admin=zalo_admin,
+        calls=calls,
         zalo_done=zalo_done[:300] if zalo_done else None,
         zalo_error=zalo_error[:300] if zalo_error else None,
     )
@@ -258,7 +267,7 @@ def ai_partial(request: Request, user: dict = Depends(require_role("view_ai")),
 
 @router.get("/api/ai/stats")
 def api_ai_stats(user: dict = Depends(require_role("view_ai")), conn: sqlite3.Connection = Depends(get_db)):
-    ai = ai_overview(conn, datetime.now(VN).date())
+    ai = ai_overview(conn, datetime.now(VN).date(), _may_see_replies(user))
     ai.pop("weeks")
     for day in ai["recent"]:
         day["day"] = day["day"].isoformat()

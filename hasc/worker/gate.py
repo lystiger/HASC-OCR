@@ -12,7 +12,7 @@ import unicodedata
 
 from PIL import Image
 
-from hasc import intake
+from hasc import intake, traces
 from hasc.images import upright
 
 GATE = """This photo shows a paper form on a desk. Do NOT read the table rows.
@@ -121,20 +121,28 @@ def _dispatch(conn, reader, inbox_id, jpeg, stamp):
             "INSERT INTO gate_calls (inbox_id, at, ok, error) VALUES (?, ?, 0, ?)", (inbox_id, stamp, INTERRUPTED)
         ).lastrowid
     reply, error = None, None
-    try:
-        reply = reader.transport(body)
-        text = reply["choices"][0]["message"]["content"] or ""
-    except Exception as failure:  # transport errors and odd reply shapes alike are a failed dispatch
-        text, error = None, type(failure).__name__
-    usage = (reply.get("usage") if isinstance(reply, dict) else None) or {}
-    number = lambda name: v if isinstance(v := usage.get(name), int | float) and not isinstance(v, bool) else None
-    with conn:
-        conn.execute("""
-            UPDATE gate_calls SET ok = ?, cost_usd = ?, prompt_tokens = ?, completion_tokens = ?, error = ?
-            WHERE id = ?
-        """, (int(error is None), number("cost"), number("prompt_tokens"), number("completion_tokens"), error,
-              call_id))
-    return parse_gate(text) if error is None else None
+    with traces.links(kind="gate", gate_call_id=call_id, photo_id=None):
+        try:
+            reply = reader.transport(body)
+            text = reply["choices"][0]["message"]["content"] or ""
+        except Exception as failure:  # transport errors and odd reply shapes alike are a failed dispatch
+            text, error = None, type(failure).__name__
+        usage = (reply.get("usage") if isinstance(reply, dict) else None) or {}
+        number = lambda name: v if isinstance(v := usage.get(name), int | float) and not isinstance(v, bool) else None
+        with conn:
+            conn.execute("""
+                UPDATE gate_calls SET ok = ?, cost_usd = ?, prompt_tokens = ?, completion_tokens = ?, error = ?
+                WHERE id = ?
+            """, (int(error is None), number("cost"), number("prompt_tokens"), number("completion_tokens"), error,
+                  call_id))
+        try:
+            gate = parse_gate(text) if error is None else None
+        except Exception as failure:
+            traces.reject(f"gate reply cannot be parsed: {type(failure).__name__}")
+            raise
+        if gate is None and reply is not None:  # an HTTP 200 the gate cannot use
+            traces.reject("gate reply has no usable layout")
+    return gate
 
 
 def _settle(conn, row, gate, photos_dir, now):

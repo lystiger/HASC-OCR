@@ -193,6 +193,9 @@
           {% if photo.invalid %}<div class="alert alert--error">Đã đánh dấu không hợp lệ</div>{% endif %}
         </div>
         {% endfor %}
+        {% if can_view_ai_calls and photos %}
+        <p class="photo-meta"><a href="/ai?sheet={{ sheet.id }}#ai-calls">Xem các lượt gọi AI của biểu mẫu này</a></p>
+        {% endif %}
 
         {% if can_move %}
         {% set mf = move_form or {} %}

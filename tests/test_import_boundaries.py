@@ -92,6 +92,11 @@ class TestImportBoundaries(unittest.TestCase):
             violations.extend(find_reader_violations(file))
         self.assertEqual(violations, [], f"hasc/reader must not import web, worker or db: {violations}")
 
+    def test_traces_imports_no_web_reader_worker_or_db(self):
+        imports = extract_imports((REPO_ROOT / "hasc" / "traces.py").read_text(encoding="utf-8"), REPO_ROOT / "hasc" / "traces.py")
+        bad = [i for i in imports if i.split(".")[:2] in (["hasc", "web"], ["hasc", "reader"], ["hasc", "worker"], ["hasc", "db"])]
+        self.assertEqual(bad, [], f"hasc/traces.py must stay free of web, reader, worker and db: {bad}")
+
     def test_boundary_checker_catches_violations(self):
         sample_web = REPO_ROOT / "hasc" / "web" / "sample.py"
         sample_reader = REPO_ROOT / "hasc" / "reader" / "sample.py"

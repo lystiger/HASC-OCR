@@ -8,7 +8,7 @@ from datetime import date
 import logging
 from pathlib import Path
 
-from hasc import intake, plans as production_plans
+from hasc import intake, plans as production_plans, traces
 from hasc.db import (
     create_event,
     create_row,
@@ -99,20 +99,21 @@ def process_job(conn, job, reader, scratch_dir, photos_dir=None, plan_dir=None):
         photos_dir = get_default_photos_dir()
     file_path = resolve_photo_path(photo["path"], photos_dir)
     try:
-        raw = file_path.read_bytes()
-        if photo["turn_checked"]:  # the Zalo gate already said which way up it is (spec R2)
-            image = upright(raw, photo["turn"])
-        else:
-            image = upright(raw)
-            turn, usage = reader.turn(image)
-            _add_usage(conn, job["id"], usage)
-            if turn:
-                image = upright(raw, turn)
-            if turn != photo["turn"]:
-                _set_turn(conn, photo, raw, turn, photos_dir)
-        upright_path = Path(scratch_dir) / f"job{job['id']}.jpg"
-        upright_path.write_bytes(image)
-        result = reader.read(str(upright_path))
+        with traces.links(photo_id=job["photo_id"], read_job_id=job["id"]):
+            raw = file_path.read_bytes()
+            if photo["turn_checked"]:  # the Zalo gate already said which way up it is (spec R2)
+                image = upright(raw, photo["turn"])
+            else:
+                image = upright(raw)
+                turn, usage = reader.turn(image)
+                _add_usage(conn, job["id"], usage)
+                if turn:
+                    image = upright(raw, turn)
+                if turn != photo["turn"]:
+                    _set_turn(conn, photo, raw, turn, photos_dir)
+            upright_path = Path(scratch_dir) / f"job{job['id']}.jpg"
+            upright_path.write_bytes(image)
+            result = reader.read(str(upright_path))
     except (ReaderError, OSError) as error:
         _add_usage(conn, job["id"], getattr(error, "usage", None))
         not_a_sheet = getattr(error, "kind", None) == "not_form_a"  # retrying the same photo cannot help
