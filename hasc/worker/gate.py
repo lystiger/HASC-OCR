@@ -18,23 +18,23 @@ from hasc.images import upright
 GATE = """This photo shows a paper form on a desk. Do NOT read the table rows.
 Reply with exactly one line of key=value pairs separated by spaces:
 turn= none, 180, left (turn 90 degrees counter-clockwise) or right (turn 90 degrees clockwise): how the photo must be turned so the printed text reads normally.
-layout= form_a for "Báo cáo chi tiết máy thổi" (columns Cả bì, Lõi, Bìa, Sau trừ bì), back for the "Màng ống" side (columns Tổng KL, Lõi, KL đã trừ), other for anything else.
+layout= form_a for "Báo cáo chi tiết máy thổi" (columns Cả bì, Lõi, Bìa, Sau trừ bì), back for the "Màng ống" side (columns Tổng KL, Lõi, KL đã trừ), daily for "Báo cáo sản xuất ngày", pellet for "Thông tin hạt đầu vào" or "Tổng khối lượng phế HASC băm tạo thành hạt" (two copies of the table on one page, often one rotated), other for anything else.
 code= the printed form code, as printed, with no spaces.
-day= month= year= shift= from the handwritten Ngày, Tháng, Năm and Ca in the header, as written.
+day= month= year= shift= from the handwritten Ngày, Tháng, Năm and Ca in the header, as written (when the date is written one digit per box as DD/MM/YYYY, read each box: 2 boxes day, 2 boxes month, 4 boxes year).
 page= only if a page number is written.
 first_code= the Mã cuộn of the first filled table row. net1= net2= net3= the net weight (Sau trừ bì, or KL đã trừ on the Màng ống side) of the first three filled table rows, as written.
 Leave out any key that is blank or unreadable. Never guess."""
 
 KEPT = ("turn", "layout", "code", "day", "month", "year", "shift", "page", "first_code", "net1", "net2", "net3")
 ALIASES = {"ca": "shift", "tháng": "month", "năm": "year"}
-LAYOUTS = ("form_a", "back", "other")
+LAYOUTS = ("form_a", "back", "daily", "pellet", "other")
 PAIR = re.compile(r"(?<!\S)([^\s=]+)=(\S*)")
 SIZE = 1600
 MAX_TOKENS = 3000
 DAILY_CAP = 100
 MALFORMED_LIMIT = 3
 INTERRUPTED = "interrupted"  # error text of a gate_calls row whose reply never came back; its cost is unknown
-COUNTED = ("new", "resend", "back", "not_form", "rejected", "staging_checked", "malformed", "over_cap", "error")
+COUNTED = ("new", "resend", "back", "not_form", "other_sheet", "rejected", "staging_checked", "malformed", "over_cap", "error")
 
 
 def parse_gate(text: str | None) -> dict | None:
@@ -150,6 +150,8 @@ def _settle(conn, row, gate, photos_dir, now):
         return _malformed(conn, row, photos_dir, now)
     if gate["layout"] == "other":
         return intake.record_unfiled(conn, row["id"], "not_form", intake.NOT_FORM, gate, now)
+    if reason := intake.OTHER_SHEET_REASONS.get(gate["layout"]):
+        return intake.record_unfiled(conn, row["id"], intake.OTHER_SHEET, reason, gate, now)
     if gate["layout"] == "back":
         return intake.file_back(conn, row["id"], gate, photos_dir, now)
     key = intake.header_key(gate, intake.send_time(row))

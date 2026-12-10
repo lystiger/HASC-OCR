@@ -97,3 +97,53 @@ Known limits from round 1, not changed:
 - N2: `getUpdates` answered with HTTP 408 or 504 looks like an empty poll and refreshes `last_ok_at`, so `bot` can stay green while a gateway fails every poll. Inherited receiver behaviour.
 - N3: the 15 s per send is a per-read socket timeout; a reply that trickles can take longer. The task's 5 min limit bounds the run (enforcement on Windows UNPROVEN).
 - N4: whether Task Scheduler still reports `Running` for an active instance after the task is disabled is UNPROVEN. Live-trial item on Windows.
+
+# PR: bot replies (012)
+
+Branch `feat/bot-replies`, spec `bot-replies-spec.md` r4 (criteria 1-15, slices 1-3). Migration `hasc/db/migrations/013_bot_replies.sql` (rebuilds `zalo_inbox`: `receipt_key`, status `other_sheet`; the runner in `hasc/db/migrations.py` runs a file that starts with `-- foreign_keys: off` with foreign keys off and runs `PRAGMA foreign_key_check` before the commit). Reply code: `hasc/zalo/replies.py` (texts, keys, eligibility, windows, drain); outbox: `hasc/notify.py` (`send_due` takes `scope`, `retry`, `max_attempts`, `recover_after`, `judge`); receiver: `hasc/zalo/receiver.py`, `hasc/zalo/__main__.py`; join: `hasc/zalo/join.py`; B8 and `other_sheet`: `hasc/intake.py`, `hasc/worker/gate.py`; P62: `hasc/rules/rules.py`.
+
+Every test uses a file-backed database, a fake clock (`tests/replies_kit.py`) and a fake Zalo server (`FakeZalo`); no network, no paid call, no real message. The fake gate and reader replies are strings through `FakeTransport` and `FakeReader`. Run: `PYTHON=.venv/bin/python ./scripts/check`.
+
+| # | Criterion | Test (path :: name) | Result |
+|---|---|---|---|
+| 1 | Window: 1 photo, 3 photos, exactly 30 s joins, 30.001 s splits, every 20 s with the 120 s cap, delayed batch, two chats, redelivery | `tests/test_bot_replies_receipt.py` `TestCriterion1Window::test_criterion_01_*` (10 tests) | pass |
+| 2 | Count: filed and not_form count; failed and rejected do not and get C4; only-failed window has no receipt | `TestCriterion2Count::test_criterion_02_*` (2) | pass |
+| 3 | Duplicates: 2 new + 2 repeats, only repeats, other-chat bytes, redelivery, pre-upgrade fixture after the migration | `TestCriterion3Duplicates::test_criterion_03_*` (6; the fixture builds a database at migration 012 and upgrades it) | pass |
+| 4 | Atomic queueing: kill before the window closes, kill inside the window commit, C4 in the same commit for all four transitions, B8 in the settle commit | `TestCriterion4Atomic::test_criterion_04_*` (5); `tests/test_bot_replies_gate.py` `TestCriterion5NotForm::test_criterion_05_the_b8_row_is_in_the_same_commit_as_the_settle`, `::test_criterion_04_every_not_form_settle_has_its_b8_row_in_the_same_commit` | pass |
+| 5 | B8: once, after the receipt, never before; none for a group photo or a pre-release row; expires after 2 h | `tests/test_bot_replies_gate.py` `TestCriterion5NotForm::test_criterion_05_*` (8) | pass |
+| 6 | Welcome: text and photo, with and without a name, once and never again, not when joining is off or for known senders, right code gives the confirm only, skipped when the sender joins first | `tests/test_bot_replies_onboarding.py` `TestCriterion6Welcome::test_criterion_06_*` (7), `TestCriterion6SwitchOff` (1) | pass |
+| 7 | Confirm: new text with and without a name, to `chat.id` or the sender, kill before the claim sends once, kill after the claim ends failed, revoked first is skipped | `TestCriterion7Confirm::test_criterion_07_*` (6) | pass |
+| 8 | Revoked: right code gives `revoked` before the limiter, nothing written, env-listed sender still stored, admin reactivation works; the rejoin and reply-target tests now expect the new behavior | `tests/test_zalo_qr_join.py` `test_criterion_08_revoked_sender_with_the_right_code_stays_revoked_and_nothing_is_written`, `test_criterion_08_env_listed_sender_revoked_in_the_database_still_has_photos_stored`, `test_criterion_03_admin_revoke_and_restore_and_rejoin`, `test_join_reply_target_and_malformed_events`; `tests/test_bot_replies_onboarding.py` `TestCriterion8Revoked` | pass |
+| 9 | Crash and retry: kill after queue, after claim, before the call, after Zalo accepted; exception while running; `ZaloError` retried once at 1 min, `ZaloUncertain` not; 2 h expiry; 02:00 sends; mid-window restart | `tests/test_bot_replies_onboarding.py` `TestCriterion9CrashAndRetry::test_criterion_09_*` (9); `tests/test_bot_replies_receipt.py` `TestCriterion9MidWindowRestart` | pass |
+| 10 | Ownership: two connections and a barrier inside the fake send, both directions | `tests/test_bot_replies_receipt.py` `TestCriterion10Ownership::test_criterion_10_*` (2, real threads) | pass |
+| 11 | Switch: `0`/unset, `staging` with mixed private and group traffic, `1`, restart under `0`, sender removed from the staging list, B8 queued by the worker under `0` | `tests/test_bot_replies_receipt.py` `TestCriterion11Switch::test_criterion_11_*` (7); `tests/test_bot_replies_gate.py` `test_criterion_11_*` (2) | pass |
+| 12 | Date hint: prompt holds the hint; a rev 3 sheet (day 3, month 12) through the real gate filing and a fake read shows 03/12/2026 on the office page and `Ngày: 3 Tháng: 12` in the export, no mark; an unreadable date keeps the mark | `tests/test_bot_replies_gate.py` `TestCriterion12DateHint::test_criterion_12_*` (3). Live rev 3 accuracy: **UNPROVEN** | pass (fake part) |
+| 13 | P62: no flag on a net mismatch, thickness rule still flags, old stored flag and office edit survive the upgrade with the export unchanged | `tests/test_rules.py` `test_criterion_13_*` (2), `tests/test_reading.py` `test_criterion_13_a_net_weight_mismatch_neither_flags_nor_rereads`, `tests/test_worker.py` `test_criterion_13_a_fresh_read_adds_no_net_flag_on_either_side`, `tests/test_bot_replies_gate.py` `TestCriterion13P62Upgrade` | pass |
+| 14 | Global: the full suite and the scorer tests pass | `PYTHON=.venv/bin/python ./scripts/check` | `./scripts/check`: import boundaries 5 OK, full suite "Ran 836 tests ... OK", scorer tests "Ran 22 tests ... OK", "All checks passed successfully." |
+| 15 | Other sheets: `parse_gate` accepts `daily` and `pellet`; both settle as `other_sheet` (staging: `staging_checked`) with reason, no sheet, no read job, no B8; they count in the receipt; a byte resend is a `duplicate`; a back after a daily does not pair to it | `tests/test_bot_replies_gate.py` `TestCriterion15OtherSheets::test_criterion_15_*` (5). Real-gate run on the 14 + 2 + 10 real photos: **TEST** (not run here) | pass (fake part) |
+| E2E 1 | New worker: photo first (welcome, not stored), wrong code, right code (confirm); each once; a restart sends nothing new; revoked sender with the right code gets nothing | `tests/test_bot_replies_onboarding.py::TestSlice1EndToEnd::test_e2e_slice_1_new_worker_gets_welcome_then_confirm_once_each` (real receiver loop via `python -m hasc.zalo --once`) | pass |
+| E2E 2 | 3 photos 10 s apart, 1 same-chat resend, 1 failing URL: one "Đã nhận 3 ảnh ✓", one B9, one C4; a restart mid-window queues the receipt once; switch `0` skips a queued one | `tests/test_bot_replies_receipt.py::TestSlice2EndToEnd::test_e2e_slice_2_*` (2) | pass |
+| E2E 3 | A selfie, a báo cáo ngày and a rev 3 sheet through the receiver, the worker gate (fake gate replies) and the fake reader: one receipt for all three, B8 after the receipt for the selfie only, the báo cáo ngày kept as `other_sheet`, the office page shows 03/12/2026, no P62 flag | `tests/test_bot_replies_gate.py::TestSlice3EndToEnd::test_e2e_slice_3_selfie_daily_and_rev_3_sheet` (real receiver loop and `run_gate_batch`) | pass |
+
+Also: `tests/test_import_boundaries.py` passes (`hasc/notify.py` still does not load `hasc.web` or `hasc.reader`; `receiver.py` and `join.py` import `hasc.zalo.replies` only inside functions).
+
+## UNPROVEN (live items)
+
+- Phone arrival of each text, and the look of the Vietnamese texts on a real Zalo client.
+- The staging trial (`HASC_BOT_REPLIES=staging` on the office PC with the staging sender).
+- Rev 3 date accuracy of the gate with the new hint: check the "cần kiểm tra ngày/ca" count in Hồ sơ and `ai_calls` in the first week after rollout.
+- Recognition of `daily` and `pellet` on real photos (criterion 15, TEST): one run of the real gate on the 14 báo cáo ngày, the 2 báo cáo hạt and 10 blower photos, results and cost to be added here.
+- Zalo-side retention of unsent messages (C2, C3), and Zalo's behavior when a worker blocks the bot.
+- The migration on the office PC's real database (tested on a made-up 012 database with gate and trace rows).
+
+## Choices the spec left open
+
+- Same-chat duplicate (R3) is decided in SQL by an earlier row with the same chat and `sha256`, whatever its status, so `deliver`'s own lookup (one status list) and R3 may differ only for a status outside that list.
+- A window whose receipt is not allowed at queue time (switch `0`, sender not eligible) is still closed and its rows get `receipt_key`, with nothing queued. Otherwise switching replies on later would send receipts for old photos.
+- The first drain after a receiver start fails every `sending` reply at once; later drains use the 5 minute rule. The spec's criterion 7 wants "failed at the next drain" after a kill, and a new process has no send in flight.
+- Window closing uses `now - last >= 30 s` or `now - first >= 120 s` (R2 "30 s have passed"). A photo that arrives exactly at +30 s but after the close pass starts a new window.
+- B8 for a photo whose window had no receipt row (replies were off then) is not held for a receipt.
+- An invalid or unknown `HASC_BOT_REPLIES` value means `0`.
+- The welcome and join confirm recipient is `chat.id`, or the sender ID when missing; welcome keys use the sender ID, confirm keys `sender:message_id`; IDs hold no `:`.
+- `try_join` and `store_event` no longer take `call` and `token`: nothing sends from them.
+- The installer writes `HASC_BOT_REPLIES=staging` into a new `zalo.env`; an existing file is not touched (it stays at `0` until the line is added by hand).

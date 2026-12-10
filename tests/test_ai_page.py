@@ -234,9 +234,10 @@ class TestReaderCountsWhatItSpends(unittest.TestCase):
         self.assertEqual((usage["prompt_tokens"], usage["completion_tokens"], usage["tries"]), (4300, 2030, 4))
 
     def test_worker_reader_counts_successful_and_failed_rule_rereads(self):
-        first = {"choices": [{"message": {"content": "layout=form_a\nroll_code=1 gross_kg=20 core_kg=1 net_kg=10"}}],
+        thick = " ".join(f"thickness_{i}=60" for i in range(1, 7))
+        first = {"choices": [{"message": {"content": f"layout=form_a\nroll_code=1 {thick} thickness_avg=65"}}],
                  "usage": {"cost": 0.01, "prompt_tokens": 100, "completion_tokens": 50}}
-        second = {"choices": [{"message": {"content": "layout=form_a\nroll_code=1 gross_kg=20 core_kg=1 net_kg=19"}}],
+        second = {"choices": [{"message": {"content": f"layout=form_a\nroll_code=1 {thick} thickness_avg=60"}}],
                   "usage": {"cost": 0.02, "prompt_tokens": 200, "completion_tokens": 60}}
         bad = {"choices": [{"message": {"content": "nonsense"}}],
                "usage": {"cost": 0.002, "prompt_tokens": 10, "completion_tokens": 5}}

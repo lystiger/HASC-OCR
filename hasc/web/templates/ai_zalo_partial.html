@@ -104,6 +104,7 @@
             {% if z.status == "delivered" %}<span class="badge badge--ok">Đã lưu, chờ xử lý</span>
             {% elif z.status == "filed" %}<span class="badge badge--ok">Đã xếp thành biểu mẫu</span>{% if z.reason %} <span class="muted">Cần kiểm tra ngày/ca: {{ z.reason }}</span>{% endif %}
             {% elif z.status == "not_form" %}<span class="badge badge--off">Không phải biểu mẫu</span>
+            {% elif z.status == "other_sheet" %}<span class="badge badge--off">Báo cáo ngày/hạt</span> <span class="muted">{{ z.reason }}</span>
             {% elif z.status == "staging_checked" %}<span class="badge badge--ok">Đã kiểm thử</span> <span class="muted">{{ z.outcome_label }}</span>
             {% elif z.status == "duplicate" %}<span class="badge badge--off">Ảnh trùng</span>
             {% elif z.status == "received" %}<span class="badge badge--warn">Đang tải ({{ z.attempts }} lần)</span>

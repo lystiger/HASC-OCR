@@ -1,4 +1,7 @@
-"""Row rules (spec criteria 25-27). A rule never changes a number; None means skipped."""
+"""Row rules (spec criteria 25-27). A rule never changes a number; None means skipped.
+
+There is no net-weight arithmetic rule (decision 014, bot-replies R12): Cả bì - Lõi - Bìa rarely equals Sau trừ bì
+exactly, so a small mismatch is normal. Flags already stored on old sheets stay as history."""
 
 TOLERANCE = 0.05
 
@@ -6,21 +9,6 @@ TOLERANCE = 0.05
 def _number(row, field):
     value = row["cells"].get(field, {}).get("value")
     return value if isinstance(value, float | int) else None
-
-
-def _present(row, field):
-    return row["cells"].get(field, {}).get("value") is not None
-
-
-def weight_rule(row, layout="form_a"):
-    """gross - (core + cover) = net. A blank cover counts as 0; the back layout has no cover and skips."""
-    if layout == "back":
-        return None
-    gross, core, net = (_number(row, f) for f in ("gross_kg", "core_kg", "net_kg"))
-    cover = _number(row, "cover_kg") if _present(row, "cover_kg") else 0
-    if None in (gross, core, net, cover):
-        return None
-    return abs(gross - core - cover - net) < TOLERANCE
 
 
 def thickness_rule(row):
@@ -33,10 +21,8 @@ def thickness_rule(row):
 
 
 def failures(row, layout="form_a"):
-    """List rule failure names ('weight', 'thickness') for a row."""
+    """List rule failure names ('thickness') for a row."""
     found = []
-    if weight_rule(row, layout) is False:
-        found.append("weight")
     if thickness_rule(row) is False:
         found.append("thickness")
     return found

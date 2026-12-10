@@ -77,9 +77,10 @@ def text_event(sender_id, text, mid="t1", name="Công nhân A", chat_id=None):
         "chat": {"id": chat_id or sender_id, "chat_type": "PRIVATE"}}}
 
 
-def photo_event(sender_id, mid="p1", name="Công nhân A", chat_id=None, chat_type="PRIVATE", url=SIGNED):
+def photo_event(sender_id, mid="p1", name="Công nhân A", chat_id=None, chat_type="PRIVATE", url=SIGNED,
+                date_ms=1762850001000):
     return {"event_name": "message.image.received", "message": {
-        "message_id": mid, "date": 1762850001000, "photo_url": url,
+        "message_id": mid, "date": date_ms, "photo_url": url,
         "from": {"id": sender_id, "display_name": name, "is_bot": False},
         "chat": {"id": chat_id or sender_id, "chat_type": chat_type}}}
 

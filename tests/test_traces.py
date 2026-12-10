@@ -28,7 +28,8 @@ from tests.test_zalo_gate import FakeTransport as GateFake, GateTest, front, vn
 
 NAMES = {"customers": {"Toàn Mỹ": ["T-Mỹ"]}, "products": {"GT": []}}
 GOOD = "layout=form_a day=1 month=10 year=2026 shift=1\nroll_code=1 gross_kg=17,6 core_kg=0,8 net_kg=16,8"
-BAD_MATH = "layout=form_a day=1 month=10 year=2026 shift=1\nroll_code=1 gross_kg=17,6 core_kg=0,8 net_kg=20"
+THICKNESSES = " ".join(f"thickness_{i}=60" for i in range(1, 7))
+BAD_MATH = f"layout=form_a day=1 month=10 year=2026 shift=1\nroll_code=1 {THICKNESSES} thickness_avg=65"
 USAGE = {"cost": 0.003, "prompt_tokens": 1200, "completion_tokens": 60}
 
 
@@ -123,7 +124,7 @@ class Reads(TraceTest):
         self.assertEqual([(r["model"], r["attempt"], r["kind"]) for r in self.calls()],
                          [("primary", 1, "read"), ("primary", 2, "read"), ("primary", 3, "read"), ("backup", 1, "read")])
         self.conn.execute("DELETE FROM ai_calls")
-        cloud = self.traced(reply(BAD_MATH), reply(GOOD))  # the first read fails its weight rule: a second read follows
+        cloud = self.traced(reply(BAD_MATH), reply(GOOD))  # the first read fails the thickness average rule: a second read follows
         read_sheet(cloud, b"jpg")
         self.assertEqual([(r["kind"], r["attempt"]) for r in self.calls()], [("read", 1), ("read_second", 1)])
         self.conn.execute("DELETE FROM ai_calls")
