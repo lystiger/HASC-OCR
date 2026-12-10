@@ -1,7 +1,7 @@
 """Zalo bot receiver: keep photos from allowed senders and groups in the HASC Zalo inbox.
 
-This module never sends a chat message; the sends are the daily summary (hasc.zalo.summary, P151), the join
-reply (hasc.zalo.join) and the watchdog's alerts (hasc.notify).
+This module never sends a chat message itself; the sends are the daily summary (hasc.zalo.summary, P151), the bot's
+replies (hasc.zalo.replies, drained here after every poll) and the watchdog's alerts (hasc.notify).
 It long-polls getUpdates, keeps image events from allowed sources, and drops every other event
 without storing it.
 
@@ -28,7 +28,7 @@ from hasc.intake import MAX_FILE_SIZE, is_valid_image, save_photo_file
 from hasc.zalo.join import is_approved_sender, touch_sender_photo, try_join
 
 API = "https://bot-api.zaloplatforms.com/bot{token}/{method}"
-POLL_TIMEOUT = 30  # seconds Zalo holds an empty getUpdates
+POLL_TIMEOUT = 10  # seconds Zalo holds an empty getUpdates; short, so replies are drained often
 MAX_ATTEMPTS = 3
 EXTENSIONS = {"JPEG": ".jpg", "MPO": ".jpg", "PNG": ".png", "WEBP": ".webp", "HEIC": ".heic"}
 
@@ -106,8 +106,9 @@ def mask(value):
     return f"…{value[-5:]}" if value else "?"
 
 
-def store_event(conn, event, sources, show_ids=False, call=None, token=None, limiter=None):
+def store_event(conn, event, sources, show_ids=False, limiter=None, replies=None):
     """Keep an image event from an allowed source, or approve a private sender with the join code.
+    A new private sender who writes or sends a photo gets the welcome queued, once (`replies`, spec R6).
 
     Returns 'new', 'redelivered', 'joined' or 'ignored'.
     Only the event name, chat, sender, message id, time and whether the caption held /capture are
@@ -121,13 +122,17 @@ def store_event(conn, event, sources, show_ids=False, call=None, token=None, lim
     chat_type = chat.get("chat_type")
     source_id = chat_id if chat_type == "GROUP" else str(sender.get("id") or "")
     if event.get("event_name") == "message.text.received" and chat_type == "PRIVATE" and source_id:
-        if try_join(conn, event, sources, call=call, token=token, limiter=limiter) == "joined":
+        if try_join(conn, event, sources, limiter=limiter) == "joined":
             print(f"Joined: PRIVATE sender {mask(source_id)}", flush=True)
             return "joined"
     staging = sources.get((chat_type, source_id)) if source_id else None
     if staging is None and chat_type == "PRIVATE" and source_id and is_approved_sender(conn, source_id):
         staging = 0
     message_id = str(message.get("message_id") or "")
+    if staging is None and chat_type == "PRIVATE" and source_id and replies is not None \
+            and event.get("event_name") in ("message.text.received", "message.image.received"):
+        with conn:
+            replies.queue_welcome(conn, source_id, chat_id, str(sender.get("display_name") or "").strip() or None)
     if event.get("event_name") != "message.image.received" or staging is None or not message_id:
         # Metadata only, so a staging test shows why an event was dropped: no text, name or URL.
         # --show-ids prints the full ID once, to copy into the settings file.
@@ -167,20 +172,25 @@ def _ms_to_iso(ms):
         return None
 
 
-def deliver_pending(conn, photos_dir, fetch=fetch):
-    """Download every received photo into the inbox. Returns how many were tried."""
+def deliver_pending(conn, photos_dir, fetch=fetch, replies=None, between=None):
+    """Download every received photo into the inbox. Returns how many were tried.
+    A photo that ends failed or rejected queues its C4 reply in the same commit (`replies`). `between()` runs after
+    each download, so replies go out while a slow batch is still downloading."""
     pending = conn.execute("SELECT * FROM zalo_inbox WHERE status = 'received' ORDER BY id").fetchall()
     for item in pending:
         try:
-            deliver(conn, item, photos_dir, fetch)
+            deliver(conn, item, photos_dir, fetch, replies)
         except Exception as error:  # e.g. a full disk: count the attempt, keep the photo, go on
             status = "failed" if item["attempts"] + 1 >= MAX_ATTEMPTS else "received"
-            _finish(conn, item["id"], status, item["attempts"] + 1, f"lỗi lưu ảnh: {type(error).__name__}")
+            _finish(conn, item["id"], status, item["attempts"] + 1, f"lỗi lưu ảnh: {type(error).__name__}",
+                    replies=replies)
         beat(conn, ok=False)  # slow downloads must not make a working receiver look dead
+        if between:
+            between()
     return len(pending)
 
 
-def deliver(conn, item, photos_dir, fetch=fetch):
+def deliver(conn, item, photos_dir, fetch=fetch, replies=None):
     """Save one photo's original bytes, checked like an operator upload. Returns its new status."""
     attempts = item["attempts"] + 1
     try:
@@ -189,14 +199,14 @@ def deliver(conn, item, photos_dir, fetch=fetch):
         data = fetch(item["photo_url"])
     except ZaloError as error:
         status = "failed" if attempts >= MAX_ATTEMPTS else "received"
-        _finish(conn, item["id"], status, attempts, str(error))
+        _finish(conn, item["id"], status, attempts, str(error), replies=replies)
         return status
     if len(data) > MAX_FILE_SIZE:
-        _finish(conn, item["id"], "rejected", attempts, "ảnh lớn hơn 20 MB", photo_url=None)
+        _finish(conn, item["id"], "rejected", attempts, "ảnh lớn hơn 20 MB", replies=replies, photo_url=None)
         return "rejected"
     valid, fmt = is_valid_image(data)
     if not valid:
-        _finish(conn, item["id"], "rejected", attempts, "không phải tệp ảnh", photo_url=None)
+        _finish(conn, item["id"], "rejected", attempts, "không phải tệp ảnh", replies=replies, photo_url=None)
         return "rejected"
     sha256 = hashlib.sha256(data).hexdigest()
     # Every status a saved photo can reach: a byte-identical resend after gating is still a duplicate, never re-gated.
@@ -215,11 +225,13 @@ def deliver(conn, item, photos_dir, fetch=fetch):
     return status
 
 
-def _finish(conn, item_id, status, attempts, error, **fields):
+def _finish(conn, item_id, status, attempts, error, replies=None, **fields):
     fields.update(status=status, attempts=attempts, last_error=error)
     names = ", ".join(f"{name} = ?" for name in fields)
     with conn:
         conn.execute(f"UPDATE zalo_inbox SET {names} WHERE id = ?", (*fields.values(), item_id))
+        if status in ("failed", "rejected") and replies is not None:
+            replies.queue_failed(conn, item_id)  # C4, in the commit that ends the download (R4)
 
 
 def beat(conn, error=None, started=False, ok=True):
@@ -239,12 +251,13 @@ def beat(conn, error=None, started=False, ok=True):
             conn.execute("UPDATE zalo_receiver SET heartbeat_at = ? WHERE id = 1", (now,))
 
 
-def poll_once(conn, token, sources, photos_dir, call=call, fetch=fetch, show_ids=False, limiter=None):
-    """One long poll: keep the events, then download what is waiting. Raises ZaloError on API failure."""
+def poll_once(conn, token, sources, photos_dir, call=call, fetch=fetch, show_ids=False, limiter=None, replies=None):
+    """One long poll: keep the events, then download what is waiting and send the replies that are due.
+    Raises ZaloError on API failure."""
     dropped = False
     for event in events_of(call(token, "getUpdates", {"timeout": str(POLL_TIMEOUT)})):
         try:
-            store_event(conn, event, sources, show_ids, call=call, token=token, limiter=limiter)
+            store_event(conn, event, sources, show_ids, limiter=limiter, replies=replies)
         except Exception as error:  # one odd event must not lose the rest of the batch
             dropped = True
             try:
@@ -252,7 +265,10 @@ def poll_once(conn, token, sources, photos_dir, call=call, fetch=fetch, show_ids
             except Exception:
                 pass  # the database itself is failing; the next events still get their try
     beat(conn, ok=not dropped)  # a dropped event keeps the page on "Đang lỗi" until a clean poll
-    deliver_pending(conn, photos_dir, fetch)
+    step = (lambda: replies.step(conn, token, call)) if replies is not None else None
+    deliver_pending(conn, photos_dir, fetch, replies, step)
+    if step:
+        step()
 
 
 def check_connection(token, call=call):

@@ -4,16 +4,15 @@ Workers scan Zalo Bot Creator's official bot QR and send the active factory join
 private chat. Approved senders persist permanently in `zalo_senders` across restarts, updates and
 join-code rotations until an admin revokes them on /ai.
 
-This module is the only place besides hasc/zalo/summary.py that calls sendMessage, and only once
-when a worker enters a valid join code. Wrong codes, unrelated text and photos are silent.
-Incoming chat text is never stored or logged.
+Nothing here calls sendMessage: a valid code queues the join confirm in the outbox (hasc.zalo.replies), and the
+receiver sends it. Wrong codes and a revoked sender's messages queue nothing. Incoming chat text is never stored or logged.
 """
 import base64
 import io
 import re
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 
 from PIL import Image, ImageOps
 
@@ -23,7 +22,6 @@ JOIN_CODE_KEY = "zalo_join_code"
 QR_IMAGE_KEY = "zalo_bot_qr_png"
 MAX_QR_BYTES = 5 * 1024 * 1024
 JOIN_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{4,32}$")
-JOIN_CONFIRM_TEXT = "Đã kích hoạt. Bạn có thể gửi ảnh phiếu sản xuất."
 MAX_WRONG_PER_HOUR = 5
 WRONG_WINDOW_SECONDS = 3600
 
@@ -33,13 +31,6 @@ def mask_id(value: str | None) -> str:
         return "?"
     # Short IDs would show in full, so they show nothing.
     return f"…{value[-5:]}" if len(value) >= 10 else "…"
-
-
-def _event_time(ms) -> datetime | None:
-    try:
-        return datetime.fromtimestamp(int(ms) / 1000, timezone.utc)
-    except (TypeError, ValueError, OverflowError, OSError):
-        return None
 
 
 class WrongCodeLimiter:
@@ -254,12 +245,14 @@ def restore_sender(conn: sqlite3.Connection, row_id: int, user_id: int, now_str:
     return True
 
 
-def try_join(conn: sqlite3.Connection, event: dict, sources: dict, call=None, token: str | None = None,
-             limiter: WrongCodeLimiter | None = None) -> str:
+def try_join(conn: sqlite3.Connection, event: dict, sources: dict, limiter: WrongCodeLimiter | None = None) -> str:
     """Check one PRIVATE text event against the active join code.
 
-    Returns 'joined' | 'staging' | 'already_approved' | 'stale' | 'off' | 'rate_limited' | 'wrong'.
+    Returns 'joined' | 'staging' | 'already_approved' | 'off' | 'revoked' | 'rate_limited' | 'wrong'.
+    A revoked sender stays revoked, even with the right code: only an admin reactivates them on /ai (spec R8).
     """
+    from hasc.zalo import replies  # replies imports this module
+
     message = event.get("message")
     message = message if isinstance(message, dict) else {}
     chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
@@ -276,6 +269,8 @@ def try_join(conn: sqlite3.Connection, event: dict, sources: dict, call=None, to
     code = get_join_code(conn)
     if not code:
         return "off"
+    if conn.execute("SELECT 1 FROM zalo_senders WHERE sender_id = ? AND active = 0", (sender_id,)).fetchone():
+        return "revoked"
     if limiter is not None and limiter.is_limited(sender_id):
         return "rate_limited"
     text = str(message.get("text") or "").strip()
@@ -283,30 +278,13 @@ def try_join(conn: sqlite3.Connection, event: dict, sources: dict, call=None, to
         if limiter is not None:
             limiter.record_wrong(sender_id)
         return "wrong"
-    revoked = conn.execute(
-        "SELECT revoked_at FROM zalo_senders WHERE sender_id = ? AND active = 0", (sender_id,)
-    ).fetchone()
-    if revoked and revoked["revoked_at"]:
-        # A redelivered join message must not undo a revocation; only a later one may.
-        sent = _event_time(message.get("date"))
-        try:
-            stale = sent is None or sent <= datetime.fromisoformat(revoked["revoked_at"])
-        except ValueError:
-            stale = True
-        if stale:
-            return "stale"
     display_name = str(sender.get("display_name") or "").strip() or None
     now_str = now_iso()
     with conn:
         activation = conn.execute("""
             INSERT INTO zalo_senders (sender_id, display_name, active, joined_at)
             VALUES (?, ?, 1, ?)
-            ON CONFLICT(sender_id) DO UPDATE SET
-                active = 1,
-                display_name = COALESCE(excluded.display_name, zalo_senders.display_name),
-                revoked_at = NULL,
-                revoked_by = NULL
-            WHERE zalo_senders.active = 0
+            ON CONFLICT(sender_id) DO NOTHING
         """, (sender_id, display_name, now_str))
         if not activation.rowcount:
             return "already_approved"
@@ -314,9 +292,6 @@ def try_join(conn: sqlite3.Connection, event: dict, sources: dict, call=None, to
             INSERT INTO events (at, user_id, action, field, detail)
             VALUES (?, NULL, 'zalo_sender_join', ?, ?)
         """, (now_str, f"zalo_sender:{mask_id(sender_id)}", display_name))
-    if call is not None and token and chat_id:
-        try:
-            call(token, "sendMessage", {"chat_id": chat_id, "text": JOIN_CONFIRM_TEXT})
-        except Exception as error:
-            print(f"Join ack failed for {mask_id(sender_id)}: {type(error).__name__}", flush=True)
+        replies.queue_joined(conn, sender_id, str(message.get("message_id") or ""), chat_id, display_name,
+                             datetime.fromisoformat(now_str))
     return "joined"
