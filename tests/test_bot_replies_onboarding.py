@@ -4,6 +4,7 @@ File-backed database, fake clock, fake Zalo server. Test names carry the criteri
 """
 from datetime import timedelta
 import gc
+import io
 import os
 from pathlib import Path
 import tempfile
@@ -13,7 +14,7 @@ from unittest import mock
 from hasc import notify
 from hasc.db import create_user, get_connection
 from hasc.web.security import hash_password
-from hasc.zalo import __main__ as zalo_main
+from hasc.zalo import __main__ as zalo_main, receiver
 from hasc.zalo.join import is_approved_sender, restore_sender, revoke_sender, set_join_code, try_join
 from hasc.zalo.receiver import poll_once, store_event
 from hasc.zalo.replies import Replies, joined_text, welcome_text
@@ -301,6 +302,54 @@ class TestCriterion9CrashAndRetry(RepliesCase):
         self.clock.advance(hours=1)
         self.replies.drain(self.conn, TOKEN, self.zalo)
         self.assertEqual((self.status_of(key), len(self.zalo.attempts), self.zalo.sent), ("failed", 1, []))
+
+    def drain_through_http(self, answers):
+        """Drain with the real `call` against a fake HTTP server that answers each send with the next body."""
+        seen = []
+
+        def server(request, timeout=None):
+            self.assertTrue(request.full_url.endswith("/sendMessage"))
+            seen.append(request.data)
+            return io.BytesIO(answers[len(seen) - 1])
+
+        with mock.patch.object(receiver.urllib.request, "urlopen", server):
+            self.replies.drain(self.conn, TOKEN, receiver.call)
+            self.clock.advance(minutes=1)
+            self.replies.drain(self.conn, TOKEN, receiver.call)
+            self.clock.advance(hours=1)
+            self.replies.drain(self.conn, TOKEN, receiver.call)
+        return seen
+
+    def test_criterion_09_f02_an_answer_that_is_not_a_json_object_is_one_attempt_and_never_retried(self):
+        for number, body in enumerate((b"[]", b"{}", b'"ok"', b"null", b"1")):
+            with self.subTest(body=body):
+                key = self.queue_confirm(f"u-worker-9000{number}")
+                seen = self.drain_through_http([body, b'{"ok": true}', b'{"ok": true}'])
+                self.assertEqual((self.status_of(key), len(seen)), ("failed", 1))
+
+    def test_criterion_09_f02_a_refusal_with_ok_false_is_still_retried_once(self):
+        key = self.queue_confirm()
+        refusal = b'{"ok": false, "error_code": 400}'
+        seen = self.drain_through_http([refusal, refusal, refusal])
+        self.assertEqual((self.status_of(key), len(seen)), ("failed", 2), "a real refusal: max 2 attempts")
+        key = self.queue_confirm(OTHER)
+        seen = self.drain_through_http([refusal, b'{"ok": true, "result": {}}'])
+        self.assertEqual((self.status_of(key), len(seen)), ("sent", 2))
+
+    def test_criterion_09_f02_only_a_send_treats_an_odd_answer_as_uncertain(self):
+        def answer(body):
+            return mock.patch.object(receiver.urllib.request, "urlopen", lambda request, timeout=None: io.BytesIO(body))
+
+        with answer(b"{}"):
+            with self.assertRaises(receiver.ZaloUncertain):
+                receiver.call(TOKEN, "sendMessage", {})
+            with self.assertRaises(receiver.ZaloError) as raised:
+                receiver.call(TOKEN, "getUpdates", {})
+            self.assertNotIsInstance(raised.exception, receiver.ZaloUncertain)
+        with answer(b'{"ok": false, "error_code": 400}'):
+            with self.assertRaises(receiver.ZaloError) as raised:
+                receiver.call(TOKEN, "sendMessage", {})
+            self.assertNotIsInstance(raised.exception, receiver.ZaloUncertain)
 
     def test_criterion_09_a_reply_two_hours_old_is_not_sent_and_one_at_2am_is(self):
         old = self.queue_confirm(NEW)

@@ -252,11 +252,22 @@ def record_unfiled(conn, inbox_id: int, outcome: str, reason: str, gate: dict | 
 
 
 def _written_when(gate, send: datetime):
-    """The (date, shift) the gate read from the header, each None when blank or unusable (decision 015 groups by them)."""
+    """The (date, shift) the gate read from the header, each None when blank or unusable (decision 015 groups by them).
+    The date is kept as written, however old: in the gate's year if it gave a plausible one, else the latest year not after the send."""
     gate = gate or {}
-    day = _written_date(gate.get("day", ""), gate.get("month", ""), send.astimezone(VN).date())
+    day, month, year = (_number(gate.get(name)) for name in ("day", "month", "year"))
+    send_date = send.astimezone(VN).date()
+    years = [year] if year is not None and 2000 <= year <= 2100 else [send_date.year, send_date.year - 1]
     shift = _number(gate.get("shift"))
-    return day, shift if shift in (1, 2) else None
+    shift = shift if shift in (1, 2) else None
+    for y in years:
+        try:
+            candidate = date(y, month, day)
+        except (TypeError, ValueError):  # a blank, a non-number or a day the month does not have
+            continue
+        if len(years) == 1 or candidate <= send_date:
+            return candidate, shift
+    return None, shift
 
 
 def send_time(row) -> datetime:

@@ -161,6 +161,18 @@ class TestCriterion5NotForm(GateReplies):
         self.assertEqual(self.zalo.sent, [("u-staging-1", NOT_FORM)])
         self.assertEqual(self.notifications(f"key = 'reply:notform:{pilot}'")[0]["status"], "skipped")
 
+    def test_criterion_05_f05_a_b8_settled_119_minutes_into_a_batch_has_its_full_2_hours(self):
+        self.deliver(vn(2026, 12, 3, 15), receipt_key="reply:receipt:900")
+        started = self.clock()
+        settled = started + timedelta(minutes=119)
+        self.batch(OTHER, now=started, clock=lambda: settled)  # the earlier photos of the batch took 119 minutes
+        queued = self.notifications()[0]
+        self.assertEqual((queued["created_at"], queued["expires_at"]),
+                         (settled.isoformat(), (settled + timedelta(hours=2)).isoformat()))
+        self.clock.now = settled + timedelta(hours=1, minutes=59)
+        self.drain()
+        self.assertEqual(self.zalo.texts(), [NOT_FORM])
+
 
 class TestCriterion12DateHint(GateReplies):
     def setUp(self):
@@ -270,6 +282,36 @@ class TestCriterion15OtherSheets(GateReplies):
         item = self.inbox(daily)
         self.assertEqual((item["production_date"], item["shift"]), ("2026-12-03", 1), "the gate's date and shift are kept")
         self.assertEqual((self.inbox(pellet)["production_date"], self.inbox(pellet)["shift"]), (None, None))
+
+    def test_criterion_15_f07_a_daily_dated_20_days_before_the_send_keeps_its_date(self):
+        row_id = self.deliver(vn(2026, 12, 10, 15))
+        self.batch("turn=none layout=daily day=20 month=11 shift=1")
+        item = self.inbox(row_id)
+        self.assertEqual((item["status"], item["production_date"], item["shift"]), ("other_sheet", "2026-11-20", 1))
+
+    def test_criterion_15_f07_a_daily_with_an_explicit_other_year_keeps_that_year(self):
+        row_id = self.deliver(vn(2026, 12, 10, 15))
+        self.batch("turn=none layout=daily day=20 month=11 year=2025 shift=2")
+        item = self.inbox(row_id)
+        self.assertEqual((item["production_date"], item["shift"]), ("2025-11-20", 2))
+
+    def test_criterion_15_f07_a_pellet_without_a_year_takes_the_latest_year_not_after_the_send(self):
+        row_id = self.deliver(vn(2026, 1, 5, 15))
+        self.batch("turn=none layout=pellet day=28 month=12")
+        self.assertEqual(self.inbox(row_id)["production_date"], "2025-12-28")
+
+    def test_criterion_15_f07_an_impossible_date_is_dropped_not_filed(self):
+        row_id = self.deliver(vn(2026, 12, 10, 15))
+        self.batch("turn=none layout=daily day=31 month=11 year=2026 shift=1")
+        item = self.inbox(row_id)
+        self.assertEqual((item["status"], item["production_date"], item["shift"]), ("other_sheet", None, 1))
+
+    def test_criterion_15_f07_a_blower_sheet_outside_the_7_day_lookback_is_still_unsure(self):
+        row_id = self.deliver(vn(2026, 12, 10, 15))
+        self.batch(front(day=20, month=11, shift=1))
+        sheet = self.sheet(row_id)
+        self.assertEqual((sheet["production_date"], sheet["shift"]), ("2026-12-10", 1), "the send time's, not the written 20/11")
+        self.assertEqual(self.count("events", "action = 'zalo_unsure'"), 1)
 
     def test_criterion_15_an_other_sheet_settled_on_staging_is_staging_checked_with_the_outcome(self):
         row_id = self.deliver(vn(2026, 12, 3, 19, 30), sender="u-staging-1", staging=1)
