@@ -56,8 +56,9 @@ def run_gate_batch(conn, reader, photos_dir: Path, now: datetime, clock=None) ->
 
     `now` is the batch start. Each dispatch is stamped with the time `clock()` gives right before it is made, after its image is
     prepared (R1: counted by dispatch time), and the day's count is taken again whenever the Vietnam date changes inside a batch.
-    A not_form is settled, and its B8 queued, at the time of its own dispatch, so a slow batch does not age it. Without a
-    clock every time is `now`; the worker passes the real one."""
+    A not_form is settled, and its B8 queued, at the time `clock()` gives once the gate reply is back, so a slow batch or a
+    slow reply does not age it: the 2 h lifetime counts from queueing. Without a clock every time is `now`; the worker passes
+    the real one."""
     counts = dict.fromkeys(COUNTED, 0)
     clock = clock or (lambda: now)
     day, used = None, 0
@@ -83,7 +84,7 @@ def run_gate_batch(conn, reader, photos_dir: Path, now: datetime, clock=None) ->
                     used += 1
                     stamp = dispatched.astimezone(timezone.utc).isoformat()
                     gate = _dispatch(conn, reader, inbox_id, jpeg, stamp)
-                    outcome = _settle(conn, row, gate, photos_dir, now, dispatched)
+                    outcome = _settle(conn, row, gate, photos_dir, now, clock())
         except Exception as error:  # one row's failure must not stop the batch; the row stays delivered
             print(f"Gate: Zalo photo {inbox_id} not filed: {type(error).__name__}: {error}", flush=True)
             outcome = "error"
@@ -146,12 +147,12 @@ def _dispatch(conn, reader, inbox_id, jpeg, stamp):
     return gate
 
 
-def _settle(conn, row, gate, photos_dir, now, dispatched):
+def _settle(conn, row, gate, photos_dir, now, settled_at):
     if gate is None:
         return _malformed(conn, row, photos_dir, now)
     if gate["layout"] == "other":
-        # its B8 is stamped with this photo's own time, not the batch start, so it keeps its 2 h (R5)
-        return intake.record_unfiled(conn, row["id"], "not_form", intake.NOT_FORM, gate, dispatched)
+        # its B8 is stamped with the time it is queued, not the batch start or the dispatch, so it keeps its 2 h (R5, R9)
+        return intake.record_unfiled(conn, row["id"], "not_form", intake.NOT_FORM, gate, settled_at)
     if reason := intake.OTHER_SHEET_REASONS.get(gate["layout"]):
         return intake.record_unfiled(conn, row["id"], intake.OTHER_SHEET, reason, gate, now)
     if gate["layout"] == "back":

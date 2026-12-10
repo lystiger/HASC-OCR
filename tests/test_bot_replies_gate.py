@@ -173,6 +173,27 @@ class TestCriterion5NotForm(GateReplies):
         self.drain()
         self.assertEqual(self.zalo.texts(), [NOT_FORM])
 
+    def test_criterion_05_f05_a_b8_expires_2_hours_after_it_was_queued_when_the_gate_reply_is_slow(self):
+        self.deliver(vn(2026, 12, 3, 15), receipt_key="reply:receipt:900")
+        started = self.clock()
+        dispatched = started + timedelta(minutes=119)
+        times = {"now": dispatched}
+        gate = self.transport
+
+        def slow_gate(body):  # the gate answers 45 s after the dispatch
+            times["now"] = dispatched + timedelta(seconds=45)
+            return gate(body)
+
+        self.reader.transport = slow_gate
+        self.batch(OTHER, now=started, clock=lambda: times["now"])
+        queued_at = dispatched + timedelta(seconds=45)
+        queued = self.notifications()[0]
+        self.assertEqual((queued["created_at"], queued["expires_at"]),
+                         (queued_at.isoformat(), (queued_at + timedelta(hours=2)).isoformat()))
+        self.clock.now = queued_at + timedelta(hours=1, minutes=59, seconds=59)
+        self.drain()
+        self.assertEqual(self.zalo.texts(), [NOT_FORM])
+
 
 class TestCriterion12DateHint(GateReplies):
     def setUp(self):

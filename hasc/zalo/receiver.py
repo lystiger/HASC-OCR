@@ -38,7 +38,7 @@ class ZaloError(Exception):
 
 
 class ZaloUncertain(ZaloError):
-    """The request was sent but no usable answer came back (timeout, cut-off, a reply that is unreadable or not a JSON object with `ok`, or HTTP 5xx).
+    """The request was sent but no usable answer came back (timeout, cut-off, unreadable reply or HTTP 5xx, and for a send method also a 200 that is not a JSON object with `ok`).
     Zalo may have acted on it, so a send must not be repeated."""
 
 
@@ -73,8 +73,8 @@ def call(token, method, payload=None, timeout=POLL_TIMEOUT + 10):
         data = json.loads(raw) if raw else {"ok": True, "result": None}
     except ValueError:
         raise ZaloUncertain(f"{method}: Zalo trả về dữ liệu không đọc được") from None
-    if method != "getUpdates" and (not isinstance(data, dict) or "ok" not in data):
-        # Not an answer in Zalo's format: a send may still have been accepted, so it must not be repeated.
+    if method.startswith("send") and (not isinstance(data, dict) or "ok" not in data):
+        # Not an answer in Zalo's format: the send may still have been accepted, so it must not be repeated.
         raise ZaloUncertain(f"{method}: Zalo trả về dữ liệu không đúng dạng")
     if not isinstance(data, dict) or data.get("ok") is not True:
         code = data.get("error_code") if isinstance(data, dict) else None

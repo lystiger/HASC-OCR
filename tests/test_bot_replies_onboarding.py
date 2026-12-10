@@ -351,6 +351,17 @@ class TestCriterion9CrashAndRetry(RepliesCase):
                 receiver.call(TOKEN, "sendMessage", {})
             self.assertNotIsInstance(raised.exception, receiver.ZaloUncertain)
 
+    def test_criterion_09_r2_01_getwebhookinfo_with_an_odd_200_is_still_no_webhook(self):
+        for body in (b'{"error_code": 404}', b'{"ok": false, "error_code": 404}'):
+            with self.subTest(body=body):
+                with mock.patch.object(receiver.urllib.request, "urlopen", lambda request, timeout=None: io.BytesIO(body)):
+                    self.assertIsNone(receiver.call(TOKEN, "getWebhookInfo"))
+        for body in (b"{}", b"[]"):
+            with self.subTest(body=body):
+                with mock.patch.object(receiver.urllib.request, "urlopen", lambda request, timeout=None: io.BytesIO(body)):
+                    with self.assertRaises(receiver.ZaloUncertain):
+                        receiver.call(TOKEN, "sendMessage", {})
+
     def test_criterion_09_a_reply_two_hours_old_is_not_sent_and_one_at_2am_is(self):
         old = self.queue_confirm(NEW)
         self.clock.advance(hours=2)
