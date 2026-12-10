@@ -239,8 +239,8 @@ class CarryDownAndRules(WorkerTest):
         self.drain(result(bad, good))
         first, second = self.cells(1)
         self.assertEqual(first["net_kg"]["value"], "16.6")
-        self.assertEqual((first["net_kg"]["flag"], first["net_kg"]["note"]), ("rule", "weight"))
-        self.assertEqual((first["gross_kg"]["flag"], first["gross_kg"]["note"]), ("rule", "weight"))
+        self.assertEqual((first["net_kg"]["flag"], first["gross_kg"]["flag"]), ("none", "none"),
+                         "no net-arithmetic flag (P62 removed, decision 014)")
         self.assertEqual((first["thickness_avg"]["flag"], first["thickness_avg"]["note"]), ("rule", "thickness"))
         self.assertEqual((first["thickness_3"]["flag"], first["thickness_3"]["note"]), ("rule", "thickness"))
         self.assertEqual(first["roll_code"]["flag"], "none")
@@ -254,7 +254,7 @@ class CarryDownAndRules(WorkerTest):
         self.drain(result(row(roll_code="1", gross_kg=17.6, core_kg=0.8)))
         self.assertEqual(self.cells(1)[0]["gross_kg"]["flag"], "none")
 
-    def test_back_side_skips_the_weight_rule(self):
+    def test_criterion_13_a_fresh_read_adds_no_net_flag_on_either_side(self):
         sheet_id, _ = self.queue()
         self.drain(result(row(roll_code="1", gross_kg=17.6, core_kg=0.8, net_kg=1.0), layout="back"))
         self.assertEqual(self.cells(sheet_id)[0]["net_kg"]["flag"], "none")
@@ -322,7 +322,7 @@ class RollCodeFill(WorkerTest):
     def test_row_key_and_operator_problem_list_naming(self):
         op_id = create_user(self.conn, "test_op", hash_password("pass"), role="operator", active=1)
         sheet_id, _ = self.queue(uploaded_by=op_id)
-        bad_weight = row(gross_kg=17.6, core_kg=0.8, net_kg=12.0)  # blank roll_code, fails weight check
+        bad_weight = row(gross_kg=17.6, core_kg=0.8, net_kg=12.0)  # blank roll_code; the net is far off, and not flagged
         bad_thick = row(roll_code="88", gross_kg=10.0, core_kg=1.0, net_kg=9.0,
                         thickness_avg=65, **{f"thickness_{i}": 60 for i in range(1, 7)})
         unreadable_cell = row(gross_kg=10.0, core_kg=1.0, net_kg=9.0)
@@ -342,12 +342,10 @@ class RollCodeFill(WorkerTest):
         uploads = get_operator_uploads(self.conn, op_id)
         self.assertEqual(len(uploads), 1)
         problems = uploads[0]["problems"]
-        self.assertEqual(len(problems), 3)
+        self.assertEqual(len(problems), 2, "the far-off net of row 1 is no problem any more")
 
         prob_by_roll = {p["roll_code"]: p for p in problems}
-        self.assertIn("1", prob_by_roll)
-        self.assertEqual(prob_by_roll["1"]["problem"], "weight")
-        self.assertIn("khối lượng", prob_by_roll["1"]["label"].lower())
+        self.assertNotIn("1", prob_by_roll)
 
         self.assertIn("88", prob_by_roll)
         self.assertEqual(prob_by_roll["88"]["problem"], "thickness")

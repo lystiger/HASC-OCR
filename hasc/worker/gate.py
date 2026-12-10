@@ -18,23 +18,23 @@ from hasc.images import upright
 GATE = """This photo shows a paper form on a desk. Do NOT read the table rows.
 Reply with exactly one line of key=value pairs separated by spaces:
 turn= none, 180, left (turn 90 degrees counter-clockwise) or right (turn 90 degrees clockwise): how the photo must be turned so the printed text reads normally.
-layout= form_a for "Báo cáo chi tiết máy thổi" (columns Cả bì, Lõi, Bìa, Sau trừ bì), back for the "Màng ống" side (columns Tổng KL, Lõi, KL đã trừ), other for anything else.
+layout= form_a for "Báo cáo chi tiết máy thổi" (columns Cả bì, Lõi, Bìa, Sau trừ bì), back for the "Màng ống" side (columns Tổng KL, Lõi, KL đã trừ), daily for "Báo cáo sản xuất ngày", pellet for "Thông tin hạt đầu vào" or "Tổng khối lượng phế HASC băm tạo thành hạt" (two copies of the table on one page, often one rotated), other for anything else.
 code= the printed form code, as printed, with no spaces.
-day= month= year= shift= from the handwritten Ngày, Tháng, Năm and Ca in the header, as written.
+day= month= year= shift= from the handwritten Ngày, Tháng, Năm and Ca in the header, as written (when the date is written one digit per box as DD/MM/YYYY, read each box: 2 boxes day, 2 boxes month, 4 boxes year).
 page= only if a page number is written.
 first_code= the Mã cuộn of the first filled table row. net1= net2= net3= the net weight (Sau trừ bì, or KL đã trừ on the Màng ống side) of the first three filled table rows, as written.
 Leave out any key that is blank or unreadable. Never guess."""
 
 KEPT = ("turn", "layout", "code", "day", "month", "year", "shift", "page", "first_code", "net1", "net2", "net3")
 ALIASES = {"ca": "shift", "tháng": "month", "năm": "year"}
-LAYOUTS = ("form_a", "back", "other")
+LAYOUTS = ("form_a", "back", "daily", "pellet", "other")
 PAIR = re.compile(r"(?<!\S)([^\s=]+)=(\S*)")
 SIZE = 1600
 MAX_TOKENS = 3000
 DAILY_CAP = 100
 MALFORMED_LIMIT = 3
 INTERRUPTED = "interrupted"  # error text of a gate_calls row whose reply never came back; its cost is unknown
-COUNTED = ("new", "resend", "back", "not_form", "rejected", "staging_checked", "malformed", "over_cap", "error")
+COUNTED = ("new", "resend", "back", "not_form", "other_sheet", "rejected", "staging_checked", "malformed", "over_cap", "error")
 
 
 def parse_gate(text: str | None) -> dict | None:
@@ -55,8 +55,10 @@ def run_gate_batch(conn, reader, photos_dir: Path, now: datetime, clock=None) ->
     """Gate the delivered inbox rows in id order, at most DAILY_CAP dispatches per Vietnam day. Counts by outcome.
 
     `now` is the batch start. Each dispatch is stamped with the time `clock()` gives right before it is made, after its image is
-    prepared (R1: counted by dispatch time), and the day's count is taken again whenever the Vietnam date changes inside a batch. Without a
-    clock every dispatch is stamped `now`; the worker passes the real one."""
+    prepared (R1: counted by dispatch time), and the day's count is taken again whenever the Vietnam date changes inside a batch.
+    A not_form is settled, and its B8 queued, at the time `clock()` gives once the gate reply is back, so a slow batch or a
+    slow reply does not age it: the 2 h lifetime counts from queueing. Without a clock every time is `now`; the worker passes
+    the real one."""
     counts = dict.fromkeys(COUNTED, 0)
     clock = clock or (lambda: now)
     day, used = None, 0
@@ -82,7 +84,7 @@ def run_gate_batch(conn, reader, photos_dir: Path, now: datetime, clock=None) ->
                     used += 1
                     stamp = dispatched.astimezone(timezone.utc).isoformat()
                     gate = _dispatch(conn, reader, inbox_id, jpeg, stamp)
-                    outcome = _settle(conn, row, gate, photos_dir, now)
+                    outcome = _settle(conn, row, gate, photos_dir, now, clock())
         except Exception as error:  # one row's failure must not stop the batch; the row stays delivered
             print(f"Gate: Zalo photo {inbox_id} not filed: {type(error).__name__}: {error}", flush=True)
             outcome = "error"
@@ -145,11 +147,14 @@ def _dispatch(conn, reader, inbox_id, jpeg, stamp):
     return gate
 
 
-def _settle(conn, row, gate, photos_dir, now):
+def _settle(conn, row, gate, photos_dir, now, settled_at):
     if gate is None:
         return _malformed(conn, row, photos_dir, now)
     if gate["layout"] == "other":
-        return intake.record_unfiled(conn, row["id"], "not_form", intake.NOT_FORM, gate, now)
+        # its B8 is stamped with the time it is queued, not the batch start or the dispatch, so it keeps its 2 h (R5, R9)
+        return intake.record_unfiled(conn, row["id"], "not_form", intake.NOT_FORM, gate, settled_at)
+    if reason := intake.OTHER_SHEET_REASONS.get(gate["layout"]):
+        return intake.record_unfiled(conn, row["id"], intake.OTHER_SHEET, reason, gate, now)
     if gate["layout"] == "back":
         return intake.file_back(conn, row["id"], gate, photos_dir, now)
     key = intake.header_key(gate, intake.send_time(row))

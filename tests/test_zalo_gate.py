@@ -429,13 +429,15 @@ class DailyCap(GateTest):
 
 
 class StepClock:
-    """A clock that moves forward each time it is read, so a batch can run across midnight."""
+    """A clock that moves forward once every `reads` reads (2 = one dispatch and its settle), so a batch can run across midnight."""
 
-    def __init__(self, start, step=timedelta(seconds=1)):
-        self.at, self.step = start, step
+    def __init__(self, start, step=timedelta(seconds=1), reads=1):
+        self.at, self.step, self.reads, self.count = start, step, reads, 0
 
     def __call__(self):
-        now, self.at = self.at, self.at + self.step
+        now, self.count = self.at, self.count + 1
+        if self.count % self.reads == 0:
+            self.at += self.step
         return now
 
 
@@ -451,7 +453,7 @@ class MidnightBatches(GateTest):
         for n in range(150):
             self.deliver(vn(2026, 10, 19, 15) + timedelta(minutes=n))
         start = vn(2026, 10, 19, 23, 59) + timedelta(seconds=58)
-        first = self.batch(*[OTHER] * 102, now=start, clock=StepClock(start))
+        first = self.batch(*[OTHER] * 102, now=start, clock=StepClock(start, reads=2))
         self.assertEqual((first["not_form"], first["over_cap"]), (102, 48))
         self.assertEqual(self.vn_day_counts(), {"2026-10-19": 2, "2026-10-20": DAILY_CAP})
         self.assertEqual(self.batch(now=vn(2026, 10, 20, 0, 30), clock=StepClock(vn(2026, 10, 20, 0, 30)))["over_cap"], 48)
@@ -499,7 +501,7 @@ class MidnightBatches(GateTest):
         for n in range(4):
             self.deliver(vn(2026, 10, 19, 15, n))
         start = vn(2026, 10, 19, 23, 59) + timedelta(seconds=58)
-        self.batch(*[OTHER] * 4, now=start, clock=StepClock(start))
+        self.batch(*[OTHER] * 4, now=start, clock=StepClock(start, reads=2))
         per_day = daily(self.conn, date(2026, 10, 19), date(2026, 10, 20))
         self.assertEqual({d: round(v["cost_usd"], 4) for d, v in per_day.items()},
                          {"2026-10-19": 0.0008, "2026-10-20": 0.0008})

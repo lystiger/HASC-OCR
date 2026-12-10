@@ -5,7 +5,9 @@ repository: ZALO_BOT_TOKEN and at least one comma-separated source list. Workers
 bot in a private chat, so the usual lists are ZALO_STAGING_SENDER_IDS and ZALO_PILOT_SENDER_IDS;
 ZALO_STAGING_GROUP_ID and ZALO_PILOT_GROUP_IDS also work, but only for photos that mention the bot.
 ZALO_SUMMARY_CHAT_ID, when set, is the group that gets yesterday's numbers at 9:00 (P151); without it
-the bot sends nothing. The token is never printed. Run only one receiver per bot: getUpdates hands each event out once.
+the bot sends nothing. HASC_BOT_REPLIES=0|staging|1 sets who gets the bot's replies (received, duplicate, download
+failed, not a blower report, welcome); unset means 0. The join confirm is sent under every setting. It is read once at
+start-up: a change needs a restart of the hasc-zalo service. The token is never printed. Run only one receiver per bot: getUpdates hands each event out once.
 """
 import argparse
 from datetime import datetime, timezone
@@ -19,6 +21,7 @@ from hasc.db import get_connection, get_default_photos_dir
 from hasc.worker.config import read_env
 from hasc.zalo import receiver
 from hasc.zalo.join import WrongCodeLimiter
+from hasc.zalo.replies import Replies, mode_from
 from hasc.zalo.receiver import ZaloError, beat, check_connection, mask, poll_once
 from hasc.zalo.summary import send_due_summary
 
@@ -48,8 +51,14 @@ def settings_from_env(env_path=None):
     return values["ZALO_BOT_TOKEN"], sources, values.get("ZALO_SUMMARY_CHAT_ID", "").strip() or None
 
 
+def replies_mode(env_path=None) -> str:
+    """HASC_BOT_REPLIES from the settings file: '0' when unset or not one of 0, staging, 1."""
+    env_path = env_path or os.environ.get(ENV_VAR)
+    return mode_from(read_env(env_path).get("HASC_BOT_REPLIES") if env_path else None)
+
+
 def main(argv=None, settings=None, call=receiver.call, fetch=receiver.fetch, sleep=time.sleep,
-         clock=lambda: datetime.now(timezone.utc)):
+         clock=lambda: datetime.now(timezone.utc), mode=None):
     make_output_safe()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--once", action="store_true", help="poll once, download what is waiting, then exit")
@@ -58,6 +67,7 @@ def main(argv=None, settings=None, call=receiver.call, fetch=receiver.fetch, sle
                         help="print full sender and group IDs of ignored events, to copy into the settings file")
     args = parser.parse_args(argv)
     token, sources, summary_chat = settings or settings_from_env()
+    replies = Replies(mode if mode is not None else (replies_mode() if settings is None else "0"), sources, clock)
     conn = get_connection()
     photos_dir = args.photos_dir or get_default_photos_dir()
     failures = 0
@@ -66,7 +76,7 @@ def main(argv=None, settings=None, call=receiver.call, fetch=receiver.fetch, sle
         beat(conn, started=True)
         staging = sum(sources.values())
         sends = (f"Daily summary at 9:00 to group {mask(summary_chat)}." if summary_chat
-                 else "Daily summary is off.")
+                 else "Daily summary is off.") + f" Bot replies: {replies.mode}."
         connected = False
         while True:
             try:
@@ -77,7 +87,7 @@ def main(argv=None, settings=None, call=receiver.call, fetch=receiver.fetch, sle
                     connected = True
                     print(f"Receiving from {staging} staging, {len(sources) - staging} env pilot source(s), "
                           f"plus database-approved senders. {sends}", flush=True)
-                poll_once(conn, token, sources, photos_dir, call, fetch, args.show_ids, limiter=limiter)
+                poll_once(conn, token, sources, photos_dir, call, fetch, args.show_ids, limiter=limiter, replies=replies)
                 failures = 0
                 if summary_chat and send_due_summary(conn, token, summary_chat, clock(), call) == "sent":
                     print("Daily summary sent.", flush=True)

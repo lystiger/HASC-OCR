@@ -21,12 +21,13 @@ from hasc.web.app import create_app
 from hasc.web.security import hash_password
 from hasc.zalo.__main__ import settings_from_env
 from hasc.zalo.join import (
-    JOIN_CONFIRM_TEXT,
     WrongCodeLimiter,
+    try_join,
     get_join_code,
     is_approved_sender,
     set_join_code,
 )
+from hasc.zalo.replies import Replies, joined_text
 from hasc.zalo.receiver import beat, deliver_pending, poll_once, store_event
 
 TOKEN = "123456:fake-token"
@@ -85,6 +86,9 @@ class TestZaloQrJoin(unittest.TestCase):
         create_user(self.conn, "op_u", hash_password("pass"), role="operator", active=1)
         self.app = create_app(db_path=self.db_path, photos_dir=self.photos)
 
+    def outbox(self):
+        return [tuple(r) for r in self.conn.execute("SELECT key, chat_id FROM notifications ORDER BY id")]
+
     def client(self, username):
         c = TestClient(self.app)
         self.assertEqual(c.post("/api/login", json={"username": username, "password": "pass"}).status_code, 200)
@@ -94,7 +98,7 @@ class TestZaloQrJoin(unittest.TestCase):
         set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
         sent = []
 
-        def fake_call(token, method, payload=None):
+        def fake_call(token, method, payload=None, timeout=None):
             if method == "getUpdates":
                 return [
                     text_event(NEW_WORKER, "  hasc2026  ", mid="t1", name="Anh Hùng"),
@@ -103,9 +107,9 @@ class TestZaloQrJoin(unittest.TestCase):
             sent.append((method, payload))
             return {"message_id": "ack1"}
 
-        poll_once(self.conn, TOKEN, {}, self.photos, call=fake_call, fetch=lambda u: jpeg())
+        poll_once(self.conn, TOKEN, {}, self.photos, call=fake_call, fetch=lambda u: jpeg(), replies=Replies())
         self.assertEqual(len(sent), 1)
-        self.assertEqual(sent[0], ("sendMessage", {"chat_id": NEW_WORKER, "text": JOIN_CONFIRM_TEXT}))
+        self.assertEqual(sent[0], ("sendMessage", {"chat_id": NEW_WORKER, "text": joined_text("Anh Hùng")}))
         self.assertTrue(is_approved_sender(self.conn, NEW_WORKER))
         sender = self.conn.execute("SELECT * FROM zalo_senders WHERE sender_id = ?", (NEW_WORKER,)).fetchone()
         self.assertEqual(sender["active"], 1)
@@ -128,10 +132,11 @@ class TestZaloQrJoin(unittest.TestCase):
         sent = []
         poll_once(
             fresh, TOKEN, {}, self.photos,
-            call=lambda t, m, p=None: [photo_event(NEW_WORKER, mid="p2")] if m == "getUpdates" else sent.append((m, p)),
-            fetch=lambda u: jpeg((50, 100, 150)),
+            call=lambda t, m, p=None, timeout=None: [photo_event(NEW_WORKER, mid="p2")] if m == "getUpdates" else sent.append((m, p)),
+            fetch=lambda u: jpeg((50, 100, 150)), replies=Replies(),
         )
-        self.assertEqual(sent, [], "photo after restart and code clear sends zero messages")
+        self.assertEqual([p["text"] for m, p in sent], [joined_text("Công nhân A")],
+                         "the photo after the restart sends nothing; only the queued confirm goes out")
         rows = fresh.execute("SELECT message_id, staging, status FROM zalo_inbox").fetchall()
         self.assertEqual([tuple(r) for r in rows], [("p2", 0, "delivered")])
 
@@ -153,29 +158,45 @@ class TestZaloQrJoin(unittest.TestCase):
         self.assertTrue(is_approved_sender(self.conn, NEW_WORKER))
         self.assertEqual(store_event(self.conn, photo_event(NEW_WORKER, mid="p-ok"), {}), "new")
 
-        # Revoke again -> re-sending current join code re-activates cleanly
+        # Revoke again -> the join code no longer reactivates (R8); only the admin's restore does
         admin.post(f"/ai/zalo/senders/{row_id}/revoke", follow_redirects=False)
-        self.assertEqual(store_event(self.conn, text_event(NEW_WORKER, "HASC2026", mid="t-rejoin", date=FUTURE_MS), {}), "joined")
-        self.assertTrue(is_approved_sender(self.conn, NEW_WORKER))
-
-    def test_replayed_join_after_revoke_stays_revoked_and_silent(self):
-        set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
-        sent = []
-        kw = dict(call=lambda *a: sent.append(a), token=TOKEN)
-        old = text_event(NEW_WORKER, "HASC2026", mid="t1")
-        self.assertEqual(store_event(self.conn, old, {}, **kw), "joined")
-        row_id = self.conn.execute("SELECT id FROM zalo_senders WHERE sender_id = ?", (NEW_WORKER,)).fetchone()["id"]
-        self.client("admin_u").post(f"/ai/zalo/senders/{row_id}/revoke", follow_redirects=False)
-        sent.clear()
-        self.assertEqual(store_event(self.conn, old, {}, **kw), "ignored")
-        undated = text_event(NEW_WORKER, "HASC2026", mid="t1")
-        undated["message"].pop("date")
-        self.assertEqual(store_event(self.conn, undated, {}, **kw), "ignored")
+        self.assertEqual(store_event(self.conn, text_event(NEW_WORKER, "HASC2026", mid="t-rejoin", date=FUTURE_MS), {}), "ignored")
         self.assertFalse(is_approved_sender(self.conn, NEW_WORKER))
-        self.assertEqual(sent, [])
-        fresh = text_event(NEW_WORKER, "HASC2026", mid="t2", date=FUTURE_MS)
-        self.assertEqual(store_event(self.conn, fresh, {}, **kw), "joined")
-        self.assertEqual(len(sent), 1)
+
+    def test_criterion_08_revoked_sender_with_the_right_code_stays_revoked_and_nothing_is_written(self):
+        set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
+        self.assertEqual(store_event(self.conn, text_event(NEW_WORKER, "HASC2026", mid="t1"), {}), "joined")
+        row_id = self.conn.execute("SELECT id FROM zalo_senders WHERE sender_id = ?", (NEW_WORKER,)).fetchone()["id"]
+        admin = self.client("admin_u")
+        admin.post(f"/ai/zalo/senders/{row_id}/revoke", follow_redirects=False)
+        before = (self.outbox(), self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0],
+                  tuple(self.conn.execute("SELECT * FROM zalo_senders").fetchone()))
+        limiter = WrongCodeLimiter(limit=0)  # even a sender the limiter already blocks gets `revoked`, not `rate_limited`
+        for mid, date in (("t1", 1762850000000), ("t2", FUTURE_MS)):
+            event = text_event(NEW_WORKER, "HASC2026", mid=mid, date=date)
+            self.assertEqual(try_join(self.conn, event, {}, limiter=limiter), "revoked")
+            self.assertEqual(store_event(self.conn, event, {}, limiter=limiter), "ignored")
+        undated = text_event(NEW_WORKER, "HASC2026", mid="t3")
+        undated["message"].pop("date")
+        self.assertEqual(store_event(self.conn, undated, {}), "ignored")
+        self.assertFalse(is_approved_sender(self.conn, NEW_WORKER))
+        after = (self.outbox(), self.conn.execute("SELECT COUNT(*) FROM events").fetchone()[0],
+                 tuple(self.conn.execute("SELECT * FROM zalo_senders").fetchone()))
+        self.assertEqual(before, after)
+        self.assertEqual(limiter._attempts, {})
+        self.assertEqual(store_event(self.conn, photo_event(NEW_WORKER, mid="p-blocked"), {}), "ignored")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM zalo_inbox").fetchone()[0], 0)
+        admin.post(f"/ai/zalo/senders/{row_id}/restore", follow_redirects=False)
+        self.assertEqual(store_event(self.conn, photo_event(NEW_WORKER, mid="p-ok"), {}), "new")
+
+    def test_criterion_08_env_listed_sender_revoked_in_the_database_still_has_photos_stored(self):
+        set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
+        store_event(self.conn, text_event(NEW_WORKER, "HASC2026"), {})
+        self.conn.execute("UPDATE zalo_senders SET active = 0, revoked_at = '2026-12-01T00:00:00+00:00'")
+        self.conn.commit()
+        sources = {("PRIVATE", NEW_WORKER): 0}
+        self.assertEqual(store_event(self.conn, photo_event(NEW_WORKER, mid="p-env"), sources), "new")
+        self.assertEqual(try_join(self.conn, text_event(NEW_WORKER, "HASC2026"), sources), "already_approved")
 
     def test_short_sender_ids_are_never_shown_in_full(self):
         from hasc.zalo.join import mask_id
@@ -189,19 +210,18 @@ class TestZaloQrJoin(unittest.TestCase):
 
     def test_join_reply_target_and_malformed_events(self):
         set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
-        sent = []
-        kw = dict(call=lambda *a: sent.append(a), token=TOKEN)
+        kw = {}
         no_chat = text_event(NEW_WORKER, "HASC2026")
         del no_chat["message"]["chat"]["id"]
         self.assertEqual(store_event(self.conn, no_chat, {}, **kw), "joined")
-        self.assertEqual(sent[0][2]["chat_id"], NEW_WORKER)
+        self.assertEqual(self.conn.execute("SELECT chat_id FROM notifications").fetchone()["chat_id"], NEW_WORKER)
         bad_from = text_event(OTHER_WORKER, "HASC2026")
         bad_from["message"]["from"] = "oops"
         self.assertEqual(store_event(self.conn, bad_from, {}, **kw), "ignored")
         no_id = text_event(OTHER_WORKER, "HASC2026")
         del no_id["message"]["from"]["id"]
         self.assertEqual(store_event(self.conn, no_id, {}, **kw), "ignored")
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(self.outbox()), 1)
         self.assertFalse(is_approved_sender(self.conn, OTHER_WORKER))
 
     def test_sender_card_sits_inside_zalo_section_after_budget(self):
@@ -212,11 +232,9 @@ class TestZaloQrJoin(unittest.TestCase):
     def test_criterion_04_staging_sender_stays_staging_even_if_sending_join_code(self):
         set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
         sources = {("PRIVATE", STAGING_USER): 1}
-        sent = []
-        res = store_event(self.conn, text_event(STAGING_USER, "HASC2026"), sources,
-                          call=lambda *a: sent.append(a), token=TOKEN)
+        res = store_event(self.conn, text_event(STAGING_USER, "HASC2026"), sources)
         self.assertEqual(res, "ignored")
-        self.assertEqual(sent, [])
+        self.assertEqual(self.outbox(), [])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM zalo_senders").fetchone()[0], 0)
         self.assertEqual(store_event(self.conn, photo_event(STAGING_USER, mid="p-stg"), sources), "new")
         self.assertEqual(self.conn.execute("SELECT staging FROM zalo_inbox").fetchone()[0], 1)
@@ -225,52 +243,42 @@ class TestZaloQrJoin(unittest.TestCase):
         set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
         now = [1000.0]
         limiter = WrongCodeLimiter(clock=lambda: now[0])
-        sent = []
         for i in range(5):
-            r = store_event(self.conn, text_event(OTHER_WORKER, f"bi-mat-sai-{i}", mid=f"w{i}"), {},
-                            call=lambda *a: sent.append(a), token=TOKEN, limiter=limiter)
+            r = store_event(self.conn, text_event(OTHER_WORKER, f"bi-mat-sai-{i}", mid=f"w{i}"), {}, limiter=limiter)
             self.assertEqual(r, "ignored")
-        self.assertEqual(sent, [])
+        self.assertEqual(self.outbox(), [])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM zalo_senders").fetchone()[0], 0)
         dump = "\n".join(self.conn.iterdump())
         self.assertNotIn("bi-mat-sai", dump)
 
         # 6th attempt within 1 hour: even the right code is ignored
-        r = store_event(self.conn, text_event(OTHER_WORKER, "HASC2026", mid="w-right"), {},
-                        call=lambda *a: sent.append(a), token=TOKEN, limiter=limiter)
+        r = store_event(self.conn, text_event(OTHER_WORKER, "HASC2026", mid="w-right"), {}, limiter=limiter)
         self.assertEqual(r, "ignored")
-        self.assertEqual(sent, [])
+        self.assertEqual(self.outbox(), [])
 
         # Past the 1-hour window: right code now succeeds
         now[0] += 3601.0
-        r = store_event(self.conn, text_event(OTHER_WORKER, "HASC2026", mid="w-ok"), {},
-                        call=lambda *a: sent.append(a), token=TOKEN, limiter=limiter)
+        r = store_event(self.conn, text_event(OTHER_WORKER, "HASC2026", mid="w-ok"), {}, limiter=limiter)
         self.assertEqual(r, "joined")
-        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(self.outbox()), 1)
 
-    def test_criterion_06_silent_photos_duplicates_rejections_and_join_ack_failure_keeps_approval(self):
+    def test_criterion_06_silent_photos_duplicates_rejections_and_join_confirm_is_queued_not_sent(self):
         set_join_code(self.conn, "HASC2026", self.admin_id, "2026-11-30T08:00:00+00:00")
 
-        # Failed sendMessage during join still leaves sender approved
-        def fail_send(token, method, payload=None):
-            raise RuntimeError("network down")
-
-        self.assertEqual(
-            store_event(self.conn, text_event(NEW_WORKER, "HASC2026"), {}, call=fail_send, token=TOKEN),
-            "joined",
-        )
+        # The confirm only queues; a Zalo outage cannot undo the approval
+        self.assertEqual(store_event(self.conn, text_event(NEW_WORKER, "HASC2026"), {}), "joined")
         self.assertTrue(is_approved_sender(self.conn, NEW_WORKER))
+        self.assertEqual(len(self.outbox()), 1)
 
-        # Already approved sender re-sending code or photos triggers 0 sends
-        sent = []
-        store_event(self.conn, text_event(NEW_WORKER, "HASC2026", mid="t-again"), {},
-                    call=lambda *a: sent.append(a), token=TOKEN)
-        store_event(self.conn, photo_event(NEW_WORKER, mid="p1"), {}, call=lambda *a: sent.append(a), token=TOKEN)
-        store_event(self.conn, photo_event(NEW_WORKER, mid="p2"), {}, call=lambda *a: sent.append(a), token=TOKEN)
-        store_event(self.conn, photo_event(NEW_WORKER, mid="p3"), {}, call=lambda *a: sent.append(a), token=TOKEN)
+        # Already approved sender re-sending code or photos queues nothing more
+        sent = self.outbox()
+        store_event(self.conn, text_event(NEW_WORKER, "HASC2026", mid="t-again"), {})
+        store_event(self.conn, photo_event(NEW_WORKER, mid="p1"), {})
+        store_event(self.conn, photo_event(NEW_WORKER, mid="p2"), {})
+        store_event(self.conn, photo_event(NEW_WORKER, mid="p3"), {})
         answers = iter([jpeg(), jpeg(), b"not-an-image"])
         deliver_pending(self.conn, self.photos, fetch=lambda u: next(answers))
-        self.assertEqual(sent, [])
+        self.assertEqual(self.outbox(), sent)
         statuses = [r["status"] for r in self.conn.execute("SELECT status FROM zalo_inbox ORDER BY id")]
         self.assertEqual(statuses, ["delivered", "duplicate", "rejected"])
 
@@ -414,7 +422,8 @@ class TestMigration010(unittest.TestCase):
         tables = {r[0] for r in self.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertNotIn("zalo_senders", tables)
 
-        self.assertEqual(migrate(self.conn), ["010_zalo_senders.sql", "011_ai_calls.sql", "012_watchdog.sql"])
+        self.assertEqual(migrate(self.conn), ["010_zalo_senders.sql", "011_ai_calls.sql", "012_watchdog.sql",
+                                                "013_bot_replies.sql"])
         after = [tuple(r) for r in self.conn.execute("SELECT id, message_id, status FROM zalo_inbox")]
         self.assertEqual(after, before)
         self.conn.execute("""

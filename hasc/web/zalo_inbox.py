@@ -37,7 +37,7 @@ router = APIRouter()
 
 STALE_SECONDS = 120  # a healthy receiver beats at least every ~40 s (30 s long poll + timeout margin)
 RECENT = 20
-DOWNLOADED = "'delivered', 'filed', 'not_form', 'staging_checked'"  # saved and not rejected, whatever the gate did since
+DOWNLOADED = "'delivered', 'filed', 'not_form', 'other_sheet', 'staging_checked'"  # saved and not rejected, whatever the gate did since
 COUNTS = f"""
     COUNT(*) AS photo_events, COALESCE(SUM(redeliveries), 0) AS redeliveries,
     COALESCE(SUM(status IN ({DOWNLOADED})), 0) AS delivered, COALESCE(SUM(status = 'duplicate'), 0) AS duplicate,
@@ -92,7 +92,7 @@ def usage(conn: sqlite3.Connection, today: date) -> dict:
 
 
 OUTCOME_LABELS = {"new": "sẽ thành biểu mẫu mới", "resend": "sẽ là bản gửi lại", "back": "sẽ là mặt sau",
-                  "not_form": "không phải biểu mẫu", "rejected": "không xử lý được ảnh"}
+                  "not_form": "không phải biểu mẫu", "other_sheet": "báo cáo ngày/hạt, chỉ lưu", "rejected": "không xử lý được ảnh"}
 
 
 def _recent(row) -> dict:

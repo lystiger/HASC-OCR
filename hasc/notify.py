@@ -4,6 +4,10 @@ A row is marked `sending` before the call, so a crash leaves it `failed`, never 
 to have delivered (ZaloError) waits RETRY and tries again, up to MAX_ATTEMPTS. A row past `expires_at` is never sent.
 Times of day are checked at send time too, from the key: a reminder (`<check>:remind:...`) is never sent at night, and
 the morning message (`morning:<date>`) only inside that date's morning window. All times are Vietnam time.
+
+Two senders share the table and never touch each other's rows (bot-replies spec R9): the receiver sends the bot's
+replies (`reply:*` keys), the watchdog everything else. `send_due` takes the key `scope` that selects and recovers rows,
+the retry gap, the attempt limit, and an optional `judge` that holds or ends a row at send time.
 """
 from datetime import datetime, time as clock_time, timedelta, timezone
 import time
@@ -13,6 +17,9 @@ from hasc.zalo.receiver import ZaloError, ZaloUncertain, call
 
 MAX_ATTEMPTS = 3
 RETRY = timedelta(minutes=10)
+REPLIES = "key GLOB 'reply:*'"
+OTHERS = "key NOT GLOB 'reply:*'"
+HOLD = "hold"  # a judge's answer: leave the row as it is for a later drain
 LIFETIME = timedelta(hours=24)
 SEND_TIMEOUT = 15  # seconds one send may wait
 RUN_SECONDS = 120  # no send starts after this much of one send_due call
@@ -48,18 +55,30 @@ def queue(conn, chat_id, key, text, now: datetime, expires_at: datetime | None =
     """, (key, chat_id, text, _stamp(now), _stamp(expires_at or now + LIFETIME)))
 
 
-def send_due(conn, token, call=call, clock=lambda: datetime.now(timezone.utc), monotonic=time.monotonic) -> None:
-    with conn:  # an earlier run stopped mid-send: the message may have arrived
-        conn.execute("UPDATE notifications SET status = 'failed', last_error = 'dừng giữa lúc gửi' "
-                     "WHERE status = 'sending'")
+def send_due(conn, token, call=call, clock=lambda: datetime.now(timezone.utc), monotonic=time.monotonic, *,
+             scope=OTHERS, retry=RETRY, max_attempts=MAX_ATTEMPTS, recover_after=timedelta(0), judge=None) -> None:
+    """Send the queued rows of `scope`, oldest first.
+
+    A `sending` row of this scope older than `recover_after` is marked failed first: an earlier run stopped mid-send and
+    the message may have arrived. `judge(row, now)` runs before the claim and again right before the call: None sends,
+    HOLD leaves the row for a later drain, any other text is the status that ends it (e.g. 'skipped')."""
+    now = clock()
+    with conn:
+        for row in conn.execute(f"SELECT id, last_try_at FROM notifications WHERE status = 'sending' AND {scope}"):
+            tried = datetime.fromisoformat(row["last_try_at"]) if row["last_try_at"] else None
+            if tried is None or now - tried >= recover_after:
+                conn.execute("UPDATE notifications SET status = 'failed', last_error = 'dừng giữa lúc gửi' "
+                             "WHERE id = ? AND status = 'sending'", (row["id"],))
     started = monotonic()
-    rows = conn.execute("SELECT * FROM notifications WHERE status IN ('queued', 'waiting') ORDER BY id").fetchall()
+    rows = conn.execute(f"SELECT * FROM notifications WHERE status IN ('queued', 'waiting') AND {scope} "
+                        "ORDER BY id").fetchall()
     for row in rows:
         now = clock()
-        if status := _drop(row, now):
-            _end_unsent(conn, row, status)
+        if status := _verdict(row, now, judge):
+            if status != HOLD:
+                _end_unsent(conn, row, status)
             continue
-        if row["status"] == "waiting" and now - datetime.fromisoformat(row["last_try_at"]) < RETRY:
+        if row["status"] == "waiting" and now - datetime.fromisoformat(row["last_try_at"]) < retry:
             continue
         if monotonic() - started >= RUN_SECONDS:
             continue  # the next run sends it
@@ -72,20 +91,25 @@ def send_due(conn, token, call=call, clock=lambda: datetime.now(timezone.utc), m
         if not claimed:
             continue
         now = clock()  # the claim may have waited for a lock: check both limits again right before the call
-        status = _drop(row, now)
+        status = _verdict(row, now, judge)
         if status or monotonic() - started >= RUN_SECONDS:
             with conn:  # nothing left this PC: undo the claim
                 conn.execute("UPDATE notifications SET status = ?, attempts = ?, last_try_at = ? WHERE id = ?",
-                             (status or row["status"], row["attempts"], row["last_try_at"], row["id"]))
+                             (status if status and status != HOLD else row["status"], row["attempts"],
+                              row["last_try_at"], row["id"]))
             continue
         try:
             call(token, "sendMessage", {"chat_id": row["chat_id"], "text": row["text"]}, timeout=SEND_TIMEOUT)
         except ZaloUncertain as error:  # it may have gone out; never risk a second one
             _save(conn, row["id"], "failed", f"{error}; có thể tin đã đến")
         except ZaloError as error:
-            _save(conn, row["id"], "failed" if attempts >= MAX_ATTEMPTS else "waiting", str(error))
+            _save(conn, row["id"], "failed" if attempts >= max_attempts else "waiting", str(error))
         else:
             _save(conn, row["id"], "sent", None, sent_at=_stamp(now))
+
+
+def _verdict(row, now, judge):
+    return _drop(row, now) or (judge(row, now) if judge else None)
 
 
 def _end_unsent(conn, row, status):

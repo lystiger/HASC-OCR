@@ -301,7 +301,7 @@ def run(conn, setup, probes=Probes(), clock=lambda: datetime.now(timezone.utc), 
         queue_morning(conn, results, now, chat_id)
     if chat_id:
         try:
-            notify.send_due(conn, token, call=call, clock=clock, monotonic=monotonic)
+            notify.send_due(conn, token, call=call, clock=clock, monotonic=monotonic, scope=notify.OTHERS)
         except Exception as error:  # the run is still recorded; the next one sends the rest
             log.warning("sending stopped: %s", type(error).__name__)
     today = now.astimezone(VN).date().isoformat()

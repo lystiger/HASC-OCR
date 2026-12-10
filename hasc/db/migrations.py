@@ -34,6 +34,9 @@ def _check_003_case_insensitive_usernames(conn: sqlite3.Connection) -> None:
         )
 
 
+FOREIGN_KEYS_OFF = "-- foreign_keys: off"
+
+
 def get_migrations_dir() -> Path:
     return Path(__file__).resolve().parent / "migrations"
 
@@ -91,26 +94,38 @@ def migrate(
         version = file.name
         if version in applied:
             continue
-        # The website and the worker start together after an update and both migrate. The write lock
-        # makes the second one wait, and the check inside it sees the first one's work.
-        conn.execute("BEGIN IMMEDIATE")
+        sql = file.read_text(encoding="utf-8")
+        # A table rebuild must run with foreign keys off, and SQLite cannot switch them inside a transaction: the
+        # file asks for it on its first line, and the keys are checked again before the commit.
+        keys_off = sql.startswith(FOREIGN_KEYS_OFF) and bool(conn.execute("PRAGMA foreign_keys").fetchone()[0])
+        if keys_off:
+            conn.execute("PRAGMA foreign_keys = OFF")
         try:
-            if conn.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (version,)).fetchone():
+            # The website and the worker start together after an update and both migrate. The write lock
+            # makes the second one wait, and the check inside it sees the first one's work.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if conn.execute("SELECT 1 FROM schema_migrations WHERE version = ?", (version,)).fetchone():
+                    conn.rollback()
+                    applied.add(version)
+                    continue
+                if version == "003_accounts.sql":
+                    _check_003_case_insensitive_usernames(conn)
+                for statement in _statements(sql):
+                    conn.execute(statement)
+                if keys_off and (broken := conn.execute("PRAGMA foreign_key_check").fetchall()):
+                    raise MigrationError(f"{version} left {len(broken)} broken foreign key(s)")
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    (version, datetime.now(timezone.utc).isoformat()),
+                )
+                conn.commit()
+            except BaseException:
                 conn.rollback()
-                applied.add(version)
-                continue
-            if version == "003_accounts.sql":
-                _check_003_case_insensitive_usernames(conn)
-            for statement in _statements(file.read_text(encoding="utf-8")):
-                conn.execute(statement)
-            conn.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
-                (version, datetime.now(timezone.utc).isoformat()),
-            )
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
+                raise
+        finally:
+            if keys_off:
+                conn.execute("PRAGMA foreign_keys = ON")
         applied.add(version)
         applied_now.append(version)
 

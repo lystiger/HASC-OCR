@@ -11,6 +11,7 @@ param(
     [string]$ZaloSenderIds = "",
     [string]$ZaloSummaryChatId = "",
     [string]$ZaloAlertChatId = "",
+    [ValidateSet("0", "staging", "1")][string]$BotReplies = "staging",
     [switch]$SkipZalo,
     [string]$KnownNames = "",
     [string]$AdminPassword = "",
@@ -230,7 +231,8 @@ function Install-Hasc {
                 "ZALO_BOT_TOKEN=$((Get-Plain $ZaloToken).Trim())",
                 "ZALO_STAGING_SENDER_IDS=$($ZaloSenderIds.Trim())",
                 "ZALO_SUMMARY_CHAT_ID=$($ZaloSummaryChatId.Trim())",
-                "ZALO_ALERT_CHAT_ID=$($ZaloAlertChatId.Trim())")
+                "ZALO_ALERT_CHAT_ID=$($ZaloAlertChatId.Trim())",
+                "HASC_BOT_REPLIES=$BotReplies")
             Invoke-AsHasc "copy /y `"$draft`" `"$zaloEnv`" >nul"
         } finally {
             Remove-Item $draft -Force -ErrorAction SilentlyContinue

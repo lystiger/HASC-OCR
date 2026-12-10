@@ -82,6 +82,8 @@ UNSURE_NO_FRONT = "không tìm thấy mặt trước"
 REJECT_NO_FILE = "không tìm thấy tệp ảnh"
 REJECT_BAD_IMAGE = "không mở được ảnh"
 NOT_FORM = "không phải biểu mẫu A"
+OTHER_SHEET = "other_sheet"  # a báo cáo sản xuất ngày or báo cáo hạt: kept, not filed, not read (spec R13)
+OTHER_SHEET_REASONS = {"daily": "báo cáo ngày", "pellet": "báo cáo hạt"}  # by the gate's layout
 ZALO_FORM = "BMMT01-2022/HASC"
 
 SETTLED = {0: "filed", 1: "staging_checked"}  # inbox status of a decided row, by the staging flag
@@ -214,12 +216,12 @@ def fingerprint(fields: dict[str, str]) -> Fingerprint | None:
 
 @dataclass(frozen=True)
 class _Decision:
-    outcome: str  # new / resend / back / not_form / rejected
+    outcome: str  # new / resend / back / not_form / other_sheet / rejected
     production_date: date | None = None
     shift: int | None = None
     page_no: int | None = None
     sheet_id: int | None = None  # a resend's paper
-    reason: str | None = None  # why not_form / rejected, or why a filed photo is unsure
+    reason: str | None = None  # why not_form / other_sheet / rejected, or why a filed photo is unsure
     doubt: bool = False
     unsure: bool = False  # filed on the inferred date and shift, flagged for the office (R8)
 
@@ -241,9 +243,31 @@ def file_back(conn, inbox_id: int, gate: dict | None, photos_dir: Path, now: dat
 
 
 def record_unfiled(conn, inbox_id: int, outcome: str, reason: str, gate: dict | None, now: datetime) -> str:
-    """Settle a delivered row without a sheet: 'not_form', or 'rejected' for a photo file that is missing or broken."""
-    decision = _Decision(outcome, reason=reason)
-    return _file(conn, inbox_id, gate, None, now, lambda row: decision, need_file=False)
+    """Settle a delivered row without a sheet: 'not_form', 'other_sheet' (a báo cáo ngày or hạt, kept as it is) or
+    'rejected' for a photo file that is missing or broken. An other_sheet keeps the date and shift the gate read."""
+    def decide(row):
+        day, shift = _written_when(gate, send_time(row)) if outcome == OTHER_SHEET else (None, None)
+        return _Decision(outcome, day, shift, reason=reason)
+    return _file(conn, inbox_id, gate, None, now, decide, need_file=False)
+
+
+def _written_when(gate, send: datetime):
+    """The (date, shift) the gate read from the header, each None when blank or unusable (decision 015 groups by them).
+    The date is kept as written, however old: in the gate's year if it gave a plausible one, else the latest year not after the send."""
+    gate = gate or {}
+    day, month, year = (_number(gate.get(name)) for name in ("day", "month", "year"))
+    send_date = send.astimezone(VN).date()
+    years = [year] if year is not None and 2000 <= year <= 2100 else [send_date.year, send_date.year - 1]
+    shift = _number(gate.get("shift"))
+    shift = shift if shift in (1, 2) else None
+    for y in years:
+        try:
+            candidate = date(y, month, day)
+        except (TypeError, ValueError):  # a blank, a non-number or a day the month does not have
+            continue
+        if len(years) == 1 or candidate <= send_date:
+            return candidate, shift
+    return None, shift
 
 
 def send_time(row) -> datetime:
@@ -345,7 +369,8 @@ def _not_a_front(row):
     if row["outcome"] == "back":
         return True
     layout = json.loads(row["gate_reply"]).get("layout") if row["gate_reply"] else None
-    return row["status"] == "not_form" or row["outcome"] == "not_form" or layout in ("back", "other")
+    return (row["status"] in ("not_form", OTHER_SHEET) or row["outcome"] in ("not_form", OTHER_SHEET)
+            or layout in ("back", "other", *OTHER_SHEET_REASONS))
 
 
 def _location(conn, row):
@@ -370,7 +395,7 @@ def _paired_back(conn, row):
     nearby = conn.execute("""
         SELECT * FROM zalo_inbox
         WHERE staging = ? AND sender_id = ? AND id != ?
-          AND status IN ('delivered', 'filed', 'not_form', 'staging_checked')
+          AND status IN ('delivered', 'filed', 'not_form', 'other_sheet', 'staging_checked')
           AND COALESCE(sent_at, received_at) BETWEEN ? AND ?
     """, (row["staging"], row["sender_id"], row["id"], (sent - day).isoformat(), (sent + day).isoformat())).fetchall()
     candidates = [r for r in nearby if sent - BACK_WINDOW <= send_time(r) <= sent and not _not_a_front(r)]
@@ -433,7 +458,8 @@ def _apply(conn, row, decision, gate, path, small_copy, at):
                 conn.execute("""
                     INSERT INTO page_values (sheet_id, field, value, source_photo_id, flag) VALUES (?, ?, ?, ?, ?)
                 """, (sheet_id, field, str(value), photo_id, flag))
-    status = SETTLED[1] if row["staging"] else decision.outcome if decision.outcome in ("not_form", "rejected") else SETTLED[0]
+    unfiled = ("not_form", OTHER_SHEET, "rejected")
+    status = SETTLED[1] if row["staging"] else decision.outcome if decision.outcome in unfiled else SETTLED[0]
     conn.execute("""
         UPDATE zalo_inbox SET status = ?, outcome = ?, reason = ?, production_date = ?, shift = ?, page_no = ?,
             sheet_id = ?, photo_id = ?, gate_reply = COALESCE(?, gate_reply), gated_at = ?
@@ -441,6 +467,9 @@ def _apply(conn, row, decision, gate, path, small_copy, at):
     """, (status, decision.outcome, decision.reason,
           decision.production_date.isoformat() if decision.production_date else None, decision.shift,
           decision.page_no, sheet_id, photo_id, json.dumps(gate, ensure_ascii=False) if gate else None, at, row["id"]))
+    if decision.outcome == "not_form":  # B8, in the commit of the settle (spec R5)
+        from hasc.zalo import replies  # replies imports hasc.notify, which imports this module
+        replies.queue_not_form(conn, row, datetime.fromisoformat(at))
 
 
 def _event_detail(inbox_id, decision):
