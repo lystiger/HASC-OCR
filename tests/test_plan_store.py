@@ -23,7 +23,7 @@ from hasc.plans import load_plans, machine_for
 from hasc.web.security import hash_password
 from hasc.worker import config
 from hasc.worker.__main__ import Loop, main
-from tests.plan_kit import Formula, numbers, plan_xlsx, song_sao, standard, workbook
+from tests.plan_kit import KL_FORMULA, Formula, numbers, plan_xlsx, song_sao, standard, workbook
 from tests.test_plans import pdf_bytes
 
 UTC = timezone.utc
@@ -39,9 +39,9 @@ def vn(text):
     return datetime.strptime(text, "%d/%m/%Y %H:%M").replace(tzinfo=VN)
 
 
-def plan_book(*lines, saved=None, tag="a", song_sao_lines=None):
+def plan_book(*lines, saved=None, tag="a", song_sao_lines=None, merges=None):
     """A plan workbook. `saved` is the time in docProps/core.xml; `tag` makes the bytes differ, as two plans do."""
-    return plan_xlsx(*lines, saved=saved, tag=tag, song_sao_lines=song_sao_lines)
+    return plan_xlsx(*lines, saved=saved, tag=tag, song_sao_lines=song_sao_lines, merges=merges)
 
 
 def jpeg():
@@ -71,10 +71,11 @@ class PlanDb(unittest.TestCase):
     def add(self, content, name="KHSX.xlsx", source="web", now=T0):
         return plan_store.store_file(self.conn, content, name, source, self.user_id if source == "web" else None, now)[0]
 
-    def import_plan(self, *lines, name="KHSX.xlsx", saved=None, now=T0, song_sao_lines=None):
+    def import_plan(self, *lines, name="KHSX.xlsx", saved=None, now=T0, song_sao_lines=None, merges=None):
         """Store a plan and import it; returns the file id."""
         self.counter += 1
-        file_id = self.add(plan_book(*lines, saved=saved, tag=str(self.counter), song_sao_lines=song_sao_lines), name=name, now=now)
+        file_id = self.add(plan_book(*lines, saved=saved, tag=str(self.counter), song_sao_lines=song_sao_lines, merges=merges),
+                        name=name, now=now)
         self.assertTrue(plan_store.import_next(self.conn))
         return file_id
 
@@ -777,6 +778,22 @@ class CurrentLineCases(PlanDb):
     def target(self, **kw):
         found = self.current(**kw)
         return found.target if isinstance(found, CurrentLine) else found
+
+    def test_criterion_12_the_second_row_of_a_merged_customer_is_found_by_that_customer(self):
+        file_id = self.import_plan(
+            standard(numbers=GOOD),
+            standard(machine="T2", customer=None, numbers=numbers(thickness=50, width=1000, kl=Formula(KL_FORMULA, 45.3))),
+            merges={"KHSX 12.26": ["B12:B13"]})
+        found = self.current(thickness=50, width=1000)
+        self.assertEqual((found.file_id, found.sheet, found.row, found.target), (file_id, "KHSX 12.26", 13, 45.3))
+        self.assertEqual(self.current(thickness=45, width=1200).row, 12)
+
+    def test_criterion_12_a_song_sao_row_whose_thickness_is_in_the_row_above_is_found_by_it(self):
+        self.import_plan(standard(), merges={"khsx song sao": ["B12:B13"]}, song_sao_lines=[
+            song_sao(customer="ACME", numbers=(70, 1000, 1, 1000, 2, Formula("=G12*I12*0.93*N12*0.000001", 65.1), 130.2)),
+            song_sao(machine="T7", customer=None, numbers=(None, 800, 1, 1000, 2, Formula("=G12*I13*0.93*N13*0.000001", 52.08), 104.16))])
+        found = self.current(thickness=70, width=800)
+        self.assertEqual((found.sheet, found.row, found.target), ("khsx song sao", 13, 52.08))
 
     def test_criterion_12_the_newest_plan_time_wins_per_key(self):
         self.import_plan(standard(numbers=GOOD), saved=vn("01/12/2026 08:00"))

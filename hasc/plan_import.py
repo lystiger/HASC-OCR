@@ -21,6 +21,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 import openpyxl
+from openpyxl.utils.cell import column_index_from_string, range_boundaries
 
 from hasc.plans import VN
 
@@ -41,6 +42,10 @@ DECIMAL = re.compile(r"[0-9]+,[0-9]+")
 # A whole number token before `kg`: a minus sign, letter, digit, dot or comma right before it makes it another token
 # ("X13,5 kg" is a code, not a weight).
 KG_IN_NOTE = re.compile(r"(?<![\w.,\-−–])([0-9]+(?:[.,][0-9]+)?)\s*kg", re.IGNORECASE)
+MERGE_CELL = re.compile(rb'<(?:\w+:)?mergeCell\s[^>]*?\bref="([^"]+)"')
+SHEET_REF = re.compile(r"(?:'[^']*'|[A-Za-z0-9_.]+)!\$?[A-Za-z]{1,3}\$?[0-9]+(?::\$?[A-Za-z]{1,3}\$?[0-9]+)?")
+CELL_REF = re.compile(r"(?<![A-Za-z0-9_.])\$?([A-Za-z]{1,3})\$?([0-9]+)(?![A-Za-z0-9_(])")
+BORROWED = ("thickness", "width", "metres")  # the operands a KL formula may take from another row
 MODIFIED = re.compile(rb"<dcterms:modified[^>]*>\s*([^<]*?)\s*</dcterms:modified>")
 
 
@@ -257,44 +262,92 @@ def _columns(sheet, layout, header):
     return found
 
 
-def _read_line(sheet, layout, number, columns, formulas, values):
-    machine = _cell_text(_at(values, columns["machine"]))
+def _merged(sheet):
+    """The merged ranges of a read-only sheet as (min column, min row, max column, max row); openpyxl does not expose
+    them there, so they come from the sheet's own XML."""
+    with sheet._get_source() as source:
+        return [range_boundaries(ref.decode()) for ref in MERGE_CELL.findall(source.read())]
+
+
+def _fill_merged(rows, merges):
+    """The rows as lists where every cell inside a merged range holds the range's top-left cell."""
+    rows = [list(row) for row in rows]
+    width = max(map(len, rows), default=0)
+    for min_col, min_row, max_col, max_row in merges:
+        value = rows[min_row - 1][min_col - 1] if min_row <= len(rows) and min_col <= len(rows[min_row - 1]) else None
+        if value is None:
+            continue
+        for row in rows[min_row - 1:max_row]:
+            row.extend([None] * (width - len(row)))
+            for column in range(min_col - 1, min(max_col, width)):
+                row[column] = value
+    return rows
+
+
+def _cell(rows, row, column):
+    """The cell at the 1-based row and 0-based column, None outside the sheet."""
+    return _at(rows[row - 1], column) if 1 <= row <= len(rows) else None
+
+
+def _borrowed(formula, number, columns):
+    """name -> row for each of BORROWED that the KL formula takes from one other row of the same sheet, and from no
+    other row and not from its own."""
+    rows = {}
+    for letters, digits in CELL_REF.findall(SHEET_REF.sub(" ", formula)):
+        try:
+            column = column_index_from_string(letters.upper()) - 1
+        except ValueError:
+            continue
+        for name in BORROWED:
+            if columns.get(name) == column:
+                rows.setdefault(name, set()).add(int(digits))
+    return {name: found.pop() for name, found in rows.items() if len(found) == 1 and number not in found}
+
+
+def _read_line(sheet, layout, number, machine, columns, formula_rows, value_rows):
+    kl_formula = _formula(_cell(formula_rows, number, columns.get("kl")))
+    source = {name: (number, columns.get(name)) for name in NUMBERS}
+    if kl_formula:
+        source.update((name, (row, columns[name])) for name, row in _borrowed(kl_formula, number, columns).items())
     texts, parsed, missing = {}, {}, []
-    for name in NUMBERS:
-        text, value = _number(_at(values, columns.get(name)))
+    for name, (row, column) in source.items():
+        cached = _cell(value_rows, row, column)
+        text, value = _number(cached)
         if text is not None:
             texts[name] = text
         parsed[name] = value
-        if value is None and _formula(_at(formulas, columns.get(name))) and _at(values, columns.get(name)) is None:
+        if value is None and cached is None and _formula(_cell(formula_rows, row, column)):
             missing.append(name)
-    customer = _cell_text(_at(values, columns.get("customer")))
-    return Line(sheet, number, layout, machine, customer, customer_key(customer),
-                _cell_text(_at(values, columns.get("order_date"))), _cell_text(_at(values, columns.get("product"))),
-                _cell_text(_at(values, columns.get("code"))), _cell_text(_at(values, columns.get("core"))),
-                _cell_text(_at(values, columns.get("note"))), texts, parsed,
-                _formula(_at(formulas, columns.get("kl"))), tuple(missing))
+
+    def own(name):
+        return _cell_text(_cell(value_rows, number, columns.get(name)))
+
+    return Line(sheet, number, layout, machine, own("customer"), customer_key(own("customer")), own("order_date"),
+                own("product"), own("code"), own("core"), own("note"), texts, parsed, kl_formula, tuple(missing))
 
 
 def _read_sheet(name, layout, formula_sheet, value_sheet):
-    """(lines, skipped) of one sheet. Both reads go row by row; openpyxl pads a gap, so row n is the nth row."""
+    """(lines, skipped) of one sheet. Both reads go row by row; openpyxl pads a gap, so row n is the nth row. A cell
+    inside a merged range reads as the range's top-left cell, but a row is a line by the machine in its own first
+    column, as written."""
     for sheet in (formula_sheet, value_sheet):
         sheet.reset_dimensions()  # a read-only sheet stops at its declared size, which a file may state wrongly
-    formula_rows = list(formula_sheet.iter_rows(values_only=True))
-    value_rows = list(value_sheet.iter_rows(values_only=True))
+    merges = _merged(value_sheet)
+    written = list(value_sheet.iter_rows(values_only=True))
+    formula_rows = _fill_merged(formula_sheet.iter_rows(values_only=True), merges)
+    value_rows = _fill_merged(written, merges)
     first = "stt" if layout == "song_sao" else "máy"
-    found = _find_header(value_rows, first)
+    found = _find_header(written, first)
     if found is None:
         raise PlanImportError(f"Không tìm thấy dòng tiêu đề ({'Máy' if layout == 'standard' else 'STT'}, Dày) ở trang {name}")
     header_row, header = found
     columns = _columns(name, layout, header)
     lines, skipped = [], 0
-    for number in range(header_row + 1, len(value_rows) + 1):
-        values = value_rows[number - 1]
-        formulas = formula_rows[number - 1] if number <= len(formula_rows) else ()
-        machine = _cell_text(_at(values, columns["machine"]))
+    for number in range(header_row + 1, len(written) + 1):
+        machine = _cell_text(_at(written[number - 1], columns["machine"]))
         if machine is not None and MACHINE.fullmatch(machine):
-            lines.append(_read_line(name, layout, number, columns, formulas, values))
-        elif any(_is_filled(cell) for cell in values):
+            lines.append(_read_line(name, layout, number, machine, columns, formula_rows, value_rows))
+        elif any(_is_filled(cell) for cell in written[number - 1]):
             skipped += 1
     return lines, skipped
 

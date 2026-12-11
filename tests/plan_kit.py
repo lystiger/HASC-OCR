@@ -86,9 +86,10 @@ def _set_modified(core_xml, saved):
     return core_xml
 
 
-def workbook(sheets, saved=SAVED, protected=()):
+def workbook(sheets, saved=SAVED, protected=(), merges=None):
     """The bytes of an .xlsx. `sheets` maps a sheet name to {row number: [cells from column A]}; a cell is a value,
-    a Formula or None. `saved` is the time written to docProps/core.xml: a datetime, a raw text (an unreadable one), or None (absent)."""
+    a Formula or None. `merges` maps a sheet name to its merged ranges ("B12:B13"); as in Excel, every cell of a range but
+    the top-left one is emptied, so a Formula goes in the top-left cell only. `saved` is the time written to docProps/core.xml: a datetime, a raw text (an unreadable one), or None (absent)."""
     book = openpyxl.Workbook()
     book.remove(book.active)
     cached = []
@@ -107,6 +108,9 @@ def workbook(sheets, saved=SAVED, protected=()):
                 else:
                     sheet[coord] = cell
         cached.append(saved_values)
+    for name, ranges in (merges or {}).items():
+        for cells in ranges:
+            book[name].merge_cells(cells)
     for name in protected:
         book[name].sheet_state = "veryHidden"
     out = io.BytesIO()
@@ -132,7 +136,7 @@ def month_rows(*lines, header=STANDARD_HEADER, title=True, first=FIRST_LINE_ROW)
     return rows
 
 
-def plan_xlsx(*lines, song_sao_lines=None, month="KHSX 12.26", saved=SAVED, tag=None, extra=None):
+def plan_xlsx(*lines, song_sao_lines=None, month="KHSX 12.26", saved=SAVED, tag=None, extra=None, merges=None):
     """A one-month plan, plus a Song Sao sheet when `song_sao_lines` is a list (an older month and an archive sheet
     always come along: they must never be read). `tag` puts a text in a cell no sheet reads, so the bytes differ."""
     sheets = {"KHSX 11.26": month_rows(standard(customer="OLDCO"), standard(customer="OLDCO", machine="T6")),
@@ -142,4 +146,4 @@ def plan_xlsx(*lines, song_sao_lines=None, month="KHSX 12.26", saved=SAVED, tag=
     sheets["khsx lưu"] = {1: ["Máy", "Khách hàng"], 2: ["T1", "ARCHIVECO"], 3: ["T6", "ARCHIVECO"]}
     sheets["Ghi chú"] = {1: [tag or "a"]}
     sheets.update(extra or {})
-    return workbook(sheets, saved=saved)
+    return workbook(sheets, saved=saved, merges=merges)

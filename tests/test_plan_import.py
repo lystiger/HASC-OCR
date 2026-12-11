@@ -310,6 +310,93 @@ class SongSao(unittest.TestCase):
             parse_workbook(workbook({"khsx song sao": month_rows(song_sao(), header=SONG_SAO_HEADER)}))
 
 
+class MergedAndReferenced(unittest.TestCase):
+    """Criterion 2 on a real workbook's shape: vertically merged cells and a KL formula that points at another row."""
+
+    PAIR = (None, 1000, 1, 1000, 2, Formula("=G12*I13*0.93*N13*0.000001", 65.1), 130.2)
+    BASE = (70, 1000, 1, 1000, 2, Formula("=G12*I12*0.93*N12*0.000001", 65.1), 130.2)
+
+    def song(self, *lines, merges=None):
+        rows = [song_sao(machine="T6", customer="ACME", numbers=self.BASE), *lines]
+        parsed = parse_workbook(plan_xlsx(standard(), song_sao_lines=rows,
+                                          merges={"khsx song sao": merges} if merges else None))
+        return {line.row: line for line in parsed.lines if line.layout == "song_sao"}
+
+    def test_criterion_2_a_cell_inside_a_merged_range_takes_the_top_left_value_in_every_column(self):
+        parsed = read(
+            standard(customer="ACME", received="14.10", product="PE trong", code="CT101", note="ghi 1"),
+            standard(machine="T2", customer=None, received=None, product=None, code=None, note=None),
+            ["Cộng tháng"],
+            standard(machine="T3", customer="BETA"),
+            standard(machine="T4", customer=None),
+            merges={"KHSX 12.26": ["B12:B13", "C12:C13", "D12:D13", "E12:E13", "O12:O13", "A14:P14"]})
+        lines = {line.row: line for line in parsed.lines}
+        self.assertEqual(sorted(lines), [12, 13, 15, 16])
+        second = lines[13]
+        self.assertEqual((second.machine, second.customer, second.customer_key, second.order_date, second.product,
+                          second.code, second.note), ("T2", "ACME", "acme", "14.10", "PE trong", "CT101", "ghi 1"))
+        self.assertEqual(check_line(second), plan_import.Check("ok", 5))
+        self.assertEqual((lines[15].customer, lines[16].customer), ("BETA", None))  # outside every range
+
+    def test_criterion_2_a_full_row_merge_is_not_a_line_and_is_counted_as_skipped(self):
+        parsed = read(standard(), ["Tổng kết tuần"], standard(machine="T3", customer="BETA"),
+                      merges={"KHSX 12.26": ["A13:P13"]})
+        self.assertEqual([(line.row, line.customer) for line in parsed.lines], [(12, "ACME"), (14, "BETA")])
+        self.assertEqual(parsed.skipped, 1)
+
+    def test_criterion_2_a_merged_formula_cell_gives_its_formula_and_saved_value_to_the_second_row(self):
+        parsed = read(standard(numbers=numbers(kl=Formula(KL_FORMULA, 49.7))), standard(machine="T2", numbers=numbers(kl=None)),
+                      merges={"KHSX 12.26": ["M12:M13"]})
+        second = parsed.lines[1]
+        self.assertEqual((second.values["kl"], second.texts["kl"], second.kl_formula), (49.7, "49,7", KL_FORMULA))
+
+    def test_criterion_2_a_machine_in_a_range_below_its_top_left_does_not_make_a_line(self):
+        parsed = read(standard(), standard(machine=None, customer="BETA"), merges={"KHSX 12.26": ["A12:A13"]})
+        self.assertEqual([line.row for line in parsed.lines], [12])
+        self.assertEqual(parsed.skipped, 1)
+
+    def test_criterion_2_song_sao_second_row_takes_its_customer_and_a_blank_thickness_from_the_first_row(self):
+        second = song_sao(machine="T7", customer=None, numbers=self.PAIR)
+        lines = self.song(second, merges=["B12:B13"])
+        self.assertEqual((lines[13].customer, lines[13].values["thickness"], lines[13].texts["thickness"]), ("ACME", 70, "70"))
+        self.assertEqual(check_line(lines[13]), plan_import.Check("ok", 5))
+        self.assertEqual(lines[13].kl_formula, "=G12*I13*0.93*N13*0.000001")
+        self.assertEqual((lines[12].values["thickness"], check_line(lines[12]).rule), (70, 5))
+
+    def test_criterion_2_a_dollar_signed_reference_reads_the_same_cell(self):
+        lines = self.song(song_sao(machine="T7", numbers=(None, 1000, 1, 1000, 2, Formula("=$G$12*I13*0.93*N13*0.000001", 65.1), 130.2)))
+        self.assertEqual((lines[13].values["thickness"], check_line(lines[13]).rule), (70, 5))
+
+    def test_criterion_2_a_reference_to_another_sheet_is_ignored(self):
+        lines = self.song(song_sao(machine="T7", numbers=(None, 1000, 1, 1000, 2, Formula("=Other!G12*I13*0.93*N13*0.000001", 65.1), 130.2)),
+                          song_sao(machine="T8", numbers=(None, 1000, 1, 1000, 2, Formula("='KHSX 12.26'!G12*I14*0.93*N14*0.000001", 65.1), 130.2)))
+        self.assertEqual([(lines[row].values["thickness"], check_line(lines[row]).rule) for row in (13, 14)], [(None, 2)] * 2)
+
+    def test_criterion_2_a_typed_kl_and_an_operand_taken_from_its_own_row_keep_the_current_reading(self):
+        lines = self.song(song_sao(machine="T7", numbers=(None, 1000, 1, 1000, 2, 65.1, 130.2)),
+                          song_sao(machine="T8", numbers=(30, 1000, 1, 1000, 2, Formula("=G14*I14*0.93*N14*0.000001", 27.9), 55.8)),
+                          song_sao(machine="T9", numbers=(30, 1000, 1, 1000, 2, Formula("=G12*G15*I15*0.93*N15*0.000001", 27.9), 55.8)))
+        self.assertEqual((lines[13].values["thickness"], check_line(lines[13]).rule), (None, 2))
+        self.assertEqual((lines[14].values["thickness"], check_line(lines[14]).rule), (30, 5))
+        self.assertEqual(lines[15].values["thickness"], 30)  # G12 and its own G15 both feed the formula: no single other row
+
+    def test_criterion_2_two_other_rows_in_one_column_are_ambiguous_and_change_nothing(self):
+        lines = self.song(song_sao(machine="T7", numbers=(None, 1000, 1, 1000, 2, Formula("=(G12+G14)/2*I13*0.93*N13*0.000001", 65.1), 130.2)),
+                          song_sao(machine="T8", numbers=(60, 1000, 1, 1000, 2, 55.8, 111.6)))
+        self.assertIsNone(lines[13].values["thickness"])
+
+    def test_criterion_2_the_width_and_the_metres_come_from_another_row_the_same_way(self):
+        blank = song_sao(machine="T7", numbers=(70, 1000, 1, None, 2, Formula("=G13*I12*0.93*N12*0.000001", 65.1), 130.2))
+        blank[8] = None
+        lines = self.song(blank)
+        self.assertEqual((lines[13].values["width"], lines[13].values["metres"], check_line(lines[13]).rule), (1000, 1000, 5))
+
+    def test_criterion_2_a_referenced_cell_with_no_saved_value_is_rule_2_not_calculated(self):
+        lines = self.song(song_sao(machine="T7", numbers=(None, 1000, 1, 1000, 2, Formula("=G14*I13*0.93*N13*0.000001", 65.1), 130.2)),
+                          [None] * 6 + [Formula("=70+0")])
+        self.assertEqual(check_line(lines[13]), plan_import.Check("ask", 2, plan_import.NOT_CALCULATED))
+
+
 class PlanTime(unittest.TestCase):
     RECEIVED = datetime(2026, 12, 12, 3, 0, tzinfo=UTC)
 
