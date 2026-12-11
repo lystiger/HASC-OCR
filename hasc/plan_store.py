@@ -15,7 +15,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hasc import plan_import
-from hasc.plans import _aliases, _read_known_names
 
 SCAN_EVERY = timedelta(hours=1)
 ERROR_LENGTH = 300
@@ -23,8 +22,8 @@ LINE_FIELDS = ("customer", "customer_key", "order_date", "product", "code", "cor
 
 
 def stamp(moment):
-    """UTC, whole seconds: every stored time compares as text."""
-    return moment.astimezone(timezone.utc).isoformat(timespec="seconds")
+    """UTC with microseconds, so a lookup cutoff a fraction of a second apart still orders two receipts correctly."""
+    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
 def parse_stamp(text):
@@ -113,7 +112,7 @@ def import_next(conn):
     try:
         row = conn.execute("SELECT content, display_name, received_at FROM plan_files WHERE id = ?",
                            (file_id,)).fetchone()
-        parsed = plan_import.parse_pdf(bytes(row["content"]), _aliases(_read_known_names()))
+        parsed = plan_import.parse_pdf(bytes(row["content"]))
         verdicts = [(line, plan_import.check_line(line)) for line in parsed.lines]
         when, source = plan_import.plan_time(parsed, row["display_name"], parse_stamp(row["received_at"]))
         _write_import(conn, file_id, parsed, verdicts, when, source, time.perf_counter() - started)
@@ -122,9 +121,14 @@ def import_next(conn):
     return True
 
 
+def _identity(stat):
+    return stat.st_size, stat.st_mtime_ns, stat.st_ino
+
+
 class FolderScan:
     """R5: back-fill from HASC_PLAN_DIR. A PDF is stored only when its size and mtime match the previous scan, so
-    a file is taken at the earliest one scan after it stops changing. The folder is only read."""
+    a file is taken at the earliest one scan after it stops changing. The folder is only read. A name that is absent
+    from a scan is forgotten, so a later file under that name is a new file whatever its size and mtime."""
 
     def __init__(self):
         self.previous = {}
@@ -138,17 +142,24 @@ class FolderScan:
         for path in sorted(Path(plan_dir).iterdir()):
             if path.suffix.lower() != ".pdf" or not path.is_file():
                 continue
-            stat = path.stat()
-            seen[path.name] = key = (stat.st_size, stat.st_mtime_ns)
-            if self.previous.get(path.name) != key or self.handled.get(path.name) == key:
+            try:
+                seen[path.name] = before = _identity(path.stat())
+            except OSError:
+                continue
+            if self.previous.get(path.name) != before or self.handled.get(path.name) == before:
                 continue
             try:
                 content = path.read_bytes()
+                after = _identity(path.stat())
             except OSError:
                 continue
+            if after != before:  # it changed while it was read: store nothing, look again next scan
+                seen[path.name] = after
+                continue
             stored += store_file(conn, content, path.name, "folder", None, now)[1]
-            self.handled[path.name] = key
+            self.handled[path.name] = before
         self.previous = seen
+        self.handled = {name: key for name, key in self.handled.items() if name in seen}
         return stored
 
 

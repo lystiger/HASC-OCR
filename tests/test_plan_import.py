@@ -144,12 +144,11 @@ class Pdf(unittest.TestCase):
         blank = line_of("T1   14.10   PE trong   thêm   " + "   ".join(numbers()))
         self.assertEqual((blank.customer, blank.customer_key, blank.order_date), (None, None, "14.10"))
 
-    def test_criterion_2_customer_key_follows_the_alias_map(self):
-        aliases = {"vin fast": "VinFast", "vinfast": "VinFast"}
-        for written in ("Vin Fast", "VINFAST", "vinfast"):
-            parsed = parse_pages([standard(customer=written)], aliases)
-            self.assertEqual(parsed.lines[0].customer_key, "vinfast", written)
-            self.assertEqual(parsed.lines[0].customer, written)
+    def test_criterion_2_customer_key_is_the_name_as_written_folded_and_spaces_collapsed(self):
+        for written, name, key in (("Vin Fast", "Vin Fast", "vin fast"), ("VINFAST", "VINFAST", "vinfast"),
+                                   ("Vin   Fast", "Vin Fast", "vin fast")):
+            line = parse_pages([standard(customer=written)]).lines[0]
+            self.assertEqual((line.customer, line.customer_key), (name, key))
 
 
 class SongSao(unittest.TestCase):
@@ -180,10 +179,12 @@ class SongSao(unittest.TestCase):
         self.assertEqual((parsed.lines[1].customer, parsed.lines[1].customer_key), (None, None))
         self.assertEqual(parsed.lines[1].values["thickness"], 32)
 
-    def test_criterion_2_fewer_trailing_numbers_than_header_columns_is_rule_2(self):
+    def test_criterion_2_a_row_one_number_short_keeps_its_trailing_five_and_is_rule_2(self):
         parsed = parse_pdf(pdf_pages(self.pages))
-        short = parsed.lines[2]
-        self.assertEqual((short.layout, short.shape, short.values), ("song_sao", "incomplete", {}))
+        short = parsed.lines[2]  # 8 numbers under one Set Dao column: two before the set value, so no Dày
+        self.assertEqual((short.layout, short.shape), ("song_sao", "incomplete"))
+        self.assertEqual(short.texts, {"width": "30", "per_core": "1", "metres": "1000", "rolls": "2", "kl": "27,5",
+                                       "total_kl": "55"})
         self.assertEqual(check_line(short).rule, 2)
 
     def test_criterion_2_a_bag_line_on_a_song_sao_page_is_bag(self):
@@ -194,12 +195,103 @@ class SongSao(unittest.TestCase):
         parsed = parse_pdf(pdf_pages(self.pages))
         self.assertEqual((parsed.lines[4].page, parsed.lines[4].layout), (2, "standard"))
 
-    def test_criterion_2_every_set_dao_column_in_the_header_counts(self):
-        header = SONG_SAO_HEADER.replace("Set dao", "Set dao 1  Set dao 2")
-        row = song_sao(numbers=("30", "0", "1000", "0", "5", "1", "1000", "2", "27,5", "55"))
-        self.assertEqual(parse_pages([header + "\n" + row]).lines[0].shape, "incomplete")
-        row = song_sao(numbers=("30", "0", "1000", "0", "5", "6", "1", "1000", "2", "27,5", "55"))
-        self.assertEqual(parse_pages([header + "\n" + row]).lines[0].shape, "complete")
+
+
+TWO_SETS = SONG_SAO_HEADER.replace("Set dao", "Set dao 1  Set dao 2")
+TAIL = ("1", "1300", "4", "62,6", "250,5")  # Số cuộn/1, Chạy số mét, Chạy số cuộn, KL/1 cuộn, Tổng KL
+
+
+def song_line(header, *numbers, code="CT201"):
+    return parse_pages([header + "\n" + song_sao(code=code, numbers=numbers)]).lines[0]
+
+
+class SongSaoBlankCells(unittest.TestCase):
+    """F05: the real Song Sao rows leave Ống blank and sometimes Dày too; the trailing five are read from the end."""
+
+    def test_f05_blank_ong_two_set_dao_the_masked_row_reads_every_field_and_ends_rule_5(self):
+        line = song_line(TWO_SETS, "70", "740", "40", "390", "350", *TAIL)
+        self.assertEqual((line.layout, line.shape), ("song_sao", "complete"))
+        self.assertEqual(line.texts, {"thickness": "70", "width": "740", "per_core": "1", "metres": "1300",
+                                      "rolls": "4", "kl": "62,6", "total_kl": "250,5"})
+        self.assertEqual(check_line(line), plan_import.Check("ok", 5))
+
+    def test_f05_blank_dày_and_ống_keeps_every_clear_field_and_is_rule_2(self):
+        line = song_line(TWO_SETS, "740", "40", "390", "350", "1", "1380", "5", "66,5", "332,4")
+        self.assertEqual(line.shape, "incomplete")
+        self.assertEqual(line.texts, {"width": "740", "per_core": "1", "metres": "1380", "rolls": "5", "kl": "66,5",
+                                      "total_kl": "332,4"})
+        self.assertNotIn("thickness", line.values)
+        self.assertEqual(check_line(line).rule, 2)
+
+    def test_f05_ống_present_still_reads_dày_and_rộng_from_their_columns(self):
+        line = song_line(TWO_SETS, "70", "0", "740", "40", "390", "350", *TAIL)
+        self.assertEqual((line.shape, line.texts["thickness"], line.texts["width"]), ("complete", "70", "740"))
+        self.assertEqual(check_line(line).rule, 5)
+
+    def test_f05_one_set_dao_column_the_masked_numbers_with_one_set_value(self):
+        line = song_line(SONG_SAO_HEADER, "70", "740", "40", "390", *TAIL)
+        self.assertEqual((line.texts["thickness"], line.texts["width"], check_line(line).rule), ("70", "740", 5))
+
+    def test_f05_a_wrong_count_before_the_set_values_is_rule_2_without_dày_or_rộng(self):
+        for leading in (("390", "350"), ("1", "70", "0", "740", "40", "390", "350")):
+            with self.subTest(leading):
+                line = song_line(TWO_SETS, *leading, *TAIL)
+                self.assertEqual((line.shape, check_line(line).rule), ("incomplete", 2))
+                self.assertNotIn("thickness", line.values)
+                self.assertNotIn("width", line.values)
+                self.assertEqual(line.texts["kl"], "62,6")
+
+    def test_f05_a_continuation_line_with_no_numbers_is_rule_2(self):
+        line = parse_pages([TWO_SETS + "\nT1   TĐ-IN60   giấy   900   Theo tốc độ"]).lines[0]
+        self.assertEqual((line.layout, line.shape, line.texts), ("song_sao", "incomplete", {}))
+        self.assertEqual(check_line(line).rule, 2)
+
+
+class StandardColumnArea(unittest.TestCase):
+    """F03 and F10: a standard line's numbers come from its own column area, and a note never stands in for it."""
+
+    NOTE = "Lưu cấu hình cũ giấy 30 900 1 1000 10 10000 24 240"
+
+    def test_f03_blank_cells_with_a_core_word_and_numbers_in_the_note_are_rule_2_with_no_target(self):
+        line = line_of(standard(numbers=(), note=self.NOTE))
+        self.assertEqual((line.core, line.shape, line.texts, line.note), ("thêm", "incomplete", {}, self.NOTE))
+        self.assertEqual(check_line(line), plan_import.Check("ask", 2, "không đọc đủ cột"))
+
+    def test_f03_the_same_note_without_a_code_before_the_core_is_rule_2_too(self):
+        line = line_of("T1   ACME   14.10   PE trong   thêm   " + self.NOTE)
+        self.assertEqual((line.core, line.texts, check_line(line).rule), ("thêm", {}, 2))
+
+    def test_f03_blank_cells_and_an_empty_note_are_rule_2(self):
+        line = line_of(standard(numbers=()))
+        self.assertEqual((line.shape, check_line(line).rule), ("incomplete", 2))
+
+    def test_f03_numbers_in_the_note_after_a_full_run_do_not_join_it(self):
+        line = make(note="xem 30 900 1 1000 10 10000 24 240")
+        self.assertEqual((line.shape, line.texts), ("complete", BASE))
+
+    def test_f03_the_run_stops_at_the_first_non_number_token(self):
+        line = line_of(standard(numbers=("45", "1200", "1", "x", "10", "10000", "49,7", "497")))
+        self.assertEqual((line.shape, check_line(line).rule), ("incomplete", 2))
+
+    def test_f03_a_core_word_in_the_product_name_before_the_code_is_not_the_core(self):
+        line = line_of(standard(product="Màng nhựa PE CT101"))
+        self.assertEqual((line.core, line.shape, check_line(line).rule), ("thêm", "complete", 5))
+
+    def test_f03_a_core_word_in_the_customer_name_is_not_the_core(self):
+        line = line_of(standard(customer="Công ty giấy Xanh"))
+        self.assertEqual((line.core, line.customer, check_line(line).rule), ("thêm", "Công ty giấy Xanh", 5))
+
+    def test_f10_a_negative_note_weight_does_not_match_the_printed_one(self):
+        negative = check_line(make(note="ghi -13,5 kg", kl="13,5", total_kl="135"))
+        self.assertEqual(negative.rule, 9)
+        for note in ("ghi 13,5 kg", "ghi +13,5kg", "(13,5 kg)"):
+            with self.subTest(note):
+                self.assertEqual(check_line(make(note=note, kl="13,5", total_kl="135")).rule, 7)
+
+    def test_f10_only_a_whole_number_token_matches(self):
+        for note in ("1.013,5 kg", "12-13,5 kg", "113,5 kg", "\u221213,5 kg"):
+            with self.subTest(note):
+                self.assertEqual(check_line(make(note=note, kl="13,5", total_kl="135")).rule, 9)
 
 
 class PlanTime(unittest.TestCase):

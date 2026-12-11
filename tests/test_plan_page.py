@@ -252,7 +252,7 @@ class UploadAndWorker(PlanPageCase):
         self.assertTrue(row["error"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_lines").fetchone()[0], 0)
         detail = self.clients["employee"].get("/office/plans/1").text
-        self.assertIn("Nhập không được", detail)
+        self.assertIn("Không đọc được tệp PDF", detail)
         self.assertIn("Thử lại", detail)
         self.assertIn("Thử lại", self.clients["employee"].get("/office/plans").text)
         res = self.clients["employee"].post("/office/plans/1/retry", follow_redirects=False)
@@ -267,7 +267,7 @@ class UploadAndWorker(PlanPageCase):
                 mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         self.assertEqual(self.status(1), "failed")
-        self.assertIn("disk read error", self.clients["employee"].get("/office/plans/1").text)
+        self.assertEqual(self.conn.execute("SELECT error FROM plan_files").fetchone()[0], "OSError: disk read error")
         self.clients["employee"].post("/office/plans/1/retry")
         self.assertEqual(self.status(1), "received")
         with mock.patch.object(plan_store.plan_import, "parse_pdf", real), mock.patch("sys.stdout", new=io.StringIO()):
@@ -327,7 +327,7 @@ class KeepAndCorrect(PlanPageCase):
         (edit,) = self.edits(line["id"])
         self.assertEqual((edit["action"], edit["value"], edit["old_target"], edit["user_id"]),
                          ("keep", None, None, self.ids["employee"]))
-        self.assertTrue(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00", edit["at"]), edit["at"])
+        self.assertTrue(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\+00:00", edit["at"]), edit["at"])
         self.assertEqual((self.line(file_id)["version"], self.target(line["id"])), (2, 60.0))
 
     def test_criterion_11_correct_appends_one_edit_and_13_5_with_a_comma_is_13_5(self):
@@ -493,6 +493,52 @@ class Pages(PlanPageCase):
         self.assertEqual(self.clients["admin"].post(f"/office/plans/{file_id}/restore", follow_redirects=False).status_code, 303)
         self.assertEqual(self.status(file_id), "imported")
         self.assertIn("Giữ số in", self.clients["employee"].get(f"/office/plans/{file_id}").text)
+
+    def test_f06_a_failed_import_shows_a_vietnamese_message_on_the_list_and_the_detail_and_the_raw_error_stays_in_the_database(self):
+        self.upload("employee", b"%PDF-1.4\nthis is not a pdf at all", "broken.pdf")
+        with mock.patch("sys.stdout", new=io.StringIO()), self.assertLogs("pypdf", level="WARNING"):
+            self.loop.step()
+        raw = self.conn.execute("SELECT error FROM plan_files").fetchone()[0]
+        self.assertRegex(raw, r"^\w+Error: ")
+        message = "Không đọc được tệp PDF (tệp hỏng hoặc không phải KHSX)"
+        for url in ("/office/plans", "/office/plans/1"):
+            with self.subTest(url):
+                page = self.clients["employee"].get(url).text
+                self.assertIn(message, page)
+                self.assertIn("Thử lại", page)
+                self.assertNotIn(raw, page)
+                self.assertNotIn(raw.split(":")[0], page)
+        self.clients["employee"].post("/office/plans/1/retry")
+        self.assertNotIn(message, self.clients["employee"].get("/office/plans/1").text)
+
+    def test_f08_a_withdrawn_import_refuses_keep_and_correct_even_from_a_form_loaded_before_the_withdrawal(self):
+        file_id = self.imported(RULE_LINES[9])
+        line = self.line(file_id)
+        self.assertIn("Giữ số in", self.clients["employee"].get(f"/office/plans/{file_id}").text)  # the form is loaded
+        self.assertEqual(self.clients["boss"].post(f"/office/plans/{file_id}/withdraw").status_code, 200)
+        for name, res in (("keep", self.keep("employee", file_id, line)),
+                          ("correct", self.correct("employee", file_id, line, "48,8"))):
+            with self.subTest(name):
+                self.assertEqual(res.status_code, 409)
+                self.assertIn(plan_targets.FROZEN, res.text)
+        self.assertEqual(self.edits(), [])
+        self.assertEqual((self.line(file_id)["version"], self.target(line["id"])), (1, None))
+        self.assertEqual(self.clients["admin"].get(f"/office/plans/{file_id}").text.count("Lưu số sửa"), 0)
+
+    def test_f08_restore_unfreezes_the_lines(self):
+        file_id = self.imported(RULE_LINES[9])
+        line = self.line(file_id)
+        self.clients["employee"].post(f"/office/plans/{file_id}/withdraw")
+        self.assertEqual(self.keep("employee", file_id, line).status_code, 409)
+        self.clients["admin"].post(f"/office/plans/{file_id}/restore")
+        self.assertEqual(self.keep("employee", file_id, line).status_code, 303)
+        self.assertEqual((len(self.edits()), self.target(line["id"])), (1, 60.0))
+        again = self.line(file_id)
+        self.clients["employee"].post(f"/office/plans/{file_id}/withdraw")
+        self.assertEqual(self.correct("employee", file_id, again, "50").status_code, 409)
+        self.clients["admin"].post(f"/office/plans/{file_id}/restore")
+        self.assertEqual(self.correct("employee", file_id, again, "50").status_code, 303)
+        self.assertEqual(self.target(line["id"]), 50.0)
 
     def test_an_account_named_by_an_import_or_an_edit_counts_as_used_so_it_cannot_be_deleted(self):
         from hasc.web.accounts import account_was_used

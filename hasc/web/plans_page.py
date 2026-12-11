@@ -25,6 +25,7 @@ STATUS_BADGES = {"received": "off", "importing": "off", "imported": "ok", "faile
 SOURCE_LABELS = {"web": "Tải lên từ web", "folder": "Thư mục kế hoạch"}
 TIME_SOURCES = {"header": "giờ ghi trong tệp", "file_name": "theo ngày trong tên tệp", "received": "theo giờ nhận"}
 
+IMPORT_FAILED = "Không đọc được tệp PDF (tệp hỏng hoặc không phải KHSX)"
 DUPLICATE = "Tệp này đã nhập trước đó"
 NO_FILE = "Chưa chọn tệp PDF."
 NOT_PDF_NAME = "Tên tệp phải có đuôi .pdf."
@@ -52,6 +53,7 @@ def _file_view(row):
     view["status_badge"] = STATUS_BADGES[view["status"]]
     view["source_label"] = SOURCE_LABELS[view["source"]]
     view["time_source_label"] = TIME_SOURCES.get(view["plan_time_source"])
+    view["error"] = IMPORT_FAILED if view["error"] else None  # the raw error stays in the database
     if view["status"] in ("imported", "withdrawn") and view["lines_ask"] is not None:
         view["lines_total"] = sum(view[k] for k in ("lines_standard", "lines_song_sao", "lines_bag", "lines_unparsed"))
         view["open"] = view["lines_ask"] - view["handled"]

@@ -29,6 +29,8 @@ async function shot(page, name, selector) {
     await shot(page, `list-${size}`);
     await page.goto(`${base}/office/plans/1`);
     await shot(page, `detail-${size}`);
+    await page.goto(`${base}/office/plans/3`);
+    await shot(page, `detail-failed-${size}`);
     await context.close();
     const admin = await login(browser, size, "minh");
     await admin.page.goto(`${base}/office/plans`);

@@ -82,7 +82,7 @@
   </div>
 
   {% if file.status == 'failed' %}
-  <div class="alert alert--error" role="alert">Nhập không được: {{ file.error }}</div>
+  <div class="alert alert--error" role="alert">{{ file.error or "Nhập không được." }}</div>
   {% endif %}
 
   {% if file.lines_total is defined %}

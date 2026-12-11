@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from hasc.plans import CORE_WORDS, FILE_DATE, MACHINE, RECEIVED, SONG_SAO_CODE, UPDATED, VN, _canon
+from hasc.plans import CORE_WORDS, FILE_DATE, MACHINE, RECEIVED, SONG_SAO_CODE, UPDATED, VN
 
 NUMBERS = ("thickness", "width", "per_core", "metres", "rolls", "total_metres", "kl", "total_kl")
 LAYOUTS = ("standard", "song_sao", "bag", "unparsed")
@@ -25,8 +25,8 @@ LAYOUTS = ("standard", "song_sao", "bag", "unparsed")
 # all lie in this range and within this share of each other.
 THICKNESS_LIKE = (5, 300)
 THICKNESS_SPREAD = 1.2
-# R6: Song Sao lines hold Dày, Ống, Rộng, Xẻ nắp, the set-dao values, then these five trailing columns.
-SONG_SAO_LEADING = 4
+# R6: Song Sao lines end with Số cuộn/1, Chạy số mét, Chạy số cuộn, KL/1 cuộn, Tổng KL, taken from the end. Before the
+# Set Dao values come Dày, Ống, Rộng, Xẻ nắp, and Ống (often Dày too) can be blank.
 SONG_SAO_TRAILING = 5
 EPSILON = 1e-9  # inclusive bounds survive float error
 
@@ -34,7 +34,8 @@ NUMBER_TOKEN = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
 WHOLE = re.compile(r"[0-9]+")
 THOUSANDS = re.compile(r"[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?")
 DECIMAL = re.compile(r"[0-9]+,[0-9]+")
-KG_IN_NOTE = re.compile(r"([0-9]+(?:[.,][0-9]+)?)\s*kg", re.IGNORECASE)
+# A whole number token before `kg`: a minus sign, digit, dot or comma right before it makes it another token.
+KG_IN_NOTE = re.compile(r"(?<![0-9.,\-\u2212\u2013])([0-9]+(?:[.,][0-9]+)?)\s*kg", re.IGNORECASE)
 CODE_TOKEN = re.compile(r"(?=\S*[^\W\d_])(?=\S*[0-9])\S+")
 BAG_SIZE = re.compile(r"(?:[0-9][0-9.,]*)?cm\.?")
 
@@ -122,8 +123,9 @@ def _thickness_like(texts):
     return max(values) <= min(values) * THICKNESS_SPREAD
 
 
-def customer_key(aliases, customer):
-    return _canon(aliases or {}, customer).casefold() if customer and customer.strip() else None
+def customer_key(customer):
+    """The customer as written, spaces collapsed and case folded. The alias map is applied at lookup, never stored."""
+    return " ".join(customer.split()).casefold() if customer and customer.strip() else None
 
 
 def _numbers(texts):
@@ -148,48 +150,68 @@ def _words(tokens):
     return product or None, code
 
 
-def _front(tokens, stop, aliases):
+def _front(tokens, stop):
     """Customer, its key, the order date and the words up to `stop` (the core word or the product code)."""
     received = next((i for i in range(1, stop) if RECEIVED.fullmatch(tokens[i])), None)
     if received is None:
         return None, None, None, tokens[1:stop]
     customer = " ".join(tokens[1:received]) or None
-    return customer, customer_key(aliases, customer), tokens[received], tokens[received + 1:stop]
+    return customer, customer_key(customer), tokens[received], tokens[received + 1:stop]
 
 
-def _standard_line(raw, tokens, page, position, aliases):
+def _core_index(tokens):
+    """The core word of a standard line: the first one after the order date, preferring one right after the product
+    code. Words in the customer name, the product or the note never stand in for it."""
     candidates = [i for i, word in enumerate(tokens[1:], 1) if word.casefold() in CORE_WORDS]
-    if not candidates:
+    dated = [i for i in candidates if any(RECEIVED.fullmatch(word) for word in tokens[1:i])]
+    pool = dated or candidates
+    return next((i for i in pool if i > 1 and CODE_TOKEN.fullmatch(tokens[i - 1])), pool[0] if pool else None)
+
+
+def _standard_line(raw, tokens, page, position):
+    core = _core_index(tokens)
+    if core is None:
         return None
-    core = next((i for i in candidates if i + 1 < len(tokens) and _is_number(tokens[i + 1])), candidates[0])
     end = core + 1
     while end < len(tokens) and _is_number(tokens[end]) and not _belongs_to_note(tokens, end):
         end += 1
     shape, texts = _standard_columns(tokens[core + 1:end])
-    customer, key, order_date, words = _front(tokens, core, aliases)
+    customer, key, order_date, words = _front(tokens, core)
     product, code = _words(words)
     texts, values = _numbers(texts)
     return Line(page, position, "standard", tokens[0], raw, customer, key, order_date, product, code,
                 tokens[core], " ".join(tokens[end:]) or None, texts, values, shape)
 
 
-def _song_sao_line(raw, tokens, page, position, aliases, header_columns):
+def _song_sao_columns(run, sets):
+    """Number name -> text for a Song Sao number run, read from the end. Every clear field is kept. Before the Set Dao
+    values: Dày, Ống, Rộng, Xẻ nắp (Ống blank: Dày, Rộng, Xẻ nắp; Dày blank too: Rộng, Xẻ nắp). Any other count leaves
+    Dày and Rộng out. Returns (columns, complete)."""
+    if len(run) < SONG_SAO_TRAILING:
+        return {}, False
+    columns = dict(zip(("per_core", "metres", "rolls", "kl", "total_kl"), run[-SONG_SAO_TRAILING:]))
+    leading = run[:max(0, len(run) - SONG_SAO_TRAILING - sets)]
+    if len(leading) == 4:
+        columns.update(thickness=leading[0], width=leading[2])
+    elif len(leading) == 3:
+        columns.update(thickness=leading[0], width=leading[1])
+    elif len(leading) == 2:
+        columns.update(width=leading[0])
+    return columns, len(leading) in (3, 4)
+
+
+def _song_sao_line(raw, tokens, page, position, sets):
     at = next((i for i, word in enumerate(tokens[1:], 1) if word.startswith(SONG_SAO_CODE)), None)
     if at is None:
         return None
     start = len(tokens)
     while start > at + 1 and _is_number(tokens[start - 1]):
         start -= 1
-    run = tokens[start:]
-    customer, key, order_date, words = _front(tokens, at, aliases)
-    common = dict(customer=customer, customer_key=key, order_date=order_date,
-                  product=" ".join(words) or None, code=tokens[at])
-    if len(run) < header_columns:
-        return Line(page, position, "song_sao", tokens[0], raw, shape="incomplete", **common)
-    columns = dict(zip(("thickness", "width"), (run[0], run[2])))
-    columns.update(zip(("per_core", "metres", "rolls", "kl", "total_kl"), run[-SONG_SAO_TRAILING:]))
+    customer, key, order_date, words = _front(tokens, at)
+    columns, complete = _song_sao_columns(tokens[start:], sets)
     texts, values = _numbers(columns)
-    return Line(page, position, "song_sao", tokens[0], raw, texts=texts, values=values, **common)
+    return Line(page, position, "song_sao", tokens[0], raw, customer, key, order_date, " ".join(words) or None,
+                tokens[at], texts=texts, values=values, shape="complete" if complete else "incomplete")
 
 
 def _is_bag(tokens):
@@ -209,7 +231,7 @@ def _song_sao_header(lines):
     return None
 
 
-def parse_pages(pages, aliases=None):
+def parse_pages(pages):
     lines, skipped, header_time = [], 0, None
     for number, text in enumerate(pages, 1):
         rows = [row for row in text.splitlines() if row.strip()]
@@ -224,10 +246,9 @@ def parse_pages(pages, aliases=None):
                 continue
             position += 1
             if sets is None:
-                line = _standard_line(row.strip(), tokens, number, position, aliases)
+                line = _standard_line(row.strip(), tokens, number, position)
             else:
-                line = _song_sao_line(row.strip(), tokens, number, position, aliases,
-                                      SONG_SAO_LEADING + sets + SONG_SAO_TRAILING)
+                line = _song_sao_line(row.strip(), tokens, number, position, sets)
             if line is None:
                 layout = "bag" if _is_bag(tokens) else "unparsed"
                 line = Line(number, position, layout, tokens[0], row.strip())
@@ -243,8 +264,8 @@ def extract_pages(data):
     return [unicodedata.normalize("NFC", page.extract_text(extraction_mode="layout")) for page in reader.pages]
 
 
-def parse_pdf(data, aliases=None):
-    return parse_pages(extract_pages(data), aliases)
+def parse_pdf(data):
+    return parse_pages(extract_pages(data))
 
 
 def _header_time(first_page):

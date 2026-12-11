@@ -48,7 +48,7 @@ class Loop:
         now = self.clock()
         self._gate(now)
         self._plan_folder(now)
-        imported = plan_store.import_next(self.conn)
+        imported = self._plan_import()
         reads = run_pending(self.conn, self.reader, self.scratch, photos_dir=self.photos_dir,
                             plan_dir=self.settings.plan_dir)
         return bool(imported or reads)
@@ -65,6 +65,17 @@ class Loop:
         except Exception as error:  # reading must go on; the next batch retries the photos
             print(f"Gate batch failed: {type(error).__name__}: {error}", flush=True)
 
+    def _plan_import(self):
+        try:
+            return plan_store.import_next(self.conn)
+        except Exception as error:  # reading must go on; the file goes back to received and the next loop retries it
+            print(f"Plan import failed: {type(error).__name__}: {error}", flush=True)
+            try:
+                plan_store.reset_importing(self.conn)
+            except Exception:
+                pass
+            return False
+
     def _plan_folder(self, now):
         if self.last_scan is not None and now - self.last_scan < plan_store.SCAN_EVERY:
             return
@@ -72,7 +83,7 @@ class Loop:
         try:
             stored = self.folder.run(self.conn, self.settings.plan_dir, now)
         except Exception as error:  # a bad folder must not stop reading
-            print(f"Plan folder scan failed: {type(error).__name__}: {error}", flush=True)
+            print(f"Plan folder scan failed: {type(error).__name__}", flush=True)  # no message: it can hold a path
             return
         if stored is None and not self.folder_noted:
             self.folder_noted = True

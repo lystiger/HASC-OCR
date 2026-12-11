@@ -7,9 +7,8 @@ import re
 from dataclasses import dataclass
 from datetime import timezone
 
-from hasc import plan_import
 from hasc.plan_store import parse_stamp, stamp
-from hasc.plans import _aliases, _read_known_names
+from hasc.plans import _aliases, _canon, _read_known_names
 
 KEEP_RULES = (6, 7, 8, 9)  # the printed operands were read cleanly
 MAX_TARGET = 10_000
@@ -23,13 +22,15 @@ TARGET = """CASE e.action WHEN 'correct' THEN e.value WHEN 'keep' THEN l.kl
                 ELSE CASE l.check_status WHEN 'ok' THEN l.kl END END"""
 
 STALE = "Dòng này vừa được sửa, hãy tải lại"
+FROZEN = "Tệp này đã được gỡ nên chưa sửa được dòng. Hãy khôi phục tệp trước."
 NOT_ASK = "Dòng này không cần xem lại."
 NO_KEEP = "Số in của dòng này chưa đọc rõ, hãy nhập số đúng."
 BAD_VALUE = "Số không hợp lệ: nhập số lớn hơn 0 và không quá 10000."
 
 
 class EditRefused(Exception):
-    """The edit was not made. `message` is shown to the office member; `stale` marks a version conflict."""
+    """The edit was not made. `message` is shown to the office member; `stale` marks a conflict with newer state
+    (another edit, or a withdrawal), which the page answers with 409."""
 
     def __init__(self, message, stale=False):
         super().__init__(message)
@@ -64,10 +65,13 @@ def parse_target(text):
 def _edit(conn, line_id, version, user_id, now, action, value):
     conn.execute("BEGIN IMMEDIATE")
     try:
-        row = conn.execute(f"SELECT l.check_status, l.check_rule, {TARGET} AS target FROM {LINES_WITH_TARGET} "
-                           "WHERE l.id = ?", (line_id,)).fetchone()
+        row = conn.execute(f"SELECT l.check_status, l.check_rule, f.status AS file_status, {TARGET} AS target "
+                           f"FROM {LINES_WITH_TARGET} JOIN plan_files f ON f.id = l.file_id WHERE l.id = ?",
+                           (line_id,)).fetchone()
         if row is None or row["check_status"] != "ask":
             raise EditRefused(NOT_ASK)
+        if row["file_status"] == "withdrawn":
+            raise EditRefused(FROZEN, stale=True)
         if action == "keep" and row["check_rule"] not in KEEP_RULES:
             raise EditRefused(NO_KEEP)
         if conn.execute("UPDATE plan_lines SET version = version + 1 WHERE id = ? AND version = ?",
@@ -92,19 +96,27 @@ def correct(conn, line_id, version, user_id, now, text):
     _edit(conn, line_id, version, user_id, now, "correct", value)
 
 
+def customer_keys(aliases, customer):
+    """Every stored customer_key (the name as written, folded) that the alias map says is this customer."""
+    canonical = _canon(aliases, customer).casefold()
+    return {canonical, *(written for written, standard in aliases.items() if standard.casefold() == canonical)}
+
+
 def current_plan_line(conn, customer, thickness, width, at, aliases=None):
-    """R9: the line a product matches in the newest import before `at`, or a Conflict, or None."""
-    if not customer or thickness is None or width is None:
+    """R9: the line a product matches in the newest import before `at`, or a Conflict, or None. Lines keep the
+    customer as written, so the alias map used here, not the one at import, decides which spellings match."""
+    if not customer or not customer.strip() or thickness is None or width is None:
         return None
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
-    key = plan_import.customer_key(_aliases(_read_known_names()) if aliases is None else aliases, customer)
+    keys = sorted(customer_keys(_aliases(_read_known_names()) if aliases is None else aliases, customer))
     rows = conn.execute(f"""
         SELECT l.id, l.file_id, l.page, l.position, l.version, {TARGET} AS target, f.plan_time, f.received_at
         FROM {LINES_WITH_TARGET} JOIN plan_files f ON f.id = l.file_id
-        WHERE f.status = 'imported' AND l.customer_key = ? AND l.thickness = ? AND l.width = ?
+        WHERE f.status = 'imported' AND l.customer_key IN ({", ".join("?" * len(keys))})
+            AND l.thickness = ? AND l.width = ?
         ORDER BY l.page, l.position
-    """, (key, thickness, width)).fetchall()
+    """, (*keys, thickness, width)).fetchall()
     eligible = [row for row in rows if parse_stamp(row["plan_time"]) < at]
     if not eligible:
         return None
