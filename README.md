@@ -146,6 +146,18 @@ HASC_PLAN_DIR=/absolute/path/to/production plan
 - **Machines.** A Zalo sheet has no machine of its own. After the full read each row gets its machine: the `Máy` cell if written, else the plan's machine (shown flagged with the note `theo kế hoạch` and the plan file), else blank and flagged. Rows without a machine count under `chưa rõ máy` in the daily report and the 9:00 summary.
 - **Way back.** Set `HASC_GATE_MINUTES=0` and restart the worker. Sheets already filed stay.
 
+## KHSX (Kế hoạch)
+
+Office members (employee, boss, admin) import the production plan (KHSX PDF) on **Kế hoạch** (`/office/plans`, "Công việc" in the side menu).
+
+- **Upload.** Choose a `.pdf` of at most 20 MB. The website keeps the bytes in the database and the worker imports it within a few seconds, one plan per loop, before it reads photos. The same bytes are never imported twice ("Tệp này đã nhập trước đó").
+- **Back-fill from `HASC_PLAN_DIR`.** If the worker env file sets `HASC_PLAN_DIR` (the folder machine lookup already reads), the worker also imports the PDFs in it: at start and then once an hour, a PDF is taken when its size and modified time are the same as at the previous scan. The folder is only read, never written. Without `HASC_PLAN_DIR` the worker logs `Plan folder not set or not found` once per start and skips this.
+- **Check.** Each line's printed `KL/cuộn` is compared with the spreadsheet's formula family (`(Dày − 1 or Dày) × Rộng × 0.92 / 0.925 / 0.93 × mét/cuộn`, within 3%, and the metres per roll against Tổng mét / Số cuộn). Bag lines and lines the reader could not place are stored without a check.
+- **What "cần xem lại" means.** The line is stored but its weight did not pass the check, or a column could not be read. The page shows the reason and the formula value. An office member can `Giữ số in` (only when the printed numbers were read cleanly) or type the correct `KL/cuộn`. A line left open has no target weight for the later NG check. Nothing is lost or blocked: it is a list to clear.
+- **Gỡ / Khôi phục.** `Gỡ` withdraws an import (its lines stay visible, greyed, and are not used); an admin can `Khôi phục` it. `Thử lại` re-imports a failed one.
+- **Machine lookup is unchanged.** `hasc/plans.py` still reads only the folder; imports never feed it.
+- **Check a real file.** `python -m hasc.plan_import --report FILE.pdf ...` prints counts per layout and per check rule, the plan time and source, the seconds taken and the pages of the lines that could not be read. It prints no customer, product or code.
+
 ## Daily Report (Báo cáo sản xuất ngày)
 
 The daily report aggregates production sheets across Ca 1 and Ca 2 for a given date into an Excel spreadsheet (form `HASC281224`).

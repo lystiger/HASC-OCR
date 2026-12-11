@@ -1620,3 +1620,120 @@ input.file-input::file-selector-button:hover { border-color: var(--color-action)
   .zalo-join-actions { width: 100%; }
   .zalo-join-actions .btn { flex: 1 1 auto; }
 }
+
+/* Kế hoạch (KHSX imports) */
+.plan-row--withdrawn,
+.plan--withdrawn .card,
+.plan--withdrawn .page-header {
+  opacity: 0.65;
+}
+
+.plan-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.plan-actions form,
+.plan-correct {
+  margin: 0;
+}
+
+.plan-correct {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.plan-correct input[type="text"] {
+  width: 11rem;
+  padding: 0.35rem 0.6rem;
+}
+
+.plan-item {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.plan-item:last-child {
+  margin-bottom: 0;
+}
+
+.plan-item__head,
+.plan-item__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+.plan-item__head {
+  font-weight: 600;
+}
+
+.plan-reason {
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .plan-correct {
+    flex: 1 1 100%;
+  }
+
+  .plan-correct input[type="text"] {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+}
+
+.plan-all th,
+.plan-all td {
+  white-space: nowrap;
+}
+
+/* Phones: one card per import instead of a table the status and buttons scroll out of. */
+@media (max-width: 600px) {
+  .plan-table thead {
+    position: absolute;
+    left: -9999px;
+  }
+
+  .plan-table,
+  .plan-table tbody,
+  .plan-table tr,
+  .plan-table td {
+    display: block;
+  }
+
+  .plan-table tr {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .plan-table td {
+    padding: 0.25rem 0;
+    border: 0;
+  }
+
+  .plan-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.8rem;
+    color: var(--color-muted);
+  }
+}

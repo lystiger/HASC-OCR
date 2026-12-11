@@ -312,7 +312,7 @@ def _note_kg(line, limits):
     return None
 
 
-def _one_decimal(value):
+def one_decimal(value):
     return f"{value:.1f}".replace(".", ",")
 
 
@@ -339,7 +339,7 @@ def check_line(line, limits=LIMITS):
         return Check("ask", 7, f"theo ghi chú: {kg} kg/cuộn")
     if fits:
         return Check("ask", 8, "số mét/cuộn không khớp tổng mét")
-    return Check("ask", 9, f"in {line.text('kl')} kg, công thức ra {_one_decimal(formula_value(line, limits))} kg")
+    return Check("ask", 9, f"in {line.text('kl')} kg, công thức ra {one_decimal(formula_value(line, limits))} kg")
 
 
 def total_kl_off(line, limits=LIMITS):

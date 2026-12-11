@@ -10,6 +10,7 @@
 {%- elif name == 'folder' %}<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
 {%- elif name == 'upload' %}<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
 {%- elif name == 'printer' %}<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>
+{%- elif name == 'plan' %}<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/>
 {%- elif name == 'cpu' %}<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M19 9h3M19 15h3M2 9h3M2 15h3"/>
 {%- elif name == 'users' %}<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
 {%- elif name == 'user' %}<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
@@ -36,6 +37,7 @@
       <a href="/office" class="office-nav__item {% block nav_office_active %}{% endblock %}" title="Hồ sơ">{{ icon('folder') }}<span class="nav-label">Hồ sơ</span></a>
       <a href="/operator" class="office-nav__item {% block nav_upload_active %}{% endblock %}" title="Tải ảnh lên">{{ icon('upload') }}<span class="nav-label">Tải ảnh lên</span></a>
       <a href="/office/forms" class="office-nav__item {% block nav_forms_active %}{% endblock %}" title="Biểu mẫu in">{{ icon('printer') }}<span class="nav-label">Biểu mẫu in</span></a>
+      <a href="/office/plans" class="office-nav__item {% block nav_plans_active %}{% endblock %}" title="Kế hoạch">{{ icon('plan') }}<span class="nav-label">Kế hoạch</span></a>
       {% if user.role in ('admin', 'boss') %}
       <p class="office-nav__group">Hệ thống</p>
       <a href="/ai" class="office-nav__item {% block nav_ai_active %}{% endblock %}" title="AI">{{ icon('cpu') }}<span class="nav-label">AI</span></a>
