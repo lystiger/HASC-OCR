@@ -427,6 +427,24 @@ th {
   overflow-wrap: anywhere;
 }
 
+/* One file, also taken by drop: a dashed area round the button and the name. */
+.file-pick--drop {
+  padding: 0.75rem 1rem;
+  border: 1px dashed #CBD5E1;
+  border-radius: var(--radius-md);
+  background: var(--color-page);
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.file-pick--drop.is-dragover {
+  border-color: var(--color-action);
+  background: #FFF4EA;
+}
+
+.file-pick--drop .file-pick__name {
+  flex: 1 1 10rem;
+}
+
 .file-pick__option:focus-within {
   outline: 2px solid var(--color-action);
   outline-offset: 2px;
@@ -656,6 +674,10 @@ select.is-invalid {
 }
 
 .file-pick.is-invalid .file-pick__option {
+  border-color: var(--color-error);
+}
+
+.file-pick--drop.is-invalid {
   border-color: var(--color-error);
 }
 
@@ -1567,6 +1589,8 @@ input.file-input { flex: 1 1 14rem; min-width: 0; border: 0; padding: 0; backgro
 input.file-input::file-selector-button { min-height: 40px; margin-right: 0.6rem; padding: 0 0.9rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-weight: 500; cursor: pointer; }
 input.file-input::file-selector-button:hover { border-color: var(--color-action); }
 .correction-form__row .btn { min-height: 40px; }
+.correction-form__row .file-pick { flex: 1 1 14rem; min-width: 0; }
+.correction-form__row .file-pick__name { flex: 1 1 8rem; }
 .history-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 .history-table th, .history-table td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--color-border); vertical-align: top; }
 .history-table th { background: #F1F5F9; position: sticky; top: 0; }
@@ -1656,6 +1680,26 @@ input.file-input::file-selector-button:hover { border-color: var(--color-action)
 .plan-correct input[type="text"] {
   width: 11rem;
   padding: 0.35rem 0.6rem;
+}
+
+.plan-upload .form-field {
+  flex: 1 1 22rem;
+  max-width: 36rem;
+}
+
+/* Wide screens: the submit button stays level with "Chọn tệp KHSX" when an error note opens under the area. */
+@media (min-width: 601px) {
+  .plan-upload {
+    align-items: flex-start;
+  }
+
+  .plan-upload > .btn {
+    margin-top: 2.6rem;
+  }
+}
+
+.plan-formula code {
+  font-family: var(--font-mono);
 }
 
 .plan-item {

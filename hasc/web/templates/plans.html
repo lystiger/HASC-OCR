@@ -21,10 +21,16 @@
   {% endif %}
 
   <div class="card">
-    <form method="post" action="/office/plans/upload" enctype="multipart/form-data" class="inline-form" data-loading="Đang tải lên...">
+    <form method="post" action="/office/plans/upload" enctype="multipart/form-data" class="inline-form plan-upload" data-loading="Đang tải lên...">
       <div class="form-field" style="margin-bottom: 0;">
         <label for="plan-file">Tệp KHSX (.xlsx, tối đa {{ max_mb }} MB)</label>
-        <input type="file" id="plan-file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+        <div class="file-pick file-pick--drop" role="group" aria-label="Tệp KHSX">
+          <label class="btn btn--secondary file-pick__option">
+            Chọn tệp KHSX
+            <input type="file" id="plan-file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+          </label>
+          <span class="file-pick__name" data-empty="Chưa chọn tệp" aria-live="polite">Chưa chọn tệp</span>
+        </div>
       </div>
       <button type="submit" class="btn">Tải lên</button>
     </form>

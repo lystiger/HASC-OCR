@@ -180,25 +180,6 @@
       btn.textContent = "Gửi: " + machine + " · Ca " + shift + " · " + dateText + " · Tờ " + page;
     }
 
-    // Show the chosen photo's name in Vietnamese. One side keeps one photo: choosing with one
-    // button clears the other, so the camera photo and a saved photo are never both sent.
-    document.querySelectorAll(".file-pick").forEach(function (group) {
-      const inputs = group.querySelectorAll("input[type=file]");
-      const name = group.querySelector(".file-pick__name");
-      inputs.forEach(function (input) {
-        input.addEventListener("change", function () {
-          if (!input.files.length) {
-            // A cancelled picker keeps the photo chosen with the other button.
-            const kept = [...inputs].find(function (other) { return other.files.length; });
-            name.textContent = kept ? "Đã chọn: " + kept.files[0].name : name.dataset.empty;
-            return;
-          }
-          inputs.forEach(function (other) { if (other !== input) other.value = ""; });
-          name.textContent = "Đã chọn: " + input.files[0].name;
-        });
-      });
-    });
-
     // Ảnh 1 is needed: ui.js runs this check before sending and shows its own message.
     const uploadForm = document.getElementById("upload-form");
     if (uploadForm) {
