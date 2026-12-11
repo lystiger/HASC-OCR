@@ -1,6 +1,6 @@
-"""Kế hoạch: the office page for KHSX imports (decision 013 part 1, spec r3 R8, R10, R11).
+"""Kế hoạch: the office page for KHSX imports (decision 013 part 1, spec r4 R8, R10, R11).
 
-Office members upload a plan PDF, see what the worker imported, keep or correct each line that needs a look, and
+Office members upload the plan workbook (.xlsx), see what the worker imported, keep or correct each line that needs a look, and
 withdraw an import. Admins restore a withdrawn one. The bytes go into SQLite (hasc.plan_store); the name the browser
 sends is shown only. The page never feeds machine lookup.
 """
@@ -23,28 +23,32 @@ STATUS_LABELS = {"received": "Đã nhận", "importing": "Đang nhập", "import
                  "withdrawn": "Đã gỡ"}
 STATUS_BADGES = {"received": "off", "importing": "off", "imported": "ok", "failed": "danger", "withdrawn": "off"}
 SOURCE_LABELS = {"web": "Tải lên từ web", "folder": "Thư mục kế hoạch"}
-TIME_SOURCES = {"header": "giờ ghi trong tệp", "file_name": "theo ngày trong tên tệp", "received": "theo giờ nhận"}
+TIME_SOURCES = {"saved": "giờ lưu trong tệp", "received": "theo giờ nhận"}
 
-IMPORT_FAILED = "Không đọc được tệp PDF (tệp hỏng hoặc không phải KHSX)"
+IMPORT_FAILED = "Không đọc được tệp Excel (tệp hỏng hoặc không phải KHSX)"
+READ_ERROR = f"{plan_import.PlanImportError.__name__}: "  # how plan_store writes the error of a workbook it cannot use
 DUPLICATE = "Tệp này đã nhập trước đó"
-NO_FILE = "Chưa chọn tệp PDF."
-NOT_PDF_NAME = "Tên tệp phải có đuôi .pdf."
-NOT_PDF_BYTES = "Tệp này không phải PDF."
+NO_FILE = "Chưa chọn tệp Excel."
+NOT_XLSX_NAME = "Tên tệp phải có đuôi .xlsx."
+NOT_XLSX_BYTES = "Tệp này không phải tệp Excel (.xlsx)."
+XLSX_MAGIC = b"PK\x03\x04"
 TOO_LARGE = f"Tệp quá lớn (tối đa {MAX_FILE_SIZE // (1024 * 1024)} MB)."
 
 FILE_COLUMNS = """
     f.id, f.display_name, f.source, f.received_at, f.plan_time, f.plan_time_source, f.status, f.withdrawn_from,
-    f.error, f.pages, f.lines_standard, f.lines_song_sao, f.lines_bag, f.lines_unparsed, f.lines_ok, f.lines_ask,
-    f.lines_none, f.lines_skipped, f.import_seconds, f.withdrawn_at, u.username AS uploader, w.username AS withdrawer,
+    f.error, f.lines_standard, f.lines_song_sao, f.lines_ok, f.lines_ask, f.lines_skipped, f.import_seconds, f.withdrawn_at, u.username AS uploader, w.username AS withdrawer,
     (SELECT COUNT(*) FROM plan_lines l WHERE l.file_id = f.id AND l.check_status = 'ask'
         AND EXISTS (SELECT 1 FROM plan_line_edits e WHERE e.line_id = l.id)) AS handled
 """
 FILE_JOINS = "plan_files f LEFT JOIN users u ON u.id = f.uploaded_by LEFT JOIN users w ON w.id = f.withdrawn_by"
 
 
-def kg_text(value):
-    """13.5 as 13,5; 1200.0 as 1200."""
-    return None if value is None else f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+def _error_text(error):
+    """What the office reads: the message of a workbook we could not use (a missing sheet or column), else a general
+    line. The raw error of anything else stays in the database."""
+    if not error:
+        return None
+    return error[len(READ_ERROR):] if error.startswith(READ_ERROR) else IMPORT_FAILED
 
 
 def _file_view(row):
@@ -53,9 +57,9 @@ def _file_view(row):
     view["status_badge"] = STATUS_BADGES[view["status"]]
     view["source_label"] = SOURCE_LABELS[view["source"]]
     view["time_source_label"] = TIME_SOURCES.get(view["plan_time_source"])
-    view["error"] = IMPORT_FAILED if view["error"] else None  # the raw error stays in the database
+    view["error"] = _error_text(view["error"])
     if view["status"] in ("imported", "withdrawn") and view["lines_ask"] is not None:
-        view["lines_total"] = sum(view[k] for k in ("lines_standard", "lines_song_sao", "lines_bag", "lines_unparsed"))
+        view["lines_total"] = view["lines_standard"] + view["lines_song_sao"]
         view["open"] = view["lines_ask"] - view["handled"]
     return view
 
@@ -70,10 +74,11 @@ def _get_file(conn, file_id):
 def _line_view(row, file_withdrawn):
     view = dict(row)
     values = {name: row[name] for name in plan_import.NUMBERS}
-    formula = plan_import.formula_value(plan_import.Line(row["page"], row["position"], row["layout"], row["machine"],
-                                                         row["raw_text"], values=values))
+    formula = plan_import.formula_value(plan_import.Line(row["sheet"], row["row"], row["layout"], row["machine"],
+                                                         values=values))
     view["formula_text"] = None if formula is None else plan_import.one_decimal(formula)
-    view["target_text"] = kg_text(row["target"])
+    view["kl_shown"] = plan_import.kg_text(row["kl"])
+    view["target_text"] = plan_import.kg_text(row["target"])
     view["can_keep"] = row["check_rule"] in plan_targets.KEEP_RULES
     view["open"] = row["check_status"] == "ask" and row["last_action"] is None
     view["handled"] = row["check_status"] == "ask" and row["last_action"] is not None
@@ -81,7 +86,7 @@ def _line_view(row, file_withdrawn):
     if row["last_action"] == "keep":
         view["handled_text"] = "Đã giữ"
     elif row["last_action"] == "correct":
-        view["handled_text"] = f"Đã sửa: {kg_text(row['last_value'])}"
+        view["handled_text"] = f"Đã sửa: {plan_import.kg_text(row['last_value'])}"
     return view
 
 
@@ -90,7 +95,7 @@ def _lines(conn, file_id, file_withdrawn):
         SELECT l.*, {plan_targets.TARGET} AS target, e.action AS last_action, e.value AS last_value, e.at AS last_at,
                eu.username AS last_user
         FROM {plan_targets.LINES_WITH_TARGET} LEFT JOIN users eu ON eu.id = e.user_id
-        WHERE l.file_id = ? ORDER BY l.page, l.position
+        WHERE l.file_id = ? ORDER BY l.id
     """, (file_id,)).fetchall()
     return [_line_view(row, file_withdrawn) for row in rows]
 
@@ -133,14 +138,14 @@ def plans_upload(request: Request, file: UploadFile | None = File(None),
 
     if file is None or not file.filename:
         return refuse(NO_FILE)
-    if not file.filename.lower().endswith(".pdf"):
-        return refuse(NOT_PDF_NAME)
+    if not file.filename.lower().endswith(plan_store.PLAN_SUFFIX):
+        return refuse(NOT_XLSX_NAME)
     data = file.file.read(MAX_FILE_SIZE + 1)
     if len(data) > MAX_FILE_SIZE:
         return refuse(TOO_LARGE, 413)
-    if not data.startswith(b"%PDF-"):
-        return refuse(NOT_PDF_BYTES)
-    file_id, created = plan_store.store_file(conn, data, _display_name(file.filename) or "KHSX.pdf", "web",
+    if not data.startswith(XLSX_MAGIC):
+        return refuse(NOT_XLSX_BYTES)
+    file_id, created = plan_store.store_file(conn, data, _display_name(file.filename) or "KHSX.xlsx", "web",
                                              user["id"], datetime.now(timezone.utc))
     if not created:
         return refuse(DUPLICATE, 409, duplicate_id=file_id)

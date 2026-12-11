@@ -15,25 +15,31 @@
   {% endif %}
   <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/correct" class="plan-correct" data-loading="Đang lưu...">
     <input type="hidden" name="version" value="{{ l.version }}" />
-    <input type="text" inputmode="decimal" name="value" autocomplete="off" required placeholder="KL/cuộn đúng (kg)" aria-label="KL/cuộn đúng (kg) của dòng trang {{ l.page }}, vị trí {{ l.position }}" />
+    <input type="text" inputmode="decimal" name="value" autocomplete="off" required placeholder="KL/cuộn đúng (kg)" aria-label="KL/cuộn đúng (kg) của dòng {{ l.row }}, trang tính {{ l.sheet }}" />
     <button type="submit" class="btn btn--small">Lưu số sửa</button>
   </form>
 </div>
 {% endif %}
 {% endmacro %}
 
+{% macro kl_source(l) %}
+{% if l.kl_formula %}<small class="muted plan-formula">công thức trong tệp: <code class="num">{{ l.kl_formula }}</code></small>
+{% elif l.kl_text %}<small class="muted plan-formula">gõ tay</small>{% endif %}
+{% endmacro %}
+
 {% macro item(l) %}
 <article class="plan-item" id="line-{{ l.id }}">
   <div class="plan-item__head">
-    <span class="num">Trang {{ l.page }} · dòng {{ l.position }}</span>
+    <span class="num">{{ l.sheet }} · dòng {{ l.row }}</span>
     <span class="num">{{ l.machine }}</span>
     <span>{{ l.customer or "không ghi khách hàng" }}</span>
     {% if l.total_kl_off %}<span class="badge badge--warn">Tổng KL lệch</span>{% endif %}
   </div>
   <div class="plan-item__facts">
     <span>Dày × khổ: <span class="num">{{ l.thickness_text or "—" }} × {{ l.width_text or "—" }}</span></span>
-    <span>KL/cuộn in: <strong class="num">{{ l.kl_text or "—" }}</strong></span>
-    {% if l.formula_text %}<span>Công thức: <span class="num">{{ l.formula_text }} kg</span></span>{% endif %}
+    <span>KL/cuộn trong tệp: <strong class="num">{{ l.kl_shown or l.kl_text or "—" }}</strong></span>
+    {% if l.formula_text %}<span>Công thức ra: <span class="num">{{ l.formula_text }} kg</span></span>{% endif %}
+    {{ kl_source(l) }}
   </div>
   {% if l.open %}
   <p class="plan-reason"><span class="badge badge--warn">cần xem lại</span> {{ l.check_reason }}</p>
@@ -88,13 +94,11 @@
   {% if file.lines_total is defined %}
   <div class="card">
     <div class="plan-counts">
-      <span class="num"><strong>{{ file.lines_total }}</strong> dòng · {{ file.pages }} trang</span>
+      <span class="num"><strong>{{ file.lines_total }}</strong> dòng</span>
       <span class="badge badge--ok">ok <span class="num">{{ file.lines_ok }}</span></span>
       <span class="badge {{ 'badge--warn' if file.open else 'badge--off' }}">cần xem lại <span class="num">{{ file.open }}</span></span>
       <span class="badge badge--off">đã xử lý <span class="num">{{ file.handled }}</span></span>
-      <span class="badge badge--off">túi <span class="num">{{ file.lines_bag }}</span></span>
-      <span class="badge badge--off">không nhận dạng <span class="num">{{ file.lines_unparsed }}</span></span>
-      <span class="badge badge--off">bỏ qua <span class="num">{{ file.lines_skipped }}</span></span>
+      <span class="badge badge--off">hàng bỏ qua <span class="num">{{ file.lines_skipped }}</span></span>
     </div>
   </div>
 
@@ -117,23 +121,21 @@
     <div class="table-wrap">
       <table class="plan-all">
         <thead>
-          <tr><th>Trang</th><th>Máy</th><th>Khách hàng</th><th>Dày</th><th>Khổ</th><th>KL/cuộn in</th><th>Kiểm tra</th><th>Mục tiêu</th></tr>
+          <tr><th>Trang tính · dòng</th><th>Máy</th><th>Khách hàng</th><th>Dày</th><th>Khổ</th><th>KL/cuộn</th><th>Kiểm tra</th><th>Mục tiêu</th></tr>
         </thead>
         <tbody>
           {% for l in lines %}
           <tr>
-            <td class="num">{{ l.page }}.{{ l.position }}</td>
+            <td class="num">{{ l.sheet }} · {{ l.row }}</td>
             <td class="num">{{ l.machine }}</td>
-            <td>{% if l.layout in ('bag', 'unparsed') %}<span class="muted">{{ l.raw_text|truncate(48) }}</span>{% else %}{{ l.customer or "—" }}{% endif %}</td>
+            <td>{{ l.customer or "—" }}</td>
             <td class="num">{{ l.thickness_text or "—" }}</td>
             <td class="num">{{ l.width_text or "—" }}</td>
-            <td class="num">{{ l.kl_text or "—" }}</td>
+            <td class="num">{{ l.kl_shown or l.kl_text or "—" }}{% if not l.kl_formula and l.kl_text %}{{ kl_source(l) }}{% endif %}</td>
             <td>
               {% if l.check_status == 'ok' %}<span class="badge badge--ok">ok</span>
               {% elif l.open %}<span class="badge badge--warn">cần xem lại</span>
-              {% elif l.handled %}<span class="badge badge--off">{{ l.handled_text }}</span>
-              {% elif l.layout == 'bag' %}<span class="muted">túi</span>
-              {% else %}<span class="muted">không nhận dạng</span>{% endif %}
+              {% elif l.handled %}<span class="badge badge--off">{{ l.handled_text }}</span>{% endif %}
               {% if l.total_kl_off %}<span class="badge badge--warn">Tổng KL lệch</span>{% endif %}
             </td>
             <td class="num">{{ l.target_text or "—" }}</td>

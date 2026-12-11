@@ -23,8 +23,8 @@
   <div class="card">
     <form method="post" action="/office/plans/upload" enctype="multipart/form-data" class="inline-form" data-loading="Đang tải lên...">
       <div class="form-field" style="margin-bottom: 0;">
-        <label for="plan-file">Tệp KHSX (.pdf, tối đa {{ max_mb }} MB)</label>
-        <input type="file" id="plan-file" name="file" accept=".pdf,application/pdf" required />
+        <label for="plan-file">Tệp KHSX (.xlsx, tối đa {{ max_mb }} MB)</label>
+        <input type="file" id="plan-file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
       </div>
       <button type="submit" class="btn">Tải lên</button>
     </form>
@@ -68,9 +68,7 @@
                 <span class="badge badge--ok">ok <span class="num">{{ f.lines_ok }}</span></span>
                 <span class="badge {{ 'badge--warn' if f.open else 'badge--off' }}">cần xem lại <span class="num">{{ f.open }}</span></span>
                 <span class="badge badge--off">đã xử lý <span class="num">{{ f.handled }}</span></span>
-                <span class="badge badge--off">túi <span class="num">{{ f.lines_bag }}</span></span>
-                <span class="badge badge--off">không nhận dạng <span class="num">{{ f.lines_unparsed }}</span></span>
-                <span class="badge badge--off">bỏ qua <span class="num">{{ f.lines_skipped }}</span></span>
+                <span class="badge badge--off">hàng bỏ qua <span class="num">{{ f.lines_skipped }}</span></span>
               </div>
               {% else %}—{% endif %}
             </td>

@@ -1,4 +1,4 @@
-"""KHSX import, slice 3 (spec r3 R8, R10, R11; criteria 5, 10, 11): the Kế hoạch page through the FastAPI test client.
+"""KHSX import, slice 3 (spec r4 R8, R10, R11; criteria 5, 10, 11): the Kế hoạch page through the FastAPI test client.
 
 A file-backed database and the real worker loop for imports. No network, no paid call.
 """
@@ -21,8 +21,8 @@ from hasc.web.app import create_app
 from hasc.web.security import hash_password
 from hasc.worker import config
 from hasc.worker.__main__ import Loop
-from tests.plan_kit import standard
-from tests.test_plan_store import GOOD, NoReader, OFF, plan_pdf
+from tests.plan_kit import KL_FORMULA, Formula, numbers, song_sao, standard, workbook
+from tests.test_plan_store import GOOD, NOT_A_WORKBOOK, NoReader, OFF, plan_book, vn
 
 UTC = timezone.utc
 T0 = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
@@ -32,13 +32,14 @@ ROLES = ("operator", "employee", "employee2", "boss", "admin")
 # One line for each way a line can ask: the number is the R7 rule.
 RULE_LINES = {
     9: standard(numbers=OFF),
-    8: standard(numbers=("45", "1200", "1", "1005", "10", "9000", "49,7", "497")),
+    8: standard(numbers=numbers(total_metres=9000)),
     7: standard(numbers=OFF, note="60 kg/cuộn"),
-    6: standard(numbers=("45", "1200", "1", "1005", "10", "10000", "97,4", "974")),
-    4: standard(numbers=("400", "1200", "1", "1005", "10", "10000", "49,7", "497")),
-    3: standard(numbers=("13", "14", "15", "1200", "1", "1005", "10", "10000", "49,7", "497")),
-    2: standard(numbers=("45", "1200", "1", "1005", "10", "10000", "497")),
+    6: standard(numbers=numbers(kl=97.4, total_kl=974)),
+    4: standard(numbers=numbers(thickness=400)),
+    2: standard(numbers=numbers(width=None)),
 }
+OFF_FORMULA = numbers(kl=Formula(KL_FORMULA, 60), total_kl=600)  # a formula whose value is 60
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 class PlanPageCase(unittest.TestCase):
@@ -69,17 +70,17 @@ class PlanPageCase(unittest.TestCase):
         """One real worker loop: import at most one received plan."""
         self.assertTrue(self.loop.step() or True)
 
-    def pdf(self, *lines, tag=None):
+    def book(self, *lines, tag=None, saved=None, song_sao_lines=None):
         self.counter += 1
-        return plan_pdf(*lines, tag=tag or str(self.counter))
+        return plan_book(*lines, tag=tag or str(self.counter), saved=saved, song_sao_lines=song_sao_lines)
 
-    def upload(self, role, data, name="KHSX 12.11.pdf"):
-        return self.clients[role].post("/office/plans/upload", files={"file": (name, data, "application/pdf")},
+    def upload(self, role, data, name="KHSX 12.11.xlsx"):
+        return self.clients[role].post("/office/plans/upload", files={"file": (name, data, XLSX)},
                                        follow_redirects=False)
 
-    def imported(self, *lines, role="employee", name="KHSX 12.11.pdf"):
+    def imported(self, *lines, role="employee", name="KHSX 12.11.xlsx", saved=None, song_sao_lines=None):
         """Upload through HTTP, run the worker loop, return the file id."""
-        res = self.upload(role, self.pdf(*lines), name)
+        res = self.upload(role, self.book(*lines, saved=saved, song_sao_lines=song_sao_lines), name)
         self.assertEqual(res.status_code, 303, res.text[:300])
         file_id = self.conn.execute("SELECT MAX(id) FROM plan_files").fetchone()[0]
         with mock.patch("sys.stdout", new=io.StringIO()):
@@ -94,7 +95,7 @@ class PlanPageCase(unittest.TestCase):
         return self.conn.execute("SELECT status FROM plan_files WHERE id = ?", (file_id,)).fetchone()[0]
 
     def line(self, file_id, position=1):
-        return self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ? ORDER BY page, position LIMIT ?, 1",
+        return self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ? ORDER BY id LIMIT ?, 1",
                                  (file_id, position - 1)).fetchone()
 
     def target(self, line_id):
@@ -120,20 +121,20 @@ class Roles(PlanPageCase):
     def exercise(self, role):
         """Every route as `role`; returns {route: status}."""
         client = self.clients[role]
-        file_id = self.imported(RULE_LINES[9], standard(numbers=GOOD), role="admin", name=f"{role}.pdf")
+        file_id = self.imported(RULE_LINES[9], standard(numbers=GOOD), role="admin", name=f"{role}.xlsx")
         line = self.line(file_id)
         failed = self.conn.execute(
             "INSERT INTO plan_files (sha256, content, display_name, source, received_at, status, error) "
-            "VALUES (?, x'00', 'f.pdf', 'folder', ?, 'failed', 'x')", (f"f{role}", "2026-12-11T03:00:00+00:00")).lastrowid
+            "VALUES (?, x'00', 'f.xlsx', 'folder', ?, 'failed', 'x')", (f"f{role}", "2026-12-11T03:00:00+00:00")).lastrowid
         self.conn.commit()
-        gone = self.imported(RULE_LINES[9], role="admin", name=f"gone-{role}.pdf")
+        gone = self.imported(RULE_LINES[9], role="admin", name=f"gone-{role}.xlsx")
         plan_store.withdraw(self.conn, gone, self.ids["admin"], T0)
         self.conn.commit()
-        new = plan_pdf(standard(customer=f"NEW {role}"), tag=role)
+        new = plan_book(standard(customer=f"NEW {role}"), tag=role)
         statuses = {
             "page": client.get("/office/plans").status_code,
             "detail": client.get(f"/office/plans/{file_id}").status_code,
-            "upload": client.post("/office/plans/upload", files={"file": ("new.pdf", new, "application/pdf")},
+            "upload": client.post("/office/plans/upload", files={"file": ("new.xlsx", new, XLSX)},
                                   follow_redirects=False).status_code,
             "keep": self.keep(role, file_id, line).status_code,
             "correct": self.correct(role, file_id, line, "50", version=line["version"] + 1).status_code,
@@ -147,7 +148,7 @@ class Roles(PlanPageCase):
         self.assertEqual(self.exercise("operator"), dict.fromkeys(
             ("page", "detail", "upload", "keep", "correct", "retry", "restore", "withdraw"), 403))
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_line_edits").fetchone()[0], 0)
-        self.assertEqual(self.conn.execute("SELECT status FROM plan_files WHERE display_name = 'f.pdf'").fetchone()[0],
+        self.assertEqual(self.conn.execute("SELECT status FROM plan_files WHERE display_name = 'f.xlsx'").fetchone()[0],
                          "failed")
 
     def test_criterion_10_employee_and_boss_succeed_on_everything_but_restore(self):
@@ -165,7 +166,7 @@ class Roles(PlanPageCase):
         self.assertEqual(restored[0], "imported")
 
     def test_criterion_10_a_restore_by_an_employee_changes_nothing(self):
-        gone = self.imported(RULE_LINES[9], name="gone.pdf")
+        gone = self.imported(RULE_LINES[9], name="gone.xlsx")
         plan_store.withdraw(self.conn, gone, self.ids["employee"], T0)
         self.assertEqual(self.clients["employee"].post(f"/office/plans/{gone}/restore").status_code, 403)
         self.assertEqual(self.status(gone), "withdrawn")
@@ -175,12 +176,15 @@ class Roles(PlanPageCase):
         for method, url in (("get", "/office/plans"), ("post", "/office/plans/upload"), ("get", "/office/plans/1")):
             self.assertIn(getattr(anonymous, method)(url, follow_redirects=False).status_code, (303, 401), url)
 
-    def test_criterion_10_upload_refuses_a_non_pdf_a_wrong_name_and_a_file_one_byte_too_big(self):
-        valid = self.pdf(standard())
-        cases = [("not a pdf named .pdf", b"hello, not a pdf" + b" " * 50, "a.pdf", 422),
-                 ("a pdf named .bin", valid, "a.bin", 422), ("a pdf with no extension", valid, "a", 422),
-                 ("one byte over the cap", valid + b" " * (MAX_FILE_SIZE + 1 - len(valid)), "big.pdf", 413),
-                 ("empty", b"", "empty.pdf", 422)]
+    def test_criterion_10_upload_refuses_a_non_workbook_a_wrong_name_and_a_file_one_byte_too_big(self):
+        valid = self.book(standard())
+        pdf = b"%PDF-1.4 a plan from run A" + b" " * 50
+        cases = [("not a workbook named .xlsx", b"hello, not a workbook" + b" " * 50, "a.xlsx", 422),
+                 ("a pdf named .xlsx", pdf, "a.xlsx", 422), ("a pdf named .pdf", pdf, "a.pdf", 422),
+                 ("a workbook named .pdf", valid, "a.pdf", 422), ("a workbook named .bin", valid, "a.bin", 422),
+                 ("an old .xls", valid, "a.xls", 422), ("a workbook with no extension", valid, "a", 422),
+                 ("one byte over the cap", valid + b" " * (MAX_FILE_SIZE + 1 - len(valid)), "big.xlsx", 413),
+                 ("empty", b"", "empty.xlsx", 422)]
         for label, data, name, status in cases:
             with self.subTest(label):
                 res = self.upload("employee", data, name)
@@ -189,30 +193,38 @@ class Roles(PlanPageCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_files").fetchone()[0], 0)
         no_file = self.clients["employee"].post("/office/plans/upload", follow_redirects=False)
         self.assertEqual(no_file.status_code, 422)
-        self.assertIn("Chưa chọn tệp PDF.", no_file.text)
+        self.assertIn("Chưa chọn tệp Excel.", no_file.text)
+        self.assertIn("Tên tệp phải có đuôi .xlsx.", self.upload("employee", pdf, "a.pdf").text)
+        self.assertIn("không phải tệp Excel", self.upload("employee", pdf, "a.xlsx").text)
+
+    def test_criterion_10_the_list_asks_for_an_xlsx(self):
+        page = self.clients["employee"].get("/office/plans").text
+        self.assertIn("Tệp KHSX (.xlsx, tối đa 20 MB)", page)
+        self.assertIn('accept=".xlsx,', page)
+        self.assertNotIn(".pdf", page)
 
     def test_criterion_10_upload_accepts_exactly_the_cap_and_any_case_of_the_extension(self):
-        valid = self.pdf(standard())
+        valid = self.book(standard())
         exact = valid + b"\n" * (MAX_FILE_SIZE - len(valid))
         self.assertEqual(len(exact), MAX_FILE_SIZE)
-        self.assertEqual(self.upload("employee", exact, "EXACT.PDF").status_code, 303)
+        self.assertEqual(self.upload("employee", exact, "EXACT.XLSX").status_code, 303)
         stored = self.conn.execute("SELECT display_name, length(content), source, uploaded_by, status "
                                    "FROM plan_files").fetchone()
-        self.assertEqual(tuple(stored), ("EXACT.PDF", MAX_FILE_SIZE, "web", self.ids["employee"], "received"))
+        self.assertEqual(tuple(stored), ("EXACT.XLSX", MAX_FILE_SIZE, "web", self.ids["employee"], "received"))
 
     def test_criterion_10_the_uploaded_name_is_cleaned_and_never_a_path(self):
-        self.assertEqual(self.upload("employee", self.pdf(standard()), "C:\\Users\\x\\..\\KHSX 12.11.pdf").status_code, 303)
+        self.assertEqual(self.upload("employee", self.book(standard()), "C:\\Users\\x\\..\\KHSX 12.11.xlsx").status_code, 303)
         names = [r[0] for r in self.conn.execute("SELECT display_name FROM plan_files ORDER BY id")]
-        self.assertEqual(names, ["KHSX 12.11.pdf"])
-        self.assertEqual(plans_page._display_name("../../etc/pass\nwd.pdf"), "passwd.pdf")
-        self.assertEqual(plans_page._display_name("a/b\\c.pdf"), "c.pdf")
-        self.assertEqual(len(plans_page._display_name("x" * 500 + ".pdf")), 200)
-        self.assertEqual([p.name for p in self.root.iterdir() if p.suffix.lower() == ".pdf"], [])
+        self.assertEqual(names, ["KHSX 12.11.xlsx"])
+        self.assertEqual(plans_page._display_name("../../etc/pass\nwd.xlsx"), "passwd.xlsx")
+        self.assertEqual(plans_page._display_name("a/b\\c.xlsx"), "c.xlsx")
+        self.assertEqual(len(plans_page._display_name("x" * 500 + ".xlsx")), 200)
+        self.assertEqual([p.name for p in self.root.iterdir() if p.suffix.lower() == ".xlsx"], [])
 
 
 class UploadAndWorker(PlanPageCase):
     def test_criterion_5_upload_then_worker_loop_gives_one_row_lines_and_status_imported(self):
-        data = self.pdf(standard(), standard(numbers=OFF))
+        data = self.book(standard(), standard(numbers=OFF))
         res = self.upload("employee", data)
         self.assertEqual((res.status_code, res.headers["location"]), (303, "/office/plans?uploaded=1"))
         rows = self.conn.execute("SELECT id, status, source, uploaded_by FROM plan_files").fetchall()
@@ -224,11 +236,11 @@ class UploadAndWorker(PlanPageCase):
         self.assertEqual((self.status(1), self.conn.execute("SELECT COUNT(*) FROM plan_lines").fetchone()[0]),
                          ("imported", 2))
         listing = self.clients["employee"].get("/office/plans").text
-        for text in ("KHSX 12.11.pdf", "Đã nhập", "cần xem lại", "đã xử lý", "túi", "không nhận dạng", "bỏ qua"):
+        for text in ("KHSX 12.11.xlsx", "Đã nhập", "cần xem lại", "đã xử lý", "hàng bỏ qua"):
             self.assertIn(text, listing)
 
     def test_criterion_5_the_same_bytes_again_are_refused_with_the_link_whatever_the_status(self):
-        data = self.pdf(standard())
+        data = self.book(standard())
         self.upload("employee", data)
         for stage in ("received", "imported", "withdrawn"):
             if stage == "imported":
@@ -237,22 +249,22 @@ class UploadAndWorker(PlanPageCase):
             if stage == "withdrawn":
                 plan_store.withdraw(self.conn, 1, self.ids["employee"], T0)
             with self.subTest(stage):
-                res = self.upload("boss", data, "again.pdf")
+                res = self.upload("boss", data, "again.xlsx")
                 self.assertEqual(res.status_code, 409)
                 self.assertIn("Tệp này đã nhập trước đó", res.text)
                 self.assertIn('href="/office/plans/1"', res.text)
                 self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_files").fetchone()[0], 1)
 
-    def test_criterion_5_a_corrupt_pdf_ends_failed_with_its_error_and_no_lines_and_retry_puts_it_back(self):
-        self.assertEqual(self.upload("employee", b"%PDF-1.4\nthis is not a pdf at all", "broken.pdf").status_code, 303)
-        with mock.patch("sys.stdout", new=io.StringIO()), self.assertLogs("pypdf", level="WARNING"):
+    def test_criterion_5_a_corrupt_workbook_ends_failed_with_its_error_and_no_lines_and_retry_puts_it_back(self):
+        self.assertEqual(self.upload("employee", NOT_A_WORKBOOK, "broken.xlsx").status_code, 303)
+        with mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         row = self.conn.execute("SELECT status, error FROM plan_files").fetchone()
         self.assertEqual(row["status"], "failed")
         self.assertTrue(row["error"])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_lines").fetchone()[0], 0)
         detail = self.clients["employee"].get("/office/plans/1").text
-        self.assertIn("Không đọc được tệp PDF", detail)
+        self.assertIn("Không đọc được tệp Excel", detail)
         self.assertIn("Thử lại", detail)
         self.assertIn("Thử lại", self.clients["employee"].get("/office/plans").text)
         res = self.clients["employee"].post("/office/plans/1/retry", follow_redirects=False)
@@ -261,39 +273,40 @@ class UploadAndWorker(PlanPageCase):
         self.assertIsNone(self.conn.execute("SELECT error FROM plan_files").fetchone()[0])
 
     def test_criterion_5_after_retry_the_next_loop_imports_it(self):
-        self.upload("employee", self.pdf(standard(), standard()))
-        real = plan_store.plan_import.parse_pdf
-        with mock.patch.object(plan_store.plan_import, "parse_pdf", side_effect=OSError("disk read error")), \
+        self.upload("employee", self.book(standard(), standard()))
+        real = plan_store.plan_import.parse_workbook
+        with mock.patch.object(plan_store.plan_import, "parse_workbook", side_effect=OSError("disk read error")), \
                 mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         self.assertEqual(self.status(1), "failed")
         self.assertEqual(self.conn.execute("SELECT error FROM plan_files").fetchone()[0], "OSError: disk read error")
         self.clients["employee"].post("/office/plans/1/retry")
         self.assertEqual(self.status(1), "received")
-        with mock.patch.object(plan_store.plan_import, "parse_pdf", real), mock.patch("sys.stdout", new=io.StringIO()):
+        with mock.patch.object(plan_store.plan_import, "parse_workbook", real), mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         self.assertEqual((self.status(1), self.conn.execute("SELECT COUNT(*) FROM plan_lines").fetchone()[0]),
                          ("imported", 2))
 
     def test_the_list_shows_newest_received_first_with_who_and_the_plan_time_source(self):
-        first = self.imported(standard(), name="KHSX 01.12.pdf")
-        second = self.imported(standard(), role="boss", name="KHSX 02.12.pdf")
+        first = self.imported(standard(), name="KHSX 01.12.xlsx", saved=vn("01/12/2026 08:00"))
+        second = self.imported(standard(), role="boss", name="KHSX 02.12.xlsx")
         page = self.clients["employee"].get("/office/plans").text
-        self.assertLess(page.index("KHSX 02.12.pdf"), page.index("KHSX 01.12.pdf"))
+        self.assertLess(page.index("KHSX 02.12.xlsx"), page.index("KHSX 01.12.xlsx"))
         self.assertIn("Tải lên từ web", page)
-        self.assertIn("theo ngày trong tên tệp", page)
+        self.assertIn("giờ lưu trong tệp", page)
+        self.assertIn("theo giờ nhận", page)
         self.assertIn("· boss", page)
         self.assertIn(f'href="/office/plans/{first}"', page)
         self.assertIn(f'href="/office/plans/{second}"', page)
 
     def test_a_file_name_with_markup_is_shown_escaped(self):
-        self.upload("employee", self.pdf(standard(customer="<b>ACME</b>")), "<i onmouseover=alert(1)>.pdf")
+        self.upload("employee", self.book(standard(customer="<b>ACME</b>")), "<i onmouseover=alert(1)>.xlsx")
         with mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         for url in ("/office/plans", "/office/plans/1"):
             page = self.clients["employee"].get(url).text
             self.assertNotIn("<i onmouseover", page)
-            self.assertIn("&lt;i onmouseover=alert(1)&gt;.pdf", page)
+            self.assertIn("&lt;i onmouseover=alert(1)&gt;.xlsx", page)
         self.assertIn("&lt;b&gt;ACME&lt;/b&gt;", self.clients["employee"].get("/office/plans/1").text)
 
     def test_an_unknown_import_or_line_is_404(self):
@@ -302,7 +315,7 @@ class UploadAndWorker(PlanPageCase):
         self.assertEqual(client.post("/office/plans/99/withdraw").status_code, 404)
         file_id = self.imported(RULE_LINES[9])
         self.assertEqual(client.post(f"/office/plans/{file_id}/lines/999/keep", data={"version": 1}).status_code, 404)
-        other = self.imported(RULE_LINES[9], name="other.pdf")
+        other = self.imported(RULE_LINES[9], name="other.xlsx")
         wrong_file = self.line(other)
         self.assertEqual(client.post(f"/office/plans/{file_id}/lines/{wrong_file['id']}/keep",
                                      data={"version": 1}).status_code, 404)
@@ -372,23 +385,23 @@ class KeepAndCorrect(PlanPageCase):
         page = self.clients["employee2"].get(f"/office/plans/{file_id}").text
         self.assertRegex(page, r'name="version" value="2"')
 
-    def test_criterion_11_keep_is_allowed_for_rules_6_to_9_and_refused_for_2_3_and_4(self):
+    def test_criterion_11_keep_is_allowed_for_rules_6_to_9_and_refused_for_2_and_4(self):
         file_id = self.imported(*RULE_LINES.values())
         rules = {l["check_rule"]: l for l in self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ?", (file_id,))}
-        self.assertEqual(sorted(rules), [2, 3, 4, 6, 7, 8, 9])
+        self.assertEqual(sorted(rules), [2, 4, 6, 7, 8, 9])
         for rule in (6, 7, 8, 9):
             with self.subTest(rule):
                 self.assertEqual(self.keep("employee", file_id, rules[rule]).status_code, 303)
                 self.assertEqual(self.target(rules[rule]["id"]), rules[rule]["kl"])
         before = len(self.edits())
-        for rule in (2, 3, 4):
+        for rule in (2, 4):
             with self.subTest(rule):
                 res = self.keep("employee", file_id, rules[rule])
                 self.assertEqual(res.status_code, 422)
                 self.assertIn("chưa đọc rõ", res.text)
                 self.assertIsNone(self.target(rules[rule]["id"]))
         self.assertEqual(len(self.edits()), before)
-        for rule in (2, 3, 4):  # a correction is allowed for every ask rule
+        for rule in (2, 4):  # a correction is allowed for every ask rule
             with self.subTest(f"correct {rule}"):
                 self.assertEqual(self.correct("employee", file_id, rules[rule], "48,8").status_code, 303)
                 self.assertEqual(self.target(rules[rule]["id"]), 48.8)
@@ -410,13 +423,12 @@ class KeepAndCorrect(PlanPageCase):
         self.assertEqual(self.correct("employee", file_id, second, "0,01").status_code, 303)
         self.assertEqual((self.target(first["id"]), self.target(second["id"])), (10000.0, 0.01))
 
-    def test_criterion_11_a_line_that_is_ok_or_not_checked_cannot_be_edited(self):
-        file_id = self.imported(standard(numbers=GOOD), "T2   Túi lớn 90 cm")
-        for position in (1, 2):
-            line = self.line(file_id, position)
-            for res in (self.keep("employee", file_id, line), self.correct("employee", file_id, line, "50")):
-                self.assertEqual(res.status_code, 422)
-                self.assertIn("không cần xem lại", res.text)
+    def test_criterion_11_a_line_that_is_ok_cannot_be_edited(self):
+        file_id = self.imported(standard(numbers=GOOD), ["Tổng cộng"])
+        line = self.line(file_id)
+        for res in (self.keep("employee", file_id, line), self.correct("employee", file_id, line, "50")):
+            self.assertEqual(res.status_code, 422)
+            self.assertIn("không cần xem lại", res.text)
         self.assertEqual(self.edits(), [])
         self.assertEqual(self.target(self.line(file_id)["id"]), 49.7)  # ok: the printed value is the target
 
@@ -430,24 +442,24 @@ class KeepAndCorrect(PlanPageCase):
 
 
 class Pages(PlanPageCase):
-    def test_the_detail_page_lists_open_lines_first_then_handled_then_all_lines_with_pages(self):
+    def test_the_detail_page_lists_open_lines_first_then_handled_then_all_lines_with_sheet_and_row(self):
         file_id = self.imported(
             standard(customer="OKCO", numbers=GOOD), RULE_LINES[9], standard(customer="ASKME", numbers=OFF),
-            RULE_LINES[6], "T2   Túi lớn 90 cm", standard(customer="KEEPME", numbers=OFF),
-            standard(customer="FIXME", numbers=OFF), standard(customer="OFFTOTAL", numbers=(*GOOD[:7], "9999")))
+            RULE_LINES[6], ["Tổng cộng"], standard(customer="KEEPME", numbers=OFF),
+            standard(customer="FIXME", numbers=OFF), standard(customer="OFFTOTAL", numbers=numbers(total_kl=9999)))
         by_customer = {l["customer"]: l for l in self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ?", (file_id,))}
         self.keep("employee", file_id, by_customer["KEEPME"])
         self.correct("boss", file_id, by_customer["FIXME"], "48,8")
         page = self.clients["employee"].get(f"/office/plans/{file_id}").text
-        for earlier, later in (("Cần xem lại (3)", "Đã xử lý (2)"), ("Đã xử lý (2)", "Tất cả dòng (8)")):
+        for earlier, later in (("Cần xem lại (3)", "Đã xử lý (2)"), ("Đã xử lý (2)", "Tất cả dòng (7)")):
             self.assertLess(page.index(earlier), page.index(later))
         open_part = page[page.index("Cần xem lại (3)"):page.index("Đã xử lý (2)")]
         handled_part = page[page.index("Đã xử lý (2)"):page.index("Tất cả dòng")]
         self.assertIn("ASKME", open_part)
         self.assertNotIn("KEEPME", open_part)
-        self.assertIn("in 60,0 kg, công thức ra 48,8 kg", open_part)
+        self.assertIn("in 60 kg, công thức ra 48,8 kg", open_part)
         self.assertIn("gấp đôi công thức, màng ống hoặc 2 lớp?", open_part)
-        self.assertIn('Công thức: <span class="num">48,8 kg', open_part)
+        self.assertIn('Công thức ra: <span class="num">48,8 kg', open_part)
         self.assertIn("Giữ số in", open_part)
         self.assertIn("Lưu số sửa", open_part)
         self.assertIn("Đã giữ", handled_part)
@@ -457,20 +469,41 @@ class Pages(PlanPageCase):
         self.assertEqual(page.count("Tổng KL lệch"), 1)  # in the all-lines table only: that line is ok, so not open
         all_part = page[page.index("Tất cả dòng"):]
         self.assertIn("OFFTOTAL", all_part)
-        self.assertIn("1.1", all_part)  # page.position
-        self.assertIn("túi", all_part)
+        self.assertIn("KHSX 12.26 · 12", all_part)  # sheet · row
+        self.assertIn("KHSX 12.26 · dòng 13", open_part)
         self.assertEqual(self.clients["employee"].get(f"/office/plans/{file_id}?done=keep").text.count("Đã giữ số in."), 1)
 
+    def test_the_detail_shows_the_kl_formula_in_small_text_or_gõ_tay_when_typed(self):
+        file_id = self.imported(standard(customer="FORMULA", numbers=OFF_FORMULA), standard(customer="TYPED", numbers=OFF),
+                                standard(customer="NOTCALC", numbers=numbers(kl=Formula("=SUM(G-1)*H*0.92*J*0.000001"))),
+                                song_sao_lines=[song_sao(customer="SONG")])
+        page = self.clients["employee"].get(f"/office/plans/{file_id}").text
+        open_part = page[page.index("Cần xem lại"):page.index("Tất cả dòng")]
+        formula = open_part[open_part.index("FORMULA"):open_part.index("TYPED")]
+        typed = open_part[open_part.index("TYPED"):open_part.index("NOTCALC")]
+        notcalc = open_part[open_part.index("NOTCALC"):]
+        self.assertIn('công thức trong tệp: <code class="num">=SUM(G-1)*H*0.92*J*0.000001</code>', formula)
+        self.assertNotIn("gõ tay", formula)
+        self.assertIn("gõ tay", typed)
+        self.assertNotIn("công thức trong tệp", typed)
+        self.assertIn("tệp chưa được Excel tính lại", notcalc)
+        self.assertIn("công thức trong tệp", notcalc)
+        all_part = page[page.index("Tất cả dòng"):]
+        self.assertIn("khsx song sao · 12", all_part)
+        self.assertEqual(all_part.count("gõ tay"), 1)  # the table marks only a typed weight, the formula is the norm
+        self.assertNotIn("công thức trong tệp", all_part)
+        self.assertNotIn("Trang ", open_part)
+
     def test_the_detail_page_shows_the_reason_for_an_unreadable_line_and_only_the_correct_form(self):
-        file_id = self.imported(RULE_LINES[2], RULE_LINES[3])
+        file_id = self.imported(RULE_LINES[2], standard(numbers=numbers(kl=Formula("=1"))))
         page = self.clients["employee"].get(f"/office/plans/{file_id}").text
         self.assertIn("không đọc đủ cột", page)
-        self.assertIn("dày ghi nhiều số", page)
+        self.assertIn("tệp chưa được Excel tính lại", page)
         self.assertNotIn("Giữ số in", page)
         self.assertEqual(page.count("Lưu số sửa"), 2)
 
     def test_criterion_14_data_a_withdrawn_import_is_greyed_with_khôi_phục_for_admin_only(self):
-        file_id = self.imported(RULE_LINES[9], name="withdrawn.pdf")
+        file_id = self.imported(RULE_LINES[9], name="withdrawn.xlsx")
         self.assertEqual(self.clients["employee"].post(f"/office/plans/{file_id}/withdraw", follow_redirects=False)
                          .headers["location"], f"/office/plans/{file_id}")
         self.assertEqual(self.status(file_id), "withdrawn")
@@ -485,7 +518,7 @@ class Pages(PlanPageCase):
         self.assertIn("Khôi phục", admin)
         for page in (employee, admin):
             self.assertNotIn("Giữ số in", page)  # a withdrawn import's lines are read-only
-            self.assertIn("in 60,0 kg", page)  # but stay visible
+            self.assertIn("in 60 kg", page)  # but stay visible
         listing = self.clients["admin"].get("/office/plans").text
         self.assertIn("plan-row--withdrawn", listing)
         self.assertIn("Khôi phục", listing)
@@ -495,12 +528,12 @@ class Pages(PlanPageCase):
         self.assertIn("Giữ số in", self.clients["employee"].get(f"/office/plans/{file_id}").text)
 
     def test_f06_a_failed_import_shows_a_vietnamese_message_on_the_list_and_the_detail_and_the_raw_error_stays_in_the_database(self):
-        self.upload("employee", b"%PDF-1.4\nthis is not a pdf at all", "broken.pdf")
-        with mock.patch("sys.stdout", new=io.StringIO()), self.assertLogs("pypdf", level="WARNING"):
+        self.upload("employee", NOT_A_WORKBOOK, "broken.xlsx")
+        with mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         raw = self.conn.execute("SELECT error FROM plan_files").fetchone()[0]
-        self.assertRegex(raw, r"^\w+Error: ")
-        message = "Không đọc được tệp PDF (tệp hỏng hoặc không phải KHSX)"
+        self.assertRegex(raw, r"^\w+: ")
+        message = "Không đọc được tệp Excel (tệp hỏng hoặc không phải KHSX)"
         for url in ("/office/plans", "/office/plans/1"):
             with self.subTest(url):
                 page = self.clients["employee"].get(url).text
@@ -510,6 +543,19 @@ class Pages(PlanPageCase):
                 self.assertNotIn(raw.split(":")[0], page)
         self.clients["employee"].post("/office/plans/1/retry")
         self.assertNotIn(message, self.clients["employee"].get("/office/plans/1").text)
+
+    def test_a_workbook_the_reader_refuses_shows_its_own_reason_to_the_office(self):
+        for name, data, reason in (("nomonth.xlsx", workbook({"Ghi chú": {1: ["x"]}}), "Không tìm thấy trang KHSX tháng"),):
+            with self.subTest(name):
+                self.upload("employee", data, name)
+                with mock.patch("sys.stdout", new=io.StringIO()):
+                    self.loop.step()
+                file_id = self.conn.execute("SELECT MAX(id) FROM plan_files").fetchone()[0]
+                for url in ("/office/plans", f"/office/plans/{file_id}"):
+                    page = self.clients["employee"].get(url).text
+                    self.assertIn(reason, page)
+                    self.assertNotIn("PlanImportError", page)
+                    self.assertNotIn("Không đọc được tệp Excel", page)
 
     def test_f08_a_withdrawn_import_refuses_keep_and_correct_even_from_a_form_loaded_before_the_withdrawal(self):
         file_id = self.imported(RULE_LINES[9])
@@ -546,7 +592,7 @@ class Pages(PlanPageCase):
         uploader = create_user(self.conn, "ghost1", hash_password("pass"), role="employee", active=1)
         editor = create_user(self.conn, "ghost2", hash_password("pass"), role="employee", active=1)
         idle = create_user(self.conn, "ghost3", hash_password("pass"), role="employee", active=1)
-        file_id = plan_store.store_file(self.conn, self.pdf(RULE_LINES[9]), "a.pdf", "web", uploader, T0)[0]
+        file_id = plan_store.store_file(self.conn, self.book(RULE_LINES[9]), "a.xlsx", "web", uploader, T0)[0]
         plan_store.import_next(self.conn)
         line = self.line(file_id)
         plan_targets.keep_printed(self.conn, line["id"], line["version"], editor, T0)
@@ -570,18 +616,18 @@ class Pages(PlanPageCase):
 class EndToEnd(PlanPageCase):
     def test_slice_3_an_office_account_uploads_the_worker_imports_and_the_page_clears_what_needs_a_look(self):
         employee, boss, admin = (self.clients[r] for r in ("employee", "boss", "admin"))
-        data = self.pdf(standard(customer="OKCO", numbers=GOOD), standard(customer="ASKME", numbers=OFF),
-                        standard(customer="FIXME", numbers=OFF), RULE_LINES[2], "T2   Túi lớn 90 cm")
-        self.assertEqual(self.upload("employee", data, "KHSX 11.12.pdf").status_code, 303)
+        data = self.book(standard(customer="OKCO", numbers=GOOD), standard(customer="ASKME", numbers=OFF),
+                         standard(customer="FIXME", numbers=OFF), RULE_LINES[2], ["Tổng cộng"])
+        self.assertEqual(self.upload("employee", data, "KHSX 11.12.xlsx").status_code, 303)
         self.assertIn("Đã nhận", employee.get("/office/plans").text)
         with mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         listing = employee.get("/office/plans").text
-        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"5 dòng ok 1 cần xem lại 3 đã xử lý 0 túi 1")
+        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng ok 1 cần xem lại 3 đã xử lý 0 hàng bỏ qua 1")
         detail_url = "/office/plans/1"
         page = employee.get(detail_url).text
         self.assertIn("ASKME", page[page.index("Cần xem lại (3)"):])
-        self.assertIn("in 60,0 kg, công thức ra 48,8 kg", page)
+        self.assertIn("in 60 kg, công thức ra 48,8 kg", page)
         ask, fix, short = (self.conn.execute("SELECT * FROM plan_lines WHERE customer = ?", (c,)).fetchone()
                            for c in ("ASKME", "FIXME", "ACME"))
         self.assertEqual(self.keep("employee", 1, ask).status_code, 303)

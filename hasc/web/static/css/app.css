@@ -1706,6 +1706,17 @@ input.file-input::file-selector-button:hover { border-color: var(--color-action)
   white-space: nowrap;
 }
 
+.plan-all .plan-formula {
+  white-space: normal;
+}
+
+.plan-formula {
+  display: block;
+  max-width: 22rem;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
 /* Phones: one card per import instead of a table the status and buttons scroll out of. */
 @media (max-width: 600px) {
   .plan-table thead {

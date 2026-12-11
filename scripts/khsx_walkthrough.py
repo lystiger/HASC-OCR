@@ -1,4 +1,4 @@
-"""Build made-up KHSX data and take the Kế hoạch screenshots (decision 013 run A, criterion 14).
+"""Build made-up KHSX data and take the Kế hoạch screenshots (decision 013 run A2, criterion 14).
 
     PYTHONPATH=. python scripts/khsx_walkthrough.py [--out evidence/khsx-import] [--port 8765]
 
@@ -19,19 +19,21 @@ from pathlib import Path
 from hasc import plan_store, plan_targets
 from hasc.db import create_user, get_connection
 from hasc.web.security import hash_password
-from tests.plan_kit import STANDARD_HEADER, pdf_pages, standard
+from tests.plan_kit import KL_FORMULA, Formula, plan_xlsx, song_sao, standard
 
 UTC = timezone.utc
 CUSTOMERS = ("Công ty Nhựa Đông Á", "Bao bì An Phát", "Màng Bình Minh", "Vạn Thành", "Sao Mai Plastic", "Hoàng Gia")
 
 
-def numbers(thickness, width, metres, rolls=10, kl=None, total_kl=None, total_metres=None):
+def numbers(thickness, width, metres, rolls=10, kl=None, total_kl=None, total_metres=None, typed=False):
+    """The eight numbers of a line as the workbook holds them: metres and KL/cuộn are formulas with their saved values,
+    unless `typed` (or a given `kl`) means somebody typed the weight."""
     formula = (thickness - 1) * width * 0.92 * metres * 1e-6
+    typed = typed or kl is not None
     kl = round(formula, 1) if kl is None else kl
     total_metres = rolls * (metres - 10) if total_metres is None else total_metres
-    text = lambda v: f"{v:g}".replace(".", ",")
-    return (text(thickness), text(width), "1", text(metres), text(rolls), text(total_metres), text(kl),
-            text(kl * rolls if total_kl is None else total_kl))
+    return (thickness, width, 1, Formula("=(L/K)+10", metres), rolls, total_metres,
+            kl if typed else Formula(KL_FORMULA, kl), kl * rolls if total_kl is None else total_kl)
 
 
 def big_plan():
@@ -47,13 +49,13 @@ def big_plan():
         standard(machine="T3", customer=CUSTOMERS[4], numbers=numbers(20, 600, 1000, kl=13.5), note="13,5 kg/cuộn"),
         standard(machine="T1", customer=CUSTOMERS[5], numbers=numbers(45, 1200, 1005, total_metres=9000)),
         standard(machine="T6", customer=CUSTOMERS[0], numbers=numbers(400, 1200, 1005)),
-        standard(machine="T1", customer=CUSTOMERS[1], numbers=("13", "14", "15", "1200", "1", "1005", "10", "10000", "49,7", "497")),
-        standard(machine="T3", customer=CUSTOMERS[2], numbers=("45", "1200", "1", "1005", "10", "10000", "497")),
+        standard(machine="T1", customer=CUSTOMERS[1], numbers=numbers(45, 1200, 1005)[:6] + (Formula(KL_FORMULA), 497)),
+        standard(machine="T3", customer=CUSTOMERS[2], numbers=(*numbers(45, 1200, 1005)[:1], None, *numbers(45, 1200, 1005)[2:])),
         standard(machine="T6", customer=CUSTOMERS[3], numbers=numbers(45, 1000, 1005, total_kl=9999)),
         standard(machine="T1", customer=CUSTOMERS[4], numbers=numbers(40, 900, 950, total_kl=3000)),
-        "T2   Túi lớn. Số 2 90,0 cm 45 mic x 60,0 cm x 85,0 cm x 15 cm", "T3   Túi nhỏ 20 cm x 30 cm", "T9",
+        ["Tổng cộng"], ["Ghi chú: hết tháng"],
     ]
-    return [["Ngay cap nhat: 11/12/2026 10:30", STANDARD_HEADER, *lines[:20]], lines[20:]]
+    return lines
 
 
 def build(root):
@@ -61,12 +63,16 @@ def build(root):
     users = {name: create_user(conn, name, hash_password("walkthrough"), role=role, active=1)
              for name, role in (("lan", "employee"), ("minh", "admin"))}
     now = datetime(2026, 12, 11, 4, 0, tzinfo=UTC)
-    first, _ = plan_store.store_file(conn, pdf_pages(big_plan()), "KHSX 12.11.pdf", "web", users["lan"], now)
-    second, _ = plan_store.store_file(conn, pdf_pages([["Ngay cap nhat: 27/10/2026 08:00", STANDARD_HEADER,
-                                                         standard(), standard(numbers=numbers(45, 1200, 1005, kl=60.0))]]),
-                                      "KHSX 27.10.pdf", "folder", None, now - timedelta(days=45))
-    plan_store.store_file(conn, b"%PDF-1.4\nnot a plan", "loi.pdf", "web", users["lan"], now + timedelta(minutes=5))
-    plan_store.store_file(conn, pdf_pages([[STANDARD_HEADER, standard(customer="Chờ nhập")]]), "KHSX 13.12.pdf", "folder",
+    saved = datetime(2026, 12, 11, 3, 30, tzinfo=UTC)
+    song = [song_sao(machine="T6", customer=CUSTOMERS[1]), song_sao(machine="T6", customer=None),
+            song_sao(machine="T6", customer=CUSTOMERS[2], numbers=(30, 1000, 1, 1000, 2, 40.0, 80.0))]
+    first, _ = plan_store.store_file(conn, plan_xlsx(*big_plan(), song_sao_lines=song, saved=saved, tag="big"),
+                                     "KHSX  20.07.xlsx", "web", users["lan"], now)
+    second, _ = plan_store.store_file(conn, plan_xlsx(standard(), standard(numbers=numbers(45, 1200, 1005, kl=60.0)),
+                                                      saved=saved - timedelta(days=45), tag="old"),
+                                      "KHSX 27.10.xlsx", "folder", None, now - timedelta(days=45))
+    plan_store.store_file(conn, b"PK\x03\x04 not a workbook", "loi.xlsx", "web", users["lan"], now + timedelta(minutes=5))
+    plan_store.store_file(conn, plan_xlsx(standard(customer="Chờ nhập"), tag="wait"), "KHSX 13.12.xlsx", "folder",
                           None, now + timedelta(minutes=9))
     for _ in range(3):  # the oldest three: the big plan, the old plan and the broken file; the fourth stays received
         plan_store.import_next(conn)
