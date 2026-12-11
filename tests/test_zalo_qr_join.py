@@ -423,7 +423,7 @@ class TestMigration010(unittest.TestCase):
         self.assertNotIn("zalo_senders", tables)
 
         self.assertEqual(migrate(self.conn), ["010_zalo_senders.sql", "011_ai_calls.sql", "012_watchdog.sql",
-                                                "013_bot_replies.sql"])
+                                                "013_bot_replies.sql", "014_plan_import.sql"])
         after = [tuple(r) for r in self.conn.execute("SELECT id, message_id, status FROM zalo_inbox")]
         self.assertEqual(after, before)
         self.conn.execute("""

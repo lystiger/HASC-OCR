@@ -1,0 +1,636 @@
+"""KHSX import, slice 2 (spec r3 R1-R5, R9; criteria 6-9, 12, 13): store, import, back-fill and the current line.
+
+Plans are made up and built in code. A file-backed database, a fake clock, a reader that fails on any use: no network
+and no paid call.
+"""
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+from hasc import plan_store, plan_targets
+from hasc.db import create_photo, create_read_job, create_sheet, create_user, get_connection
+from hasc.plan_targets import Conflict, CurrentLine, current_plan_line
+from hasc.plans import load_plans, machine_for
+from hasc.web.security import hash_password
+from hasc.worker import config
+from hasc.worker.__main__ import Loop, main
+from tests.plan_kit import STANDARD_HEADER, pdf_pages, standard
+
+UTC = timezone.utc
+T0 = datetime(2026, 12, 11, 3, 0, tzinfo=UTC)
+GOOD = ("45", "1200", "1", "1005", "10", "10000", "49,7", "497")  # fits the formula family
+OFF = ("45", "1200", "1", "1005", "10", "10000", "60,0", "600")  # 60 kg against a formula of 48.8: rule 9
+
+
+def plan_pdf(*lines, updated=None, tag="a"):
+    """A one-page plan. `tag` makes the bytes differ, as two plans do."""
+    head = [f"Ngay cap nhat: {updated}"] if updated else []
+    return pdf_pages([[*head, STANDARD_HEADER, f"Trang {tag}", *lines]])
+
+
+def jpeg():
+    out = io.BytesIO()
+    Image.new("RGB", (40, 20), "white").save(out, "JPEG")
+    return out.getvalue()
+
+
+class PlanDb(unittest.TestCase):
+    """A file-backed database, one office user, and helpers to add and import plans."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db_path = self.root / "hasc.db"
+        self.conn = get_connection(self.db_path)
+        self.addCleanup(self.conn.close)
+        self.user_id = create_user(self.conn, "office", hash_password("pass"), role="employee", active=1)
+        self.counter = 0
+
+    def second_connection(self):
+        conn = get_connection(self.db_path, auto_migrate=False)
+        self.addCleanup(conn.close)
+        return conn
+
+    def add(self, content, name="KHSX.pdf", source="web", now=T0):
+        return plan_store.store_file(self.conn, content, name, source, self.user_id if source == "web" else None, now)[0]
+
+    def import_plan(self, *lines, name="KHSX.pdf", updated=None, now=T0):
+        """Store a plan and import it; returns the file id."""
+        self.counter += 1
+        file_id = self.add(plan_pdf(*lines, updated=updated, tag=str(self.counter)), name=name, now=now)
+        self.assertTrue(plan_store.import_next(self.conn))
+        return file_id
+
+    def status(self, file_id):
+        return self.conn.execute("SELECT status FROM plan_files WHERE id = ?", (file_id,)).fetchone()[0]
+
+    def line_count(self, file_id=None):
+        sql, args = ("SELECT COUNT(*) FROM plan_lines WHERE file_id = ?", (file_id,)) if file_id else \
+            ("SELECT COUNT(*) FROM plan_lines", ())
+        return self.conn.execute(sql, args).fetchone()[0]
+
+    def queue_reads(self, count):
+        ids = []
+        for n in range(count):
+            sheet = create_sheet(self.conn, form="BMMT01-2022/HASC", machine="T6", production_date="2026-12-10",
+                                 shift=1, page_no=n + 1)
+            path = self.root / f"photo{n}.jpg"
+            path.write_bytes(jpeg())
+            photo = create_photo(self.conn, sheet_id=sheet, path=str(path), sha256=f"photo{n}", uploaded_by=None)
+            ids.append(create_read_job(self.conn, photo_id=photo))
+        return ids
+
+
+class Recorder:
+    """A reader that notes what it was asked, and the plan statuses at that moment."""
+
+    def __init__(self, conn, events):
+        self.conn, self.events = conn, events
+        self.cloud = self
+
+    def turn(self, image):
+        self.events.append("turn")
+        return 0, {"cost": 0.0, "prompt_tokens": 0, "completion_tokens": 0}
+
+    def read(self, path):
+        statuses = [r[0] for r in self.conn.execute("SELECT status FROM plan_files ORDER BY id")]
+        self.events.append(("read", tuple(statuses)))
+        return {"layout": "form_a", "page": {}, "rows": [], "reader_name": "fake"}
+
+
+class NoReader:
+    """Any use of the reader is a failure: the plan import must make no AI call."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"the import used the reader: {name}")
+
+
+class Import(PlanDb):
+    def test_a_received_file_becomes_lines_with_counts_and_a_plan_time(self):
+        file_id = self.import_plan(standard(), standard(numbers=OFF), "T2   Túi lớn 90 cm", "T9",
+                                   updated="11/12/2026 10:30")
+        row = self.conn.execute("SELECT * FROM plan_files WHERE id = ?", (file_id,)).fetchone()
+        self.assertEqual((row["status"], row["pages"], row["lines_standard"], row["lines_bag"], row["lines_unparsed"]),
+                         ("imported", 1, 2, 1, 1))
+        self.assertEqual((row["lines_ok"], row["lines_ask"], row["lines_none"], row["lines_skipped"]), (1, 1, 2, 3))
+        self.assertEqual((row["plan_time"], row["plan_time_source"]), ("2026-12-11T03:30:00+00:00", "header"))
+        self.assertGreaterEqual(row["import_seconds"], 0)
+        lines = self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ? ORDER BY page, position",
+                                  (file_id,)).fetchall()
+        self.assertEqual([(l["layout"], l["check_status"], l["check_rule"]) for l in lines],
+                         [("standard", "ok", 5), ("standard", "ask", 9), ("bag", "none", 1), ("unparsed", "none", 1)])
+        self.assertEqual((lines[0]["thickness"], lines[0]["thickness_text"], lines[0]["kl"], lines[0]["kl_text"]),
+                         (45, "45", 49.7, "49,7"))
+        self.assertEqual((lines[0]["customer"], lines[0]["customer_key"], lines[0]["version"]), ("ACME", "acme", 1))
+        self.assertEqual(lines[1]["check_reason"], "in 60,0 kg, công thức ra 48,8 kg")
+
+    def test_the_display_name_is_shown_only_never_a_layout_or_a_path(self):
+        data = plan_pdf(standard(), tag="x")
+        for name in ("KHSX SONG SAO 27.10.pdf", "../../etc/passwd.pdf", "a.pdf"):
+            self.add(data + b" " * len(name), name=name)
+        self.assertEqual(plan_store.import_next(self.conn), True)
+        first = self.conn.execute("SELECT * FROM plan_files ORDER BY id").fetchone()
+        self.assertEqual(self.conn.execute("SELECT layout FROM plan_lines WHERE file_id = ?", (first["id"],)).fetchone()[0],
+                         "standard")
+        self.assertEqual(sorted(p.name for p in self.root.iterdir() if p.suffix.lower() == ".pdf"), [])
+
+    def test_the_same_bytes_are_stored_once_whatever_the_source_and_name(self):
+        data = plan_pdf(standard())
+        first, created = plan_store.store_file(self.conn, data, "a.pdf", "web", self.user_id, T0)
+        again, created_again = plan_store.store_file(self.conn, data, "other.pdf", "folder", None, T0)
+        self.assertEqual((again, created, created_again), (first, True, False))
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_files").fetchone()[0], 1)
+
+    def test_a_corrupt_pdf_fails_with_its_error_and_no_lines_and_retry_puts_it_back(self):
+        file_id = self.add(b"%PDF-1.4 not really a pdf")
+        with self.assertLogs("pypdf", level="WARNING"):
+            self.assertTrue(plan_store.import_next(self.conn))
+        row = self.conn.execute("SELECT status, error FROM plan_files WHERE id = ?", (file_id,)).fetchone()
+        self.assertEqual(row["status"], "failed")
+        self.assertTrue(row["error"])
+        self.assertEqual(self.line_count(), 0)
+        self.assertTrue(plan_store.retry(self.conn, file_id))
+        self.assertEqual(self.status(file_id), "received")
+        self.assertFalse(plan_store.retry(self.conn, file_id))  # only a failed import can be retried
+
+    def test_nothing_to_import_returns_false(self):
+        self.assertFalse(plan_store.import_next(self.conn))
+
+    def test_at_most_one_file_is_imported_per_call_oldest_first(self):
+        first = self.add(plan_pdf(standard(), tag="1"))
+        second = self.add(plan_pdf(standard(), tag="2"))
+        plan_store.import_next(self.conn)
+        self.assertEqual((self.status(first), self.status(second)), ("imported", "received"))
+
+    def test_withdrawn_and_failed_files_are_not_claimed(self):
+        withdrawn = self.add(plan_pdf(standard(), tag="1"))
+        plan_store.withdraw(self.conn, withdrawn, self.user_id, T0)
+        self.assertFalse(plan_store.import_next(self.conn))
+        self.assertEqual(self.status(withdrawn), "withdrawn")
+
+    def test_the_customer_key_follows_the_known_names_file_at_import(self):
+        names = self.root / "names.json"
+        names.write_text(json.dumps({"customers": {"VinFast": ["VINFAST", "Vin Fast"]}, "products": {}}),
+                         encoding="utf-8")
+        self.add(plan_pdf(standard(customer="Vin Fast"), standard(customer="VINFAST"), tag="n"))
+        with mock.patch.dict(os.environ, {"HASC_KNOWN_NAMES": str(names)}):
+            plan_store.import_next(self.conn)
+        keys = [r[0] for r in self.conn.execute("SELECT customer_key FROM plan_lines ORDER BY position")]
+        self.assertEqual(keys, ["vinfast", "vinfast"])
+
+
+class CrashSafety(PlanDb):
+    def test_criterion_6_an_exception_after_half_the_lines_leaves_no_lines_and_status_failed(self):
+        file_id = self.add(plan_pdf(*[standard() for _ in range(6)]))
+        real, calls = plan_store._insert_line, []
+
+        def breaks_on_the_fourth(*args):
+            calls.append(1)
+            if len(calls) == 4:
+                raise RuntimeError("disk trouble")
+            return real(*args)
+
+        with mock.patch.object(plan_store, "_insert_line", breaks_on_the_fourth):
+            plan_store.import_next(self.conn)
+        row = self.conn.execute("SELECT status, error FROM plan_files WHERE id = ?", (file_id,)).fetchone()
+        self.assertEqual((len(calls), self.line_count(), row["status"]), (4, 0, "failed"))
+        self.assertIn("disk trouble", row["error"])
+        self.assertTrue(plan_store.retry(self.conn, file_id))
+        plan_store.import_next(self.conn)
+        self.assertEqual((self.status(file_id), self.line_count()), ("imported", 6))
+
+    def test_criterion_6_a_row_left_importing_returns_to_received_at_worker_start_and_is_imported_once(self):
+        file_id = self.add(plan_pdf(standard(), standard(numbers=OFF)))
+        self.conn.execute("UPDATE plan_files SET status = 'importing' WHERE id = ?", (file_id,))
+        self.conn.commit()
+        self.assertFalse(plan_store.import_next(self.conn))  # an importing row is not claimed
+        env = self.root / "worker.env"
+        env.write_text("", encoding="utf-8")
+        for start in (1, 2):
+            with mock.patch.dict(os.environ, {"HASC_DB_PATH": str(self.db_path), config.ENV_VAR: str(env),
+                                              "HASC_KNOWN_NAMES": ""}), redirect_stdout(io.StringIO()):
+                main(["--once"], reader_factory=NoReader, photos_dir=self.root)
+            self.assertEqual((self.status(file_id), self.line_count(file_id)), ("imported", 2), f"start {start}")
+
+    def test_criterion_6_withdrawing_while_importing_leaves_it_withdrawn_with_no_lines(self):
+        file_id = self.add(plan_pdf(standard(), standard()))
+        other = self.second_connection()
+        real = plan_store.plan_import.parse_pdf
+
+        def withdrawn_during_the_parse(*args):
+            parsed = real(*args)
+            self.assertEqual(other.execute("SELECT status FROM plan_files").fetchone()[0], "importing")
+            self.assertTrue(plan_store.withdraw(other, file_id, self.user_id, T0))
+            return parsed
+
+        with mock.patch.object(plan_store.plan_import, "parse_pdf", withdrawn_during_the_parse):
+            self.assertTrue(plan_store.import_next(self.conn))
+        row = self.conn.execute("SELECT status, withdrawn_from FROM plan_files").fetchone()
+        self.assertEqual((row["status"], row["withdrawn_from"], self.line_count()), ("withdrawn", "importing", 0))
+        self.assertTrue(plan_store.restore(self.conn, file_id))
+        self.assertEqual(self.status(file_id), "received")
+        plan_store.import_next(self.conn)
+        self.assertEqual((self.status(file_id), self.line_count()), ("imported", 2))
+
+    def test_criterion_6_a_failure_after_withdrawal_stays_withdrawn(self):
+        file_id = self.add(plan_pdf(standard()))
+        other = self.second_connection()
+
+        def withdrawn_then_broken(*args):
+            plan_store.withdraw(other, file_id, self.user_id, T0)
+            raise ValueError("unreadable")
+
+        with mock.patch.object(plan_store.plan_import, "parse_pdf", withdrawn_then_broken):
+            plan_store.import_next(self.conn)
+        self.assertEqual(self.status(file_id), "withdrawn")
+
+    def test_withdraw_restore_cycle_returns_to_the_status_before(self):
+        imported = self.import_plan(standard())
+        failed = self.add(b"%PDF-1.4 broken")
+        with self.assertLogs("pypdf", level="WARNING"):
+            plan_store.import_next(self.conn)
+        waiting = self.add(plan_pdf(standard(), tag="w"))
+        for file_id, before in ((imported, "imported"), (failed, "failed"), (waiting, "received")):
+            with self.subTest(before):
+                self.assertTrue(plan_store.withdraw(self.conn, file_id, self.user_id, T0))
+                row = self.conn.execute("SELECT * FROM plan_files WHERE id = ?", (file_id,)).fetchone()
+                self.assertEqual((row["status"], row["withdrawn_from"], row["withdrawn_by"]),
+                                 ("withdrawn", before, self.user_id))
+                self.assertFalse(plan_store.withdraw(self.conn, file_id, self.user_id, T0))
+                self.assertTrue(plan_store.restore(self.conn, file_id))
+                self.assertEqual(self.status(file_id), before)
+                self.assertFalse(plan_store.restore(self.conn, file_id))
+        self.assertEqual(self.line_count(imported), 1)  # lines stayed through the withdrawal
+
+
+class FolderBackfill(PlanDb):
+    def setUp(self):
+        super().setUp()
+        self.folder = self.root / "plans"
+        self.folder.mkdir()
+        self.scan = plan_store.FolderScan()
+
+    def put(self, name, data):
+        (self.folder / name).write_bytes(data)
+
+    def run_scan(self, minutes):
+        return self.scan.run(self.conn, self.folder, T0 + timedelta(minutes=minutes))
+
+    def test_criterion_7_a_stable_pdf_is_stored_on_the_second_scan(self):
+        self.put("KHSX 12.11.pdf", plan_pdf(standard()))
+        self.assertEqual(self.run_scan(0), 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_files").fetchone()[0], 0)
+        self.assertEqual(self.run_scan(60), 1)
+        row = self.conn.execute("SELECT * FROM plan_files").fetchone()
+        self.assertEqual((row["display_name"], row["source"], row["status"], row["uploaded_by"], row["received_at"]),
+                         ("KHSX 12.11.pdf", "folder", "received", None, "2026-12-11T04:00:00+00:00"))
+        self.assertEqual(self.run_scan(120), 0)  # and not again
+
+    def test_criterion_7_a_pdf_whose_size_changes_is_not_stored_until_two_scans_agree(self):
+        self.put("a.pdf", plan_pdf(standard(), tag="1"))
+        self.run_scan(0)
+        self.put("a.pdf", plan_pdf(standard(), standard(), tag="2"))
+        self.assertEqual(self.run_scan(60), 0)
+        self.put("a.pdf", plan_pdf(standard(), standard(), standard(), tag="3"))
+        self.assertEqual(self.run_scan(120), 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_files").fetchone()[0], 0)
+        self.assertEqual(self.run_scan(180), 1)
+        self.assertEqual(bytes(self.conn.execute("SELECT content FROM plan_files").fetchone()[0]),
+                         (self.folder / "a.pdf").read_bytes())
+
+    def test_criterion_7_a_pdf_whose_bytes_match_a_web_upload_gives_no_second_row(self):
+        data = plan_pdf(standard())
+        web_id = self.add(data, name="uploaded.pdf")
+        self.put("same bytes.pdf", data)
+        self.run_scan(0)
+        self.assertEqual(self.run_scan(60), 0)
+        rows = self.conn.execute("SELECT id, source, display_name FROM plan_files").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [(web_id, "web", "uploaded.pdf")])
+
+    def test_criterion_7_the_folders_files_are_unchanged_by_scans_and_imports(self):
+        self.put("a.pdf", plan_pdf(standard()))
+        self.put("notes.txt", b"hello")
+        before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.folder.iterdir()}
+        self.run_scan(0)
+        self.run_scan(60)
+        plan_store.import_next(self.conn)
+        after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.folder.iterdir()}
+        self.assertEqual(after, before)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM plan_files").fetchone()[0], 1)  # the .txt is no plan
+
+    def test_criterion_7_pdf_suffix_in_any_case_and_no_subfolders(self):
+        self.put("UPPER.PDF", plan_pdf(standard(), tag="u"))
+        (self.folder / "sub.pdf").mkdir()
+        self.run_scan(0)
+        self.assertEqual(self.run_scan(60), 1)
+
+    def test_criterion_7_a_missing_or_unset_folder_stores_nothing(self):
+        self.assertIsNone(self.scan.run(self.conn, None, T0))
+        self.assertIsNone(self.scan.run(self.conn, self.root / "nowhere", T0))
+
+    def test_criterion_7_an_unset_plan_dir_logs_once_per_start_through_the_worker(self):
+        env = self.root / "worker.env"
+        env.write_text("", encoding="utf-8")
+        clock = T0
+        sleeps = []
+
+        def sleep(seconds):
+            nonlocal clock
+            sleeps.append(seconds)
+            clock += timedelta(hours=2)  # every scan is due again
+            if len(sleeps) == 3:
+                raise StopIteration
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HASC_DB_PATH": str(self.db_path), config.ENV_VAR: str(env),
+                                          "HASC_KNOWN_NAMES": ""}), redirect_stdout(out):
+            with self.assertRaises(StopIteration):
+                main([], reader_factory=NoReader, photos_dir=self.root, clock=lambda: clock, sleep=sleep)
+        self.assertEqual(out.getvalue().count("Plan folder not set or not found"), 1)
+        self.assertEqual(len(sleeps), 3)
+
+
+class MachineLookup(PlanDb):
+    def test_criterion_8_imports_in_every_status_do_not_change_machine_for(self):
+        plans = self.root / "plans"
+        plans.mkdir()
+        (plans / "KHSX 12.11.pdf").write_bytes(plan_pdf(standard(machine="T1", customer="ACME"),
+                                                        standard(machine="T6", customer="BETA", numbers=("40", "900", *GOOD[2:])),
+                                                        updated="11/12/2026 10:30"))
+        shift = datetime(2026, 12, 12, 6, 0, tzinfo=timezone(timedelta(hours=7)))
+        keys = [("ACME", 45, 1200), ("BETA", 40, 900), ("ONLYIMPORTED", 45, 1200), ("ACME", 40, 900)]
+
+        def answers():
+            names = {"customers": {}, "products": {}}
+            loaded = load_plans(plans, names)
+            return [machine_for(loaded, shift, *key) for key in keys]
+
+        before = answers()
+        self.assertEqual(before, ["T1", "T6", None, None])
+        imported = self.import_plan(standard(machine="T3", customer="ONLYIMPORTED"),
+                                    standard(machine="T3", customer="ACME", numbers=("40", "900", *GOOD[2:])),
+                                    updated="12/12/2026 05:00")
+        self.assertEqual(self.status(imported), "imported")
+        self.assertEqual(answers(), before)
+        failed = self.add(b"%PDF- broken")
+        with self.assertLogs("pypdf", level="WARNING"):
+            plan_store.import_next(self.conn)
+        withdrawn = self.import_plan(standard(machine="T6", customer="ACME"), updated="12/12/2026 05:30")
+        plan_store.withdraw(self.conn, withdrawn, self.user_id, T0)
+        received = self.add(plan_pdf(standard(machine="T6", customer="ACME"), tag="r"))
+        importing = self.add(plan_pdf(standard(machine="T6", customer="ACME"), tag="i"))
+        self.conn.execute("UPDATE plan_files SET status = 'importing' WHERE id = ?", (importing,))
+        self.conn.commit()
+        self.assertEqual({self.status(i) for i in (imported, failed, received, importing, withdrawn)},
+                         {"imported", "failed", "received", "importing", "withdrawn"})
+        self.assertEqual(answers(), before)
+
+    def test_criterion_8_plans_py_imports_none_of_the_import_modules(self):
+        from tests.test_import_boundaries import REPO_ROOT, extract_imports
+
+        path = REPO_ROOT / "hasc" / "plans.py"
+        names = extract_imports(path.read_text(encoding="utf-8"), path)
+        self.assertEqual([n for n in names if "plan_" in n or n.startswith("hasc.db")], [])
+
+
+class WorkerOrder(PlanDb):
+    def loop(self, reader, gate_minutes=0, plan_dir=None):
+        settings = config.WorkerSettings(gate_minutes, plan_dir)
+        scratch = self.root / "scratch"
+        scratch.mkdir(exist_ok=True)
+        return Loop(self.conn, reader, scratch, self.root, settings, lambda: T0)
+
+    def step(self, loop):
+        with redirect_stdout(io.StringIO()):
+            return loop.step()
+
+    def test_criterion_9_one_loop_imports_the_plan_then_drains_the_three_reads(self):
+        plan = self.add(plan_pdf(standard()))
+        self.queue_reads(3)
+        events = []
+        loop = self.loop(Recorder(self.conn, events))
+        self.assertTrue(self.step(loop))
+        reads = [e for e in events if e != "turn"]
+        self.assertEqual(reads, [("read", ("imported",))] * 3)  # the plan was imported before the first read
+        self.assertEqual(self.status(plan), "imported")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM read_jobs WHERE status = 'done'").fetchone()[0], 3)
+
+    def test_criterion_9_two_received_plans_one_loop_imports_only_one(self):
+        first = self.add(plan_pdf(standard(), tag="1"))
+        second = self.add(plan_pdf(standard(), tag="2"))
+        loop = self.loop(Recorder(self.conn, []))
+        self.assertTrue(self.step(loop))
+        self.assertEqual((self.status(first), self.status(second)), ("imported", "received"))
+        self.assertTrue(self.step(loop))
+        self.assertEqual((self.status(first), self.status(second)), ("imported", "imported"))
+        self.assertFalse(self.step(loop))
+
+    def test_criterion_9_the_gate_runs_first_when_due_then_the_scan_then_the_import_then_the_reads(self):
+        folder = self.root / "plans"
+        folder.mkdir()
+        self.add(plan_pdf(standard(), tag="web"))
+        self.queue_reads(1)
+        events = []
+        loop = self.loop(Recorder(self.conn, events), gate_minutes=5, plan_dir=folder)
+        real_import = plan_store.import_next
+
+        def gate(*args, **kwargs):
+            events.append("gate")
+            return {"gated": 0}
+
+        def scan(conn, plan_dir, now):
+            events.append("scan")
+            return 0
+
+        def import_next(conn):
+            events.append("import")
+            return real_import(conn)
+
+        loop.folder.run = scan
+        with mock.patch("hasc.worker.__main__.run_gate_batch", gate), \
+                mock.patch("hasc.worker.__main__.plan_store.import_next", import_next):
+            self.step(loop)
+        self.assertEqual([e for e in events if e != "turn"],
+                         ["gate", "scan", "import", ("read", ("imported",))])
+
+    def test_criterion_9_the_gate_is_not_run_when_not_due(self):
+        events = []
+        loop = self.loop(Recorder(self.conn, events), gate_minutes=5)
+        with mock.patch("hasc.worker.__main__.run_gate_batch", lambda *a, **k: events.append("gate") or {}):
+            self.step(loop)
+            self.step(loop)  # the same instant: not due again
+        self.assertEqual(events.count("gate"), 1)
+
+    def test_criterion_13_the_import_and_the_check_make_no_ai_call(self):
+        self.add(plan_pdf(standard(), standard(numbers=OFF)))
+        loop = self.loop(NoReader())
+        self.assertTrue(self.step(loop))
+        self.assertEqual(self.line_count(), 2)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM ai_calls").fetchone()[0], 0)
+
+
+class EndToEnd(PlanDb):
+    def test_slice_2_a_stored_row_and_a_folder_file_go_through_the_real_worker_loop_to_plan_lines(self):
+        folder = self.root / "plans"
+        folder.mkdir()
+        (folder / "KHSX 12.11.pdf").write_bytes(plan_pdf(standard(), standard(numbers=OFF), tag="folder",
+                                                         updated="11/12/2026 10:30"))
+        uploaded = self.add(plan_pdf(standard(customer="UPLOADED"), tag="web"), name="web.pdf")
+        env = self.root / "worker.env"
+        env.write_text(f"HASC_PLAN_DIR={folder}\n", encoding="utf-8")
+        clock, sleeps = T0, []
+
+        def sleep(seconds):
+            nonlocal clock
+            sleeps.append(seconds)
+            clock += timedelta(hours=1)
+            if len(sleeps) == 2:
+                raise StopIteration
+
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"HASC_DB_PATH": str(self.db_path), config.ENV_VAR: str(env),
+                                          "HASC_KNOWN_NAMES": ""}), redirect_stdout(out):
+            with self.assertRaises(StopIteration):
+                main([], reader_factory=NoReader, photos_dir=self.root, clock=lambda: clock, sleep=sleep)
+        rows = self.conn.execute("SELECT id, source, status, lines_standard, plan_time_source FROM plan_files ORDER BY id")
+        self.assertEqual([tuple(r) for r in rows], [(uploaded, "web", "imported", 1, "received"),
+                                                    (2, "folder", "imported", 2, "header")])
+        self.assertEqual(self.line_count(uploaded), 1)
+        self.assertEqual(self.line_count(2), 2)
+        self.assertIn("Plan folder: 1 new file(s) stored", out.getvalue())
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM ai_calls").fetchone()[0], 0)
+
+
+class CurrentLineCases(PlanDb):
+    """Criterion 12."""
+
+    AT = datetime(2026, 12, 20, tzinfo=UTC)
+
+    def current(self, customer="ACME", thickness=45, width=1200, at=None, aliases=None):
+        return current_plan_line(self.conn, customer, thickness, width, at or self.AT,
+                                 aliases if aliases is not None else {})
+
+    def target(self, **kw):
+        found = self.current(**kw)
+        return found.target if isinstance(found, CurrentLine) else found
+
+    def test_criterion_12_the_newest_plan_time_wins_per_key(self):
+        self.import_plan(standard(numbers=GOOD), updated="01/12/2026 08:00")
+        newer = self.import_plan(standard(numbers=("45", "1200", "1", "1005", "10", "10000", "49,9", "499")),
+                                 updated="05/12/2026 08:00")
+        found = self.current()
+        self.assertEqual((found.file_id, found.target), (newer, 49.9))
+        self.import_plan(standard(numbers=("45", "1200", "1", "1005", "10", "10000", "50,0", "500")),
+                         updated="03/12/2026 08:00")  # received later but planned earlier
+        self.assertEqual(self.current().file_id, newer)
+
+    def test_criterion_12_equal_plan_times_the_later_received_wins(self):
+        self.import_plan(standard(numbers=GOOD), updated="05/12/2026 08:00", now=T0)
+        later = self.import_plan(standard(numbers=("45", "1200", "1", "1005", "10", "10000", "49,9", "499")),
+                                 updated="05/12/2026 08:00", now=T0 + timedelta(hours=1))
+        self.assertEqual(self.current().file_id, later)
+        same_second = self.import_plan(standard(numbers=("45", "1200", "1", "1005", "10", "10000", "49,8", "498")),
+                                       updated="05/12/2026 08:00", now=T0 + timedelta(hours=1))
+        self.assertEqual(self.current().file_id, same_second)  # then the higher id
+
+    def test_criterion_12_a_key_only_an_older_file_has_still_answers(self):
+        old = self.import_plan(standard(numbers=GOOD), standard(customer="OTHER", numbers=GOOD), updated="01/12/2026 08:00")
+        self.import_plan(standard(customer="OTHER", numbers=GOOD), updated="09/12/2026 08:00")
+        self.assertEqual(self.current().file_id, old)
+        self.assertEqual(self.current(customer="OTHER").file_id, old + 1)
+
+    def test_criterion_12_withdrawn_files_are_ignored_and_a_restore_brings_them_back(self):
+        old = self.import_plan(standard(numbers=GOOD), updated="01/12/2026 08:00")
+        new = self.import_plan(standard(numbers=OFF), updated="05/12/2026 08:00")
+        plan_store.withdraw(self.conn, new, self.user_id, T0)
+        self.assertEqual(self.current().file_id, old)
+        plan_store.withdraw(self.conn, old, self.user_id, T0)
+        self.assertIsNone(self.current())
+        plan_store.restore(self.conn, new)
+        self.assertEqual(self.current().file_id, new)
+
+    def test_criterion_12_a_plan_time_at_or_after_at_is_ignored(self):
+        old = self.import_plan(standard(numbers=GOOD), updated="01/12/2026 08:00")
+        new = self.import_plan(standard(numbers=OFF), updated="05/12/2026 08:00")
+        five = datetime(2026, 12, 5, 8, 0, tzinfo=timezone(timedelta(hours=7)))
+        self.assertEqual(self.current(at=five).file_id, old)  # exactly the plan time: not before
+        self.assertEqual(self.current(at=five + timedelta(minutes=1)).file_id, new)
+        self.assertIsNone(self.current(at=datetime(2026, 11, 1, tzinfo=UTC)))
+        self.assertEqual(self.current(at=datetime(2026, 12, 6)).file_id, new)  # a naive time counts as UTC
+
+    def test_criterion_12_two_lines_with_different_targets_conflict_equal_targets_give_the_first(self):
+        file_id = self.import_plan(standard(numbers=GOOD), standard(numbers=("45", "1200", "1", "1005", "10", "10000", "49,9", "499")),
+                                   updated="05/12/2026 08:00")
+        found = self.current()
+        ids = [r[0] for r in self.conn.execute("SELECT id FROM plan_lines ORDER BY position")]
+        self.assertEqual(found, Conflict(file_id, tuple(ids)))
+        second = self.import_plan(standard(numbers=GOOD), standard(numbers=GOOD), updated="06/12/2026 08:00")
+        found = self.current()
+        self.assertIsInstance(found, CurrentLine)
+        self.assertEqual((found.file_id, found.page, found.position, found.target), (second, 1, 1, 49.7))
+        self.assertEqual(found.version, 1)
+
+    def test_criterion_12_an_open_ask_line_gives_target_none_and_an_edit_gives_a_target(self):
+        self.import_plan(standard(numbers=OFF), updated="05/12/2026 08:00")
+        found = self.current()
+        self.assertIsInstance(found, CurrentLine)
+        self.assertIsNone(found.target)
+        plan_targets.keep_printed(self.conn, found.line_id, found.version, self.user_id, T0)
+        self.assertEqual(self.current().target, 60.0)
+        again = self.current()
+        plan_targets.correct(self.conn, again.line_id, again.version, self.user_id, T0, "48,8")
+        self.assertEqual(self.current().target, 48.8)
+
+    def test_criterion_12_two_ask_lines_with_no_target_conflict(self):
+        file_id = self.import_plan(standard(numbers=OFF), standard(numbers=OFF), updated="05/12/2026 08:00")
+        self.assertIsInstance(self.current(), Conflict)
+        self.assertEqual(self.current().file_id, file_id)
+
+    def test_criterion_12_aliases_from_the_known_names_map_match(self):
+        names = self.root / "names.json"
+        names.write_text(json.dumps({"customers": {"VinFast": ["VINFAST", "Vin Fast"]}, "products": {}}),
+                         encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HASC_KNOWN_NAMES": str(names)}):
+            self.import_plan(standard(customer="Vin Fast", numbers=GOOD), updated="05/12/2026 08:00")
+            for written in ("VINFAST", "vinfast", "Vin  Fast", "VinFast"):
+                with self.subTest(written):
+                    self.assertEqual(current_plan_line(self.conn, written, 45, 1200, self.AT).target, 49.7)
+            self.assertIsNone(current_plan_line(self.conn, "Other", 45, 1200, self.AT))
+        self.assertEqual(self.current(customer="vin fast", aliases={"vin fast": "VinFast"}).target, 49.7)
+
+    def test_criterion_12_a_null_customer_or_number_never_matches(self):
+        self.import_plan("T1   14.10   PE trong   thêm   " + "   ".join(GOOD), standard(numbers=GOOD),
+                         updated="05/12/2026 08:00")
+        for customer in (None, "", "   "):
+            self.assertIsNone(self.current(customer=customer))
+        self.assertIsNone(self.current(thickness=None))
+        self.assertIsNone(self.current(width=None))
+        self.assertIsNotNone(self.current())
+
+    def test_criterion_12_only_standard_and_song_sao_lines_with_numbers_match(self):
+        self.import_plan(standard(numbers=("45", "1200", "1", "1005", "10", "10000", "497")),  # incomplete: no numbers
+                         updated="05/12/2026 08:00")
+        self.assertIsNone(self.current())
+
+    def test_criterion_12_plan_time_source_header_file_name_received(self):
+        header = self.import_plan(standard(), name="KHSX 01.01.pdf", updated="05/12/2026 08:00")
+        from_name = self.import_plan(standard(), name="KHSX 12.11.pdf")
+        received = self.import_plan(standard(), name="abc.pdf", now=datetime(2026, 12, 11, 3, 0, tzinfo=UTC))
+        rows = {r["id"]: (r["plan_time"], r["plan_time_source"])
+                for r in self.conn.execute("SELECT id, plan_time, plan_time_source FROM plan_files")}
+        self.assertEqual(rows[header], ("2026-12-05T01:00:00+00:00", "header"))
+        self.assertEqual(rows[from_name], ("2026-11-12T16:59:00+00:00", "file_name"))  # 23:59 Vietnam time, year of receipt
+        self.assertEqual(rows[received], ("2026-12-11T03:00:00+00:00", "received"))
+
+
+if __name__ == "__main__":
+    unittest.main()

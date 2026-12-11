@@ -265,7 +265,7 @@ class TestCriterion3Duplicates(ReceiptCase):
                             received_at, status, sha256, photo_url) VALUES (?, 'PRIVATE', ?, ?, 0, 0, ?, ?, ?, ?)""",
                          (PILOT, f"m{n}", PILOT, self.start.isoformat(), status, f"{n:064d}", "https://zalo.example/old"))
         conn.commit()
-        self.assertEqual(migrate(conn), ["013_bot_replies.sql"])
+        self.assertEqual(migrate(conn), ["013_bot_replies.sql", "014_plan_import.sql"])
         self.assertEqual({r[0] for r in conn.execute("SELECT receipt_key FROM zalo_inbox")}, {"pre-release"})
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM zalo_inbox").fetchone()[0], 5)
         self.conn = conn
