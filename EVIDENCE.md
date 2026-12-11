@@ -157,3 +157,13 @@ Round 1 verdict FAIL; F02, F05 and F07 are fixed above, with the two TEST r2 cor
 - The welcome and join confirm recipient is `chat.id`, or the sender ID when missing; welcome keys use the sender ID, confirm keys `sender:message_id`; IDs hold no `:`.
 - `try_join` and `store_event` no longer take `call` and `token`: nothing sends from them.
 - The installer writes `HASC_BOT_REPLIES=staging` into a new `zalo.env`; an existing file is not touched (it stays at `0` until the line is added by hand).
+
+## Spike: Zalo file event shape (run B)
+
+On 2026-12-11 the office receiver logged `Ignored: message.file.received in PRIVATE chat …`. File messages arrive through `getUpdates`, but their fields are unknown, and run B (a KHSX `.xlsx` sent to the bot) needs them. `hasc/zalo/receiver.py` now logs what is needed to decide, and keeps nothing.
+
+- Every event that is not `message.image.received` or `message.text.received` prints `Shape: <event_name>: <key paths with types>` after its `Ignored:` line. Paths are sorted, lists show `[]` and the shape of their first item, values are never printed.
+- A `message.file.received` event from an allowed source tries one download of the first non-empty string under a key containing `url` inside `message`, and prints `Spike download: status=<ok|error type> bytes=<n> magic=<first 4 bytes hex> after=<seconds since the message date>`, or `Spike download: no url key`. The URL, file name and content are never printed, nothing goes to disk or the database, and an exception prints its type only.
+- File events still count in `ignored_events` and queue no reply.
+- Tests: `tests/test_zalo_file_spike.py` (12, made-up events and a fake fetch).
+- **UNPROVEN (live):** the real field names, whether the URL downloads, the size and type. Read them from the receiver log after one `.xlsx` is sent to the bot, then remove or keep the spike by decision.
