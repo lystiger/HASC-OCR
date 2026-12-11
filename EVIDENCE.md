@@ -206,6 +206,7 @@ TEST gave FAIL on `0090e4a`. F12 and F13 are deferred by Lystiger; the rest are 
 ### Known limits (TEST r1)
 
 - F12: a standard line whose numeric run has the wrong count stores no number at all, so the fields a fixed-column export would identify (for example the 51 host rule-2 rows) reach the reviewer only as raw text. The test at `tests/test_plan_import.py` for seven numbers pins that.
+- Song Sao rows with a value after Tổng KL (the Corona column, e.g. `... 82,0 164,1 72 -`) are read from the end and can be mis-anchored; the formula check then fails them to rule 2, never `ok`.
 - F13: a filename-only plan time counts from 23:59 Vietnam time, so such a plan is not eligible for lookups on its own day, and a file named `dd.mm` with no year takes the year it was received, so a December file uploaded in January gets the new year. R3 leaves the time of day open.
 
 ## UI work (ui-work skill)

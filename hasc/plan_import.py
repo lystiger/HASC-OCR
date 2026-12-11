@@ -161,11 +161,15 @@ def _front(tokens, stop):
 
 def _core_index(tokens):
     """The core word of a standard line: the first one after the order date, preferring one right after the product
-    code. Words in the customer name, the product or the note never stand in for it."""
+    code; when core words stand next to each other, the last of that run. Words in the customer name, the product or
+    the note never stand in for it."""
     candidates = [i for i, word in enumerate(tokens[1:], 1) if word.casefold() in CORE_WORDS]
     dated = [i for i in candidates if any(RECEIVED.fullmatch(word) for word in tokens[1:i])]
     pool = dated or candidates
-    return next((i for i in pool if i > 1 and CODE_TOKEN.fullmatch(tokens[i - 1])), pool[0] if pool else None)
+    core = next((i for i in pool if i > 1 and CODE_TOKEN.fullmatch(tokens[i - 1])), pool[0] if pool else None)
+    while core is not None and core + 1 < len(tokens) and tokens[core + 1].casefold() in CORE_WORDS:
+        core += 1
+    return core
 
 
 def _standard_line(raw, tokens, page, position):

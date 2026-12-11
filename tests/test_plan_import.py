@@ -277,6 +277,14 @@ class StandardColumnArea(unittest.TestCase):
         line = line_of(standard(product="Màng nhựa PE CT101"))
         self.assertEqual((line.core, line.shape, check_line(line).rule), ("thêm", "complete", 5))
 
+    def test_f03_criterion_2_adjacent_core_words_the_last_is_the_core_and_the_eight_numbers_parse(self):
+        line = line_of("T1 Công ty Mẫu 10,10 Ghép A,C thêm Giấy 45 1200 1 137 230 31.510 13,5 3.131 "
+                       "Điều khiển chạy 13,5kg/ cuộn.")
+        self.assertEqual((line.core, line.product, line.shape), ("Giấy", "Ghép A,C thêm", "complete"))
+        self.assertEqual(list(line.texts.values()), ["45", "1200", "1", "137", "230", "31.510", "13,5", "3.131"])
+        self.assertEqual(line.note, "Điều khiển chạy 13,5kg/ cuộn.")
+        self.assertEqual(check_line(line).rule, 6)
+
     def test_f03_a_core_word_in_the_customer_name_is_not_the_core(self):
         line = line_of(standard(customer="Công ty giấy Xanh"))
         self.assertEqual((line.core, line.customer, check_line(line).rule), ("thêm", "Công ty giấy Xanh", 5))
