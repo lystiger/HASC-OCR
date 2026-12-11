@@ -43,6 +43,7 @@ class Loop:
         self.last_batch = self.last_morning = self.last_scan = None
         self.folder = plan_store.FolderScan()
         self.folder_noted = False
+        self.reset_due = False
 
     def step(self):
         now = self.clock()
@@ -66,15 +67,30 @@ class Loop:
             print(f"Gate batch failed: {type(error).__name__}: {error}", flush=True)
 
     def _plan_import(self):
+        if self.reset_due:  # nothing is in flight here, so every importing file is left over from a failed reset
+            self._reset_importing()
         try:
             return plan_store.import_next(self.conn)
         except Exception as error:  # reading must go on; the file goes back to received and the next loop retries it
-            print(f"Plan import failed: {type(error).__name__}: {error}", flush=True)
-            try:
-                plan_store.reset_importing(self.conn)
-            except Exception:
-                pass
+            # the type and the file id only: the message can hold a path with a customer's name
+            print(f"Plan import failed: {type(error).__name__}{self._importing_note()}", flush=True)
+            self._reset_importing()
             return False
+
+    def _importing_note(self):
+        try:
+            ids = plan_store.importing_ids(self.conn)
+        except Exception:
+            return ""
+        return f" (plan file {', '.join(map(str, ids))})" if ids else ""
+
+    def _reset_importing(self):
+        """A file left importing goes back to received. When that write fails too, the next step tries again."""
+        try:
+            plan_store.reset_importing(self.conn)
+            self.reset_due = False
+        except Exception:
+            self.reset_due = True
 
     def _plan_folder(self, now):
         if self.last_scan is not None and now - self.last_scan < plan_store.SCAN_EVERY:

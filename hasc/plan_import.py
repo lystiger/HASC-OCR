@@ -28,14 +28,24 @@ THICKNESS_SPREAD = 1.2
 # R6: Song Sao lines end with Số cuộn/1, Chạy số mét, Chạy số cuộn, KL/1 cuộn, Tổng KL, taken from the end. Before the
 # Set Dao values come Dày, Ống, Rộng, Xẻ nắp, and Ống (often Dày too) can be blank.
 SONG_SAO_TRAILING = 5
+# A Song Sao row is trusted only when Tổng KL is KL/1 cuộn x Chạy số cuộn within this share (real rows: 250,4 and 250,5).
+SONG_SAO_TOTAL_MARGIN = 0.01
+# A standard line's numbers start under the page header's `Dày`, give or take this many characters of pypdf layout
+# text. The header cell is "Dày mic", seven characters wide. Measured on generated pages (tests/test_plan_import.py,
+# class DayColumn) a number starts at `Dày` (left-aligned) up to 8 characters right of it (one digit right-aligned; two
+# digits start 7 right, centred 3 or 4). The next column, Rộng, starts 15 characters on, so a blank Dày cell never
+# lets Rộng's number stand in for it, and a note, far to the right, never falls inside.
+COLUMN_TOLERANCE = 8
 EPSILON = 1e-9  # inclusive bounds survive float error
 
 NUMBER_TOKEN = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
 WHOLE = re.compile(r"[0-9]+")
 THOUSANDS = re.compile(r"[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?")
 DECIMAL = re.compile(r"[0-9]+,[0-9]+")
-# A whole number token before `kg`: a minus sign, digit, dot or comma right before it makes it another token.
-KG_IN_NOTE = re.compile(r"(?<![0-9.,\-\u2212\u2013])([0-9]+(?:[.,][0-9]+)?)\s*kg", re.IGNORECASE)
+# A whole number token before `kg`: a minus sign, letter, digit, dot or comma right before it makes it another token
+# ("X13,5 kg" is a code, not a weight).
+KG_IN_NOTE = re.compile(r"(?<![\w.,\-\u2212\u2013])([0-9]+(?:[.,][0-9]+)?)\s*kg", re.IGNORECASE)
+WORD = re.compile(r"\S+")
 CODE_TOKEN = re.compile(r"(?=\S*[^\W\d_])(?=\S*[0-9])\S+")
 BAG_SIZE = re.compile(r"(?:[0-9][0-9.,]*)?cm\.?")
 
@@ -172,13 +182,50 @@ def _core_index(tokens):
     return core
 
 
-def _standard_line(raw, tokens, page, position):
-    core = _core_index(tokens)
-    if core is None:
-        return None
-    end = core + 1
+def _run_end(tokens, start):
+    end = start
     while end < len(tokens) and _is_number(tokens[end]) and not _belongs_to_note(tokens, end):
         end += 1
+    return end
+
+
+def _core_follows_with_numbers(tokens, start):
+    """True when a core word with a number right after it stands anywhere from `start` on."""
+    return any(tokens[i].casefold() in CORE_WORDS and _is_number(tokens[i + 1]) and not _belongs_to_note(tokens, i + 1)
+               for i in range(start, len(tokens) - 1))
+
+
+def _core_and_run(tokens, starts, anchor):
+    """(core index, end of the number run) for a standard line, or None when it has no core word.
+
+    With the page's Dày offset, the run is the numbers that start under that column right after a core word; a core
+    word or numbers anywhere else (product, note) never form it, so a line with blank cells has an empty run. Without
+    it (a continuation page) the run is the one right after the core word, and a line is read only when no other core
+    word with numbers after it stands later on the line (a note that repeats a plan line)."""
+    left = len(tokens)
+    if anchor is not None:
+        under = next((i for i in range(2, len(tokens))
+                      if tokens[i - 1].casefold() in CORE_WORDS and _is_number(tokens[i])
+                      and not _belongs_to_note(tokens, i) and abs(starts[i] - anchor) <= COLUMN_TOLERANCE), None)
+        if under is not None:
+            return under - 1, _run_end(tokens, under)
+        left = sum(1 for start in starts if start < anchor)  # no run: the core word is one left of the Dày column
+    core = _core_index(tokens[:left])
+    if core is None:
+        core = _core_index(tokens)
+    if core is None:
+        return None
+    end = _run_end(tokens, core + 1) if anchor is None else core + 1
+    if end > core + 1 and _core_follows_with_numbers(tokens, end):
+        end = core + 1
+    return core, end
+
+
+def _standard_line(raw, tokens, starts, page, position, anchor):
+    found = _core_and_run(tokens, starts, anchor)
+    if found is None:
+        return None
+    core, end = found
     shape, texts = _standard_columns(tokens[core + 1:end])
     customer, key, order_date, words = _front(tokens, core)
     product, code = _words(words)
@@ -187,11 +234,23 @@ def _standard_line(raw, tokens, page, position):
                 tokens[core], " ".join(tokens[end:]) or None, texts, values, shape)
 
 
+def _song_sao_total_agrees(tail):
+    """Chạy số cuộn x KL/1 cuộn is Tổng KL, within SONG_SAO_TOTAL_MARGIN."""
+    rolls, kl, total = (parse_number(text) for text in tail[2:])
+    if rolls is None or kl is None or total is None or rolls * kl <= 0:
+        return False
+    return abs(total - rolls * kl) <= SONG_SAO_TOTAL_MARGIN * rolls * kl + EPSILON
+
+
 def _song_sao_columns(run, sets):
     """Number name -> text for a Song Sao number run, read from the end. Every clear field is kept. Before the Set Dao
     values: Dày, Ống, Rộng, Xẻ nắp (Ống blank: Dày, Rộng, Xẻ nắp; Dày blank too: Rộng, Xẻ nắp). Any other count leaves
-    Dày and Rộng out. Returns (columns, complete)."""
-    if len(run) < SONG_SAO_TRAILING:
+    Dày and Rộng out. A value after Tổng KL (Corona) shifts the last five by one, so when they fail the cross-check
+    one trailing number is dropped and the check is made once more; if that fails too nothing is read.
+    Returns (columns, complete)."""
+    run = next((read for read in (run, run[:-1])
+                if len(read) >= SONG_SAO_TRAILING and _song_sao_total_agrees(read[-SONG_SAO_TRAILING:])), None)
+    if run is None:
         return {}, False
     columns = dict(zip(("per_core", "metres", "rolls", "kl", "total_kl"), run[-SONG_SAO_TRAILING:]))
     leading = run[:max(0, len(run) - SONG_SAO_TRAILING - sets)]
@@ -235,22 +294,37 @@ def _song_sao_header(lines):
     return None
 
 
+def _day_column(lines):
+    """The character offset of `Dày` in the page's header, the lines before its first machine line; None when those
+    lines do not hold both `Dày` and `Rộng` (a continuation page)."""
+    header = []
+    for text in lines:
+        if MACHINE.fullmatch(text.split()[0]):
+            break
+        header.append(text)
+    words = [(word.group().casefold(), word.start()) for text in header for word in WORD.finditer(text)]
+    day = next((start for word, start in words if word.startswith("dày")), None)
+    return day if any(word.startswith("rộng") for word, _ in words) else None
+
+
 def parse_pages(pages):
     lines, skipped, header_time = [], 0, None
     for number, text in enumerate(pages, 1):
         rows = [row for row in text.splitlines() if row.strip()]
         sets = _song_sao_header(rows)
+        anchor = _day_column(rows) if sets is None else None
         if number == 1:
             header_time = _header_time(text)
         position = 0
         for row in rows:
-            tokens = row.split()
+            words = list(WORD.finditer(row))
+            tokens = [word.group() for word in words]
             if not MACHINE.fullmatch(tokens[0]):
                 skipped += 1
                 continue
             position += 1
             if sets is None:
-                line = _standard_line(row.strip(), tokens, number, position)
+                line = _standard_line(row.strip(), tokens, [word.start() for word in words], number, position, anchor)
             else:
                 line = _song_sao_line(row.strip(), tokens, number, position, sets)
             if line is None:
@@ -260,12 +334,24 @@ def parse_pages(pages):
     return Parsed(len(pages), tuple(lines), skipped, header_time)
 
 
+def _nfc_keeping_columns(text):
+    """NFC with every word left at the column it started in. A letter and its accent are two characters in layout text,
+    and the padding counts both, so plain NFC would pull every later word of a row left by its accents."""
+    rows = []
+    for row in text.splitlines():
+        out = ""
+        for word in WORD.finditer(row):
+            out += " " * (word.start() - len(out)) + unicodedata.normalize("NFC", word.group())
+        rows.append(out)
+    return "\n".join(rows)
+
+
 def extract_pages(data):
-    """Page texts in pypdf's layout mode, NFC. Raises on a file pypdf cannot read."""
+    """Page texts in pypdf's layout mode, NFC, words at their layout columns. Raises on a file pypdf cannot read."""
     import pypdf
 
     reader = pypdf.PdfReader(io.BytesIO(data))
-    return [unicodedata.normalize("NFC", page.extract_text(extraction_mode="layout")) for page in reader.pages]
+    return [_nfc_keeping_columns(page.extract_text(extraction_mode="layout")) for page in reader.pages]
 
 
 def parse_pdf(data):

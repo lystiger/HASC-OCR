@@ -3,18 +3,22 @@ import dataclasses
 import io
 import logging
 import tempfile
+import unicodedata
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
 from hasc import plan_import
 from hasc.plan_import import LIMITS, check_line, family, parse_number, parse_pages, parse_pdf, plan_time, total_kl_off
-from tests.plan_kit import SONG_SAO_HEADER, STANDARD_HEADER, pdf_pages, song_sao, standard
+from tests.plan_kit import SONG_SAO_HEADER, STANDARD_HEADER, Row, pdf_pages, song_sao, standard
 
 NUMBER_NAMES = plan_import.NUMBERS
 BASE = dict(thickness="45", width="1200", per_core="1", metres="1005", rolls="10", total_metres="10000",
             kl="49,7", total_kl="497")
 UTC = timezone.utc
+
+
+BASE_NUMBERS = tuple(BASE.values())
 
 
 def numbers(**over):
@@ -247,6 +251,40 @@ class SongSaoBlankCells(unittest.TestCase):
         self.assertEqual(check_line(line).rule, 2)
 
 
+class SongSaoTotalCrossCheck(unittest.TestCase):
+    """N01: Tổng KL must be KL/1 cuộn x Chạy số cuộn, so a Corona value after it cannot shift the columns unseen."""
+
+    def test_n01_a_missing_dày_row_with_a_corona_number_is_rule_2_not_a_shifted_rule_5(self):
+        row = ("200", "100", "110", "90", "1", "1000", "1000", "19,5", "18,5")
+        for corona in ((), ("72",)):
+            with self.subTest(corona):
+                line = song_line(TWO_SETS, *row, *corona)
+                self.assertEqual((line.shape, check_line(line).rule), ("incomplete", 2))
+                self.assertNotIn("thickness", line.values)
+                self.assertNotIn("width", line.values)
+                self.assertNotIn("kl", line.values)
+
+    def test_n01_a_valid_row_with_a_trailing_corona_number_keeps_its_operands(self):
+        for corona in ((), ("72",)):
+            with self.subTest(corona):
+                line = song_line(TWO_SETS, "90", "770", "40", "390", "350", "1", "1300", "2", "82,0", "164,1", *corona)
+                self.assertEqual(line.shape, "complete")
+                self.assertEqual((line.texts["thickness"], line.texts["width"], line.texts["metres"], line.texts["rolls"],
+                                  line.texts["kl"], line.texts["total_kl"]),
+                                 ("90", "770", "1300", "2", "82,0", "164,1"))
+                self.assertEqual(check_line(line), plan_import.Check("ok", 5))
+
+    def test_n01_the_total_may_differ_by_one_percent_of_kl_times_rolls_and_no_more(self):
+        for total, rule in (("250,4", 5), ("250,5", 5), ("252,9", 5), ("247,9", 5), ("253,0", 2), ("247,8", 2)):
+            with self.subTest(total):
+                line = song_line(TWO_SETS, "70", "740", "40", "390", "350", "1", "1300", "4", "62,6", total)
+                self.assertEqual(check_line(line).rule, rule)
+
+    def test_n01_a_row_whose_total_fits_neither_reading_stores_no_number_at_all(self):
+        line = song_line(TWO_SETS, "70", "740", "40", "390", "350", "1", "1300", "4", "62,6", "99,9")
+        self.assertEqual((line.shape, line.texts, line.values), ("incomplete", {}, {}))
+
+
 class StandardColumnArea(unittest.TestCase):
     """F03 and F10: a standard line's numbers come from its own column area, and a note never stands in for it."""
 
@@ -297,9 +335,115 @@ class StandardColumnArea(unittest.TestCase):
                 self.assertEqual(check_line(make(note=note, kl="13,5", total_kl="135")).rule, 7)
 
     def test_f10_only_a_whole_number_token_matches(self):
-        for note in ("1.013,5 kg", "12-13,5 kg", "113,5 kg", "\u221213,5 kg"):
+        for note in ("1.013,5 kg", "12-13,5 kg", "113,5 kg", "\u221213,5 kg", "mã X13,5 kg", "X13,5kg", "ép_13,5 kg", "đơn Đ13,5 kg"):
             with self.subTest(note):
                 self.assertEqual(check_line(make(note=note, kl="13,5", total_kl="135")).rule, 9)
+
+
+def number_cells_at(row, thickness_x):
+    """The same row with its Dày cell drawn at another x, as a number aligned left, centred or right in its cell."""
+    return Row([(thickness_x if column == "thickness" else column, text) for column, text in row.cells])
+
+
+def page_lines(*rows):
+    return parse_pdf(pdf_pages([[STANDARD_HEADER, *rows]])).lines
+
+
+CT201_NOTE = "Lưu cấu hình CT201 giấy 30 900 1 1000 10 10000 24 240"
+
+
+class DayColumn(unittest.TestCase):
+    """F03 (TEST r2): on a page with a header, a standard line's numbers are the ones that start under its Dày."""
+
+    HEADER_X, HEADER_WIDTH = 405, 33  # the Dày cell of STANDARD_HEADER and "Dày mic" in Helvetica 9, in points
+
+    def test_r2_f03_ct201_in_the_note_with_blank_number_cells_is_rule_2_and_has_no_numbers(self):
+        line, = page_lines(standard(product="Ghép", numbers=(), note=CT201_NOTE))
+        self.assertEqual((line.core, line.shape, line.texts, line.values), ("thêm", "incomplete", {}, {}))
+        self.assertEqual(check_line(line), plan_import.Check("ask", 2, "không đọc đủ cột"))
+
+    def test_r2_f03_ct201_in_the_note_does_not_replace_the_real_cells(self):
+        line, = page_lines(standard(product="Ghép", note=CT201_NOTE))
+        self.assertEqual((line.core, line.texts, line.note), ("thêm", BASE, CT201_NOTE))
+        self.assertEqual(check_line(line).rule, 5)
+
+    def test_r2_f03_a_note_that_starts_with_a_core_word_is_rule_2_with_blank_cells(self):
+        line, = page_lines(standard(product="Ghép CT201", numbers=(), note="giấy 31 900 1 1000 10 10000 25 250"))
+        self.assertEqual((line.core, line.texts, check_line(line).rule), ("thêm", {}, 2))
+
+    def test_r2_f03_a_note_that_starts_with_a_core_word_does_not_replace_the_real_cells(self):
+        line, = page_lines(standard(product="Ghép CT201", note="giấy 31 900 1 1000 10 10000 25 250"))
+        self.assertEqual((line.core, line.texts, check_line(line).rule), ("thêm", BASE, 5))
+
+    def test_r2_f03_numbers_from_the_rộng_column_on_are_not_a_run_when_dày_is_blank(self):
+        row = standard()
+        blank_dày = Row([cell for cell in row.cells if cell[0] != "thickness"])
+        line, = page_lines(blank_dày)
+        self.assertEqual((line.shape, line.texts, check_line(line).rule), ("incomplete", {}, 2))
+
+    def test_r2_f03_a_number_in_the_product_name_never_starts_the_run(self):
+        line, = page_lines(standard(product="PE 45 mic CT101"))
+        self.assertEqual((line.product, line.texts), ("PE 45 mic", BASE))
+
+    def starts(self, x, figures):
+        """Characters from `Dày` in the header to the first number of the row, for a Dày cell drawn at x."""
+        numbers = tuple(figures.split("/")) + BASE_NUMBERS[1:] if "/" in figures else (figures,) + BASE_NUMBERS[1:]
+        page = pdf_pages([[STANDARD_HEADER, number_cells_at(standard(numbers=numbers), x)]])
+        header, data = [row for row in plan_import.extract_pages(page)[0].splitlines() if row.strip()]
+        words = list(plan_import.WORD.finditer(data))
+        first = next(word for before, word in zip(words, words[1:]) if before.group() == "thêm")
+        return first.start() - header.index("Dày"), header.index("Rộng") - header.index("Dày")
+
+    def test_r2_f03_the_tolerance_covers_a_number_left_centred_or_right_aligned_under_the_header(self):
+        glyph = {".": 2.5, ",": 2.5, "/": 2.5}  # Helvetica 9: a digit is 5 points wide
+        reach = []
+        for figures in ("5", "45", "300", "1.200", "13/14/15"):
+            width = sum(glyph.get(char, 5) for char in figures)
+            for align, shift in (("left", 0), ("centre", (self.HEADER_WIDTH - width) / 2), ("right", self.HEADER_WIDTH - width)):
+                with self.subTest(figures=figures, align=align):
+                    away, next_column = self.starts(self.HEADER_X + shift, figures)
+                    reach.append(away)
+                    self.assertLessEqual(abs(away), plan_import.COLUMN_TOLERANCE)
+                    self.assertGreater(next_column, plan_import.COLUMN_TOLERANCE + 6)
+                    numbers = tuple(figures.split("/")) + BASE_NUMBERS[1:] if "/" in figures else (figures,) + BASE_NUMBERS[1:]
+                    line, = page_lines(number_cells_at(standard(numbers=numbers), self.HEADER_X + shift))
+                    self.assertIn(line.shape, ("complete", "multi_thickness"))
+                    self.assertEqual(line.texts["width"], "1200")
+        self.assertEqual((min(reach), max(reach)), (-1, plan_import.COLUMN_TOLERANCE))  # the tolerance is the measured reach
+
+    def test_r2_f03_accents_stored_as_separate_characters_do_not_move_the_columns(self):
+        def decomposed(row):
+            return Row([(column, unicodedata.normalize("NFD", text)) for column, text in row.cells])
+
+        rows = [decomposed(STANDARD_HEADER),
+                decomposed(standard(customer="Công ty Đông Á Châu", product="Màng nhựa trắng CT101")),
+                decomposed(standard(customer="B", product="PE", core="giấy"))]
+        pages = plan_import.extract_pages(pdf_pages([rows]))
+        self.assertIn("Dày", pages[0])
+        first, second = parse_pdf(pdf_pages([rows])).lines
+        self.assertEqual((first.texts, second.texts), (BASE, BASE))
+        self.assertEqual((first.customer, first.product, second.core), ("Công ty Đông Á Châu", "Màng nhựa trắng", "giấy"))
+
+    def test_r2_f03_a_page_whose_header_has_no_dày_and_rộng_is_read_without_a_column(self):
+        header = Row([("machine", "Máy"), ("customer", "Khách hàng"), ("core", "Lõi")])
+        line, = parse_pdf(pdf_pages([[header, standard()]])).lines
+        self.assertEqual(line.texts, BASE)
+
+
+class ContinuationPage(unittest.TestCase):
+    """F03 (TEST r2): with no header on the page, the run right after the core word is read only when no other core
+    word with numbers after it stands later on the line."""
+
+    def test_r2_f03_a_second_core_word_with_numbers_in_the_note_makes_the_line_rule_2(self):
+        line = line_of(standard(note="Ghép giấy 30 900 1 1000 10 10000 24 240"))
+        self.assertEqual((line.core, line.shape, line.texts, check_line(line).rule), ("thêm", "incomplete", {}, 2))
+
+    def test_r2_f03_a_second_core_word_without_numbers_leaves_the_run_alone(self):
+        line = line_of(standard(note="Ghép giấy thêm"))
+        self.assertEqual((line.texts, check_line(line).rule), (BASE, 5))
+
+    def test_r2_f03_the_run_right_after_a_lone_core_word_is_read(self):
+        self.assertEqual((line_of(standard()).texts, check_line(line_of(standard())).rule), (BASE, 5))
 
 
 class PlanTime(unittest.TestCase):

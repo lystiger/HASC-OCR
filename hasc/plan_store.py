@@ -47,6 +47,11 @@ def reset_importing(conn):
         return conn.execute("UPDATE plan_files SET status = 'received' WHERE status = 'importing'").rowcount
 
 
+def importing_ids(conn):
+    """The ids of the files now importing, for a log line that names a file by id and never by name."""
+    return [row["id"] for row in conn.execute("SELECT id FROM plan_files WHERE status = 'importing' ORDER BY id")]
+
+
 def claim_next(conn):
     """The oldest received file, now importing; None when there is none. The guard keeps a withdrawal that lands
     between the select and the update from being overwritten."""
@@ -128,18 +133,28 @@ def _identity(stat):
 class FolderScan:
     """R5: back-fill from HASC_PLAN_DIR. A PDF is stored only when its size and mtime match the previous scan, so
     a file is taken at the earliest one scan after it stops changing. The folder is only read. A name that is absent
-    from a scan is forgotten, so a later file under that name is a new file whatever its size and mtime."""
+    from a scan is forgotten, so a later file under that name is a new file whatever its size and mtime. A scan that
+    cannot list the folder (unset, missing, unreadable) forgets every name for the same reason."""
 
     def __init__(self):
         self.previous = {}
         self.handled = {}
 
+    def _forget(self):
+        self.previous, self.handled = {}, {}
+
     def run(self, conn, plan_dir, now):
         """Returns how many files were stored, or None when the folder is unset or missing."""
-        if plan_dir is None or not Path(plan_dir).is_dir():
-            return None
+        try:
+            if plan_dir is None or not Path(plan_dir).is_dir():
+                self._forget()
+                return None
+            entries = sorted(Path(plan_dir).iterdir())
+        except OSError:
+            self._forget()
+            raise
         seen, stored = {}, 0
-        for path in sorted(Path(plan_dir).iterdir()):
+        for path in entries:
             if path.suffix.lower() != ".pdf" or not path.is_file():
                 continue
             try:

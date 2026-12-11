@@ -338,6 +338,38 @@ class FolderBackfill(PlanDb):
         self.assertIsNone(self.scan.run(self.conn, None, T0))
         self.assertIsNone(self.scan.run(self.conn, self.root / "nowhere", T0))
 
+    def test_n04_a_folder_missing_for_one_scan_is_forgotten_so_a_pdf_changed_in_place_is_stored_again(self):
+        self.put("a.pdf", plan_pdf(standard(), tag="old"))
+        self.run_scan(0)
+        self.assertEqual(self.run_scan(60), 1)
+        path = self.folder / "a.pdf"
+        before = path.stat()
+        away = self.root / "plans-away"
+        self.folder.rename(away)
+        self.assertIsNone(self.run_scan(120))
+        new_bytes = plan_pdf(standard(), tag="new")
+        self.assertEqual(len(new_bytes), before.st_size)
+        with open(away / "a.pdf", "r+b") as file:  # same inode, same size, same mtime
+            file.write(new_bytes)
+        os.utime(away / "a.pdf", ns=(before.st_atime_ns, before.st_mtime_ns))
+        away.rename(self.folder)
+        after = path.stat()
+        self.assertEqual((after.st_ino, after.st_size, after.st_mtime_ns), (before.st_ino, before.st_size, before.st_mtime_ns))
+        self.assertEqual(self.run_scan(180), 0)
+        self.assertEqual(self.run_scan(240), 1)
+        stored = [bytes(row[0]) for row in self.conn.execute("SELECT content FROM plan_files ORDER BY id")]
+        self.assertEqual(stored[-1], new_bytes)
+        self.assertEqual(len(stored), 2)
+
+    def test_n04_a_folder_that_cannot_be_listed_is_forgotten_and_the_error_still_surfaces(self):
+        self.put("a.pdf", plan_pdf(standard()))
+        self.run_scan(0)
+        self.assertEqual(self.run_scan(60), 1)
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
+            with self.assertRaises(PermissionError):
+                self.run_scan(120)
+        self.assertEqual((self.scan.previous, self.scan.handled), ({}, {}))
+
     def test_criterion_7_an_unset_plan_dir_logs_once_per_start_through_the_worker(self):
         env = self.root / "worker.env"
         env.write_text("", encoding="utf-8")
@@ -589,7 +621,8 @@ class WorkerOrder(PlanDb):
             self.assertTrue(loop.step())
         self.assertEqual([e for e in events if e != "turn"], [("read", ("received",))] * 2)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM read_jobs WHERE status = 'done'").fetchone()[0], 2)
-        self.assertIn("Plan import failed: IntegrityError: plan claim fault", out.getvalue())
+        self.assertIn("Plan import failed: IntegrityError\n", out.getvalue())
+        self.assertNotIn("plan claim fault", out.getvalue())
         self.assertNotIn("KHSX.pdf", out.getvalue())
         self.assertEqual(self.status(plan), "received")
         self.conn.execute("DROP TRIGGER claim_fault")
@@ -606,7 +639,8 @@ class WorkerOrder(PlanDb):
                 mock.patch.object(plan_store, "_fail", side_effect=sqlite3.OperationalError("disk I/O error")):
             self.assertTrue(loop.step())
         self.assertEqual([e for e in events if e != "turn"], [("read", ("received",))])
-        self.assertIn("Plan import failed: OperationalError: disk I/O error", out.getvalue())
+        self.assertIn(f"Plan import failed: OperationalError (plan file {plan})\n", out.getvalue())
+        self.assertNotIn("disk I/O error", out.getvalue())
         self.assertEqual(self.status(plan), "received")  # not stuck in importing
         self.assertTrue(self.step(loop))
         self.assertEqual(self.status(plan), "imported")
@@ -615,6 +649,51 @@ class WorkerOrder(PlanDb):
         self.add(plan_pdf(standard()))
         self.conn.execute(self.CLAIM_FAULT)
         self.assertFalse(self.step(self.loop(Recorder(self.conn, []))))
+
+    def test_n03_the_import_failure_log_has_the_exception_type_and_the_plan_file_id_and_no_message(self):
+        plan = self.add(plan_pdf(standard()), name="SECRETCO KHSX.pdf")
+        loop = self.loop(Recorder(self.conn, []))
+
+        def claim_then_fail(conn):
+            plan_store.claim_next(conn)
+            raise OSError("[Errno 13] Permission denied: '/srv/plans/SECRETCO KHSX.pdf'")
+
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch("hasc.worker.__main__.plan_store.import_next", claim_then_fail):
+            loop.step()
+        self.assertIn(f"Plan import failed: OSError (plan file {plan})\n", out.getvalue())
+        for leaked in ("SECRETCO", "/srv/plans", "Errno", "Permission denied"):
+            self.assertNotIn(leaked, out.getvalue())
+        self.assertEqual(self.status(plan), "received")
+
+    BLOCK_BOTH = """CREATE TRIGGER block_both BEFORE UPDATE OF status ON plan_files
+        WHEN NEW.status IN ('failed', 'received') BEGIN SELECT RAISE(ABORT, 'both writes blocked'); END"""
+
+    def test_n06_a_failed_status_write_and_a_failed_reset_leave_the_file_importing_until_the_next_healthy_step(self):
+        plan = self.add(plan_pdf(standard()))
+        self.queue_reads(1)
+        events = []
+        loop = self.loop(Recorder(self.conn, events))
+        self.conn.execute(self.BLOCK_BOTH)
+        with redirect_stdout(io.StringIO()), mock.patch.object(plan_store.plan_import, "parse_pdf", side_effect=ValueError("x")):
+            self.assertTrue(loop.step())
+            self.assertEqual(self.status(plan), "importing")  # neither write got through
+            self.assertFalse(loop.step())  # a second blocked step: the reset fails again, nothing is lost
+        self.assertEqual(self.status(plan), "importing")
+        self.assertEqual([e for e in events if e != "turn"], [("read", ("importing",))])  # the drain ran regardless
+        self.conn.execute("DROP TRIGGER block_both")
+        self.assertTrue(self.step(loop))
+        self.assertEqual(self.status(plan), "imported")
+        self.assertEqual(self.line_count(plan), 1)
+
+    def test_n06_a_withdrawn_file_is_not_touched_by_the_reset_that_follows_a_failed_one(self):
+        stuck, withdrawn = self.add(plan_pdf(standard(), tag="1")), self.add(plan_pdf(standard(), tag="2"))
+        plan_store.withdraw(self.conn, withdrawn, self.user_id, T0)
+        loop = self.loop(Recorder(self.conn, []))
+        loop.reset_due = True
+        self.assertTrue(self.step(loop))
+        self.assertEqual((self.status(stuck), self.status(withdrawn)), ("imported", "withdrawn"))
+        self.assertFalse(loop.reset_due)
 
 
 class EndToEnd(PlanDb):

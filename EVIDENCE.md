@@ -191,9 +191,9 @@ TEST gave FAIL on `0090e4a`. F12 and F13 are deferred by Lystiger; the rest are 
 
 | Finding | Fix | Proof (test names start `test_fNN_`) |
 |---|---|---|
-| F01 | `Loop.step` runs the plan import in its own handler: the error is printed (type and message, no file path), `importing` goes back to `received`, and the read drain still runs; the next loop retries | `WorkerOrder.test_f01_*` (3: trigger fault on the claim, a failing status write after a parse error, nothing else to do) |
+| F01 | `Loop.step` runs the plan import in its own handler: the error is printed (the type and the plan file id only, TEST r2 N03), `importing` goes back to `received`, and the read drain still runs; the next loop retries | `WorkerOrder.test_f01_*` (3: trigger fault on the claim, a failing status write after a parse error, nothing else to do) |
 | F02 | `stamp` keeps microseconds, so `received_at`, the derived plan time and the `current_plan_line` comparisons keep them | `CurrentLineCases.test_f02_*` (2: A at +0.100 s, B at +0.900 s, lookup at +0.500 s returns A) |
-| F03 | The numeric run is the one right after the core word and ends at the first non-number; a core word or numbers in the Note never form it; blank real cells give rule 2 | `StandardColumnArea.test_f03_*` (7, incl. the verdict's note-substitution case: rule 2, no target on the note's key) |
+| F03 | The numeric run is the one right after the core word and ends at the first non-number; a core word or numbers in the Note never form it; blank real cells give rule 2. Superseded by TEST r2 F03 below: on a page with a header the run is found by column position | `StandardColumnArea.test_f03_*` (7, incl. the verdict's note-substitution case: rule 2, no target on the note's key) |
 | F04 | `FolderScan` forgets a path absent from a scan | `FolderBackfill.test_f04_*` (2) |
 | F07 | stat before and after the read (size, mtime, inode); a difference stores nothing that scan | `FolderBackfill.test_f07_*` (3: size change mid-read, same size and mtime with another inode, a file that vanishes) |
 | F09 | `customer_key` is the name as written, folded; `current_plan_line` expands the looked-up customer to every spelling the current map treats as the same customer | `CurrentLineCases.test_f09_*` (3: alias added after import, alias removed, map read at lookup time) |
@@ -206,8 +206,29 @@ TEST gave FAIL on `0090e4a`. F12 and F13 are deferred by Lystiger; the rest are 
 ### Known limits (TEST r1)
 
 - F12: a standard line whose numeric run has the wrong count stores no number at all, so the fields a fixed-column export would identify (for example the 51 host rule-2 rows) reach the reviewer only as raw text. The test at `tests/test_plan_import.py` for seven numbers pins that.
-- Song Sao rows with a value after Tổng KL (the Corona column, e.g. `... 82,0 164,1 72 -`) are read from the end and can be mis-anchored; the formula check then fails them to rule 2, never `ok`.
+- Song Sao rows with a value after Tổng KL (the Corona column, e.g. `... 82,0 164,1 72 -`): closed by TEST r2 N01 below (one trailing number is dropped when Tổng KL fails the cross-check).
+- N02: rows written before a3583a3 keep the alias-canonical key; none exist outside dev.
 - F13: a filename-only plan time counts from 23:59 Vietnam time, so such a plan is not eligible for lookups on its own day, and a file named `dd.mm` with no year takes the year it was received, so a December file uploaded in January gets the new year. R3 leaves the time of day open.
+
+## TEST r2 fix round 3 (013 run A)
+
+TEST gave FAIL on `4237e73`: F03 still open, N01 to N06 new. N02 is void (no row written before a3583a3 exists outside dev; see Known limits (TEST r1)). Run `PYTHONPATH=. python -m unittest tests.test_plan_import tests.test_plan_store tests.test_plan_page`.
+
+| Finding | Fix | Proof |
+|---|---|---|
+| F03 | On a page whose header (the lines before the first machine line) holds `Dày` and `Rộng`, a standard line's run is the numbers that start within `COLUMN_TOLERANCE` (8 characters) of `Dày`'s character offset, right after a core word. A core word or numbers anywhere else (product, note) never form it; no number under `Dày` is rule 2. A page with no such header (continuation page) keeps the run right after the core word, and the line is rule 2 when another core word with a number after it stands later on the line. `extract_pages` applies NFC word by word and keeps every word at its layout column (a decomposed accent is an extra character in layout text, so plain NFC would move the later words of a row left). The generated test PDFs now draw each cell at its column's x in its own text object, header above, numbers under it | `DayColumn.test_r2_f03_*` (9: `CT201 giấy` in the note with blank and with real cells, a note starting with a core word with blank and with real cells, blank Dày, a number in the product name, left/centre/right alignment, accents stored as separate characters, a header without Dày and Rộng), `ContinuationPage.test_r2_f03_*` (3). The F03 adjacent-core and note-substitution tests still pass |
+| N01 | A Song Sao row is read only when Tổng KL is KL/1 cuộn x Chạy số cuộn within 1%; if not, one trailing number (a Corona value) is dropped and it is tested once more; then nothing is read (rule 2). Real rows pass (62,6 x 4 = 250,4 against 250,5) | `SongSaoTotalCrossCheck.test_n01_*` (4: the verdict's `200 100 110 90 1 1000 1000 19,5 18,5 72`, a valid row ending `2 82,0 164,1 72`, the 1% bound, a row that fits neither reading) |
+| N03 | The import error handler prints the exception type and the plan file id (`Plan import failed: OSError (plan file 3)`), never the message | `WorkerOrder.test_n03_*` (path-bearing `OSError`), `test_f01_*` updated |
+| N04 | `FolderScan.run` forgets every observation when the folder is unset, missing or cannot be listed (an unreadable folder still raises) | `FolderBackfill.test_n04_*` (2: folder renamed away for one scan, PDF changed in place with the same size, mtime and inode, stored after two stable scans; listing refused) |
+| N06 | When the failed-status write and the reset both raise, the `Loop` remembers it and resets every `importing` file before the next claim (the worker imports one file at a time, so none is in flight at the start of a step) | `WorkerOrder.test_n06_*` (2: one trigger blocking both writes then dropped; a withdrawn file is left alone) |
+| N05 | The note weight must be a standalone token: no letter, digit, underscore, dot, comma or minus directly before it (`X13,5 kg` is a code) | `StandardColumnArea.test_f10_only_a_whole_number_token_matches` (four more notes) |
+
+`COLUMN_TOLERANCE` is 8 characters. Measured on generated pages with the header cell "Dày mic" (7 characters): a number left-aligned starts at `Dày`, centred 1 to 4 characters right, right-aligned 3 (`1.200`) to 8 (one digit; two digits 7) characters right; three thicknesses centred or right-aligned start up to 1 left. The next column, Rộng, starts 15 characters on, so a blank Dày never lets Rộng's number stand in for it. A real export may align differently (UNPROVEN below).
+
+### Known limits (TEST r2)
+
+- On a continuation page (no header), a note that repeats a code and a core word (`... CT201 giấy 30 900 ...`) after blank number cells cannot be told from a product name with a core word before the real core, which must keep working, so such a line can still be read from the note. Pages with a header are exact.
+- The header offset is the first `Dày` among the lines before the page's first machine line, and only when `Rộng` is there too; a page whose header comes after its first machine line is read as a continuation page.
 
 ## UI work (ui-work skill)
 
@@ -218,8 +239,8 @@ TEST gave FAIL on `0090e4a`. F12 and F13 are deferred by Lystiger; the rest are 
 
 - `INSERT ... ON CONFLICT (sha256) DO NOTHING` instead of `INSERT OR IGNORE`: OR IGNORE would also swallow a CHECK failure.
 - User references in the three tables are `ON DELETE SET NULL`, as in the other tables.
-- Layout is decided per page: a page whose lines before the first machine line hold Xẻ, Set and Dao is Song Sao, else standard. A Song Sao page with no header is read as standard and its lines become `unparsed`. Song Sao numbers are read from the end (TEST r1 F05): the last five are Số cuộn/1, Chạy số mét, Chạy số cuộn, KL/1 cuộn and Tổng KL; before the Set Dao values (as many as `Set` words in the header, at least 1) come Dày, Ống, Rộng, Xẻ nắp (4), or Dày, Rộng, Xẻ nắp (3, Ống blank), or Rộng, Xẻ nắp (2, Dày and Ống blank, so rule 2); any other count leaves Dày and Rộng out (rule 2) and keeps the trailing five.
-- Standard number run: the numbers right after the core word, up to the first token that is not a number. The core word is the first one after the order date, preferring one right after the product code, so a core word in the customer name, the product or the note never starts the run (TEST r1 F03). A number directly followed by a word starting `kg` belongs to the note, so rule 7 can see `13,5 kg`. Any other number after Tổng KL is a ninth column (rule 2).
+- Layout is decided per page: a page whose lines before the first machine line hold Xẻ, Set and Dao is Song Sao, else standard. A Song Sao page with no header is read as standard and its lines become `unparsed`. Song Sao numbers are read from the end (TEST r1 F05): the last five are Số cuộn/1, Chạy số mét, Chạy số cuộn, KL/1 cuộn and Tổng KL; before the Set Dao values (as many as `Set` words in the header, at least 1) come Dày, Ống, Rộng, Xẻ nắp (4), or Dày, Rộng, Xẻ nắp (3, Ống blank), or Rộng, Xẻ nắp (2, Dày and Ống blank, so rule 2); any other count leaves Dày and Rộng out (rule 2) and keeps the trailing five. The trailing five must pass Tổng KL = KL/1 cuộn x Chạy số cuộn within 1% (one trailing number dropped once, for a Corona value); if not, no number is kept (TEST r2 N01).
+- Standard number run: with a `Dày`/`Rộng` header on the page, the numbers that start under `Dày` (within 8 characters) right after the core word, up to the first token that is not a number (TEST r2 F03). Without a header, the numbers right after the core word; the core word is the first one after the order date, preferring one right after the product code, and the last of core words standing next to each other (TEST r1 F03). A number directly followed by a word starting `kg` belongs to the note, so rule 7 can see `13,5 kg`. Any other number after Tổng KL is a ninth column (rule 2).
 - A standard line with fewer, more, or unmatched numbers stores no number at all (texts and values empty); the raw line text is kept. A Song Sao line keeps every clear field (see TEST r1 F05). Customer, date, core word and note are still stored.
 - Product and code on standard lines: the code is the last word before the core word that mixes letters and digits; the rest is the product. Song Sao: product is what lies between the order date (or machine) and the `CT`/`TĐ-` word, which is the code. A customer is only read when an order-date token follows it.
 - A file-name plan time counts from 23:59 Vietnam time of that day, as `plans.py` does; the year is the year of the received time (Vietnam).
@@ -232,6 +253,6 @@ TEST gave FAIL on `0090e4a`. F12 and F13 are deferred by Lystiger; the rest are 
 
 ## UNPROVEN
 
-- Real KHSX PDFs: the column handling of `plan_import.py` follows the spec's description, not a real file; criterion 4 (host) is the proof. Layout-mode text of the real files may place cells differently from the made-up ones (wrapped cells, Song Sao header split over lines).
+- Real KHSX PDFs: the column handling of `plan_import.py` follows the spec's description, not a real file; criterion 4 (host) is the proof. The 8-character `COLUMN_TOLERANCE` was measured on generated pages only: if the real export aligns the Dày numbers further from the header, rule-5 counts drop and the host report shows it. Layout-mode text of the real files may place cells differently from the made-up ones (wrapped cells, Song Sao header split over lines).
 - Import time and memory of the 198-page 12.11 on the office PC (criterion 4 and the first live upload).
 - Alias consistency after a names-file change (F09) is covered by tests with an injected map and with the env file; the live names file of the office PC is not read here.
