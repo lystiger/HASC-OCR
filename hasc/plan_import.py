@@ -1,10 +1,13 @@
-"""KHSX import: read a plan PDF into lines and check each line against the spreadsheet's own formula family.
+"""KHSX import: read a plan workbook (.xlsx) into lines and check each line against the spreadsheet's own formula family.
 
-Decision 013 part 1, spec r3 R6 and R7. Everything here is pure: bytes or page text in, lines and verdicts out.
-It must not import hasc.web, hasc.reader, hasc.db or hasc.worker (tests/test_import_boundaries.py).
+Decision 013 part 1, spec r4. Everything here is pure: bytes in, lines and verdicts out. It must not import hasc.web,
+hasc.reader, hasc.db or hasc.worker (tests/test_import_boundaries.py).
 
-Run `python -m hasc.plan_import --report FILE.pdf ...` to parse and check files and print counts and page numbers
-only (no customer names, products or codes).
+The newest `KHSX MM.YY` sheet and `khsx song sao` are read twice with openpyxl, once for the formulas and once for the
+values Excel saved beside them. No formula is evaluated here.
+
+Run `python -m hasc.plan_import --report FILE.xlsx ...` to read and check files and print counts and row numbers only
+(no customer names, products or codes).
 """
 import argparse
 import io
@@ -12,31 +15,24 @@ import re
 import sys
 import time
 import unicodedata
+import zipfile
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
-from hasc.plans import CORE_WORDS, FILE_DATE, MACHINE, RECEIVED, SONG_SAO_CODE, UPDATED, VN
+import openpyxl
+
+from hasc.plans import VN
 
 NUMBERS = ("thickness", "width", "per_core", "metres", "rolls", "total_metres", "kl", "total_kl")
-LAYOUTS = ("standard", "song_sao", "bag", "unparsed")
-
-# R6: a line with nine or ten numbers is read as several thickness values when the extra numbers before the width
-# all lie in this range and within this share of each other.
-THICKNESS_LIKE = (5, 300)
-THICKNESS_SPREAD = 1.2
-# R6: Song Sao lines end with Số cuộn/1, Chạy số mét, Chạy số cuộn, KL/1 cuộn, Tổng KL, taken from the end. Before the
-# Set Dao values come Dày, Ống, Rộng, Xẻ nắp, and Ống (often Dày too) can be blank.
-SONG_SAO_TRAILING = 5
-# A Song Sao row is trusted only when Tổng KL is KL/1 cuộn x Chạy số cuộn within this share (real rows: 250,4 and 250,5).
-SONG_SAO_TOTAL_MARGIN = 0.01
-# A standard line's numbers start under the page header's `Dày`, give or take this many characters of pypdf layout
-# text. The header cell is "Dày mic", seven characters wide. Measured on generated pages (tests/test_plan_import.py,
-# class DayColumn) a number starts at `Dày` (left-aligned) up to 8 characters right of it (one digit right-aligned; two
-# digits start 7 right, centred 3 or 4). The next column, Rộng, starts 15 characters on, so a blank Dày cell never
-# lets Rộng's number stand in for it, and a note, far to the right, never falls inside.
-COLUMN_TOLERANCE = 8
+LAYOUTS = ("standard", "song_sao")
+RULES = (2, 4, 5, 6, 7, 8, 9)
 EPSILON = 1e-9  # inclusive bounds survive float error
+
+MACHINE = re.compile(r"[TM][0-9]+")
+MONTH_SHEET = re.compile(r"khsx\s*(0?[1-9]|1[0-2])\.([0-9]{2})")
+SONG_SAO_SHEET = "khsx song sao"
+HEADER_ROWS = 30  # the header is the first row within these that holds the machine and the thickness headers
 
 NUMBER_TOKEN = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
 WHOLE = re.compile(r"[0-9]+")
@@ -44,10 +40,8 @@ THOUSANDS = re.compile(r"[1-9][0-9]{0,2}(?:\.[0-9]{3})+(?:,[0-9]+)?")
 DECIMAL = re.compile(r"[0-9]+,[0-9]+")
 # A whole number token before `kg`: a minus sign, letter, digit, dot or comma right before it makes it another token
 # ("X13,5 kg" is a code, not a weight).
-KG_IN_NOTE = re.compile(r"(?<![\w.,\-\u2212\u2013])([0-9]+(?:[.,][0-9]+)?)\s*kg", re.IGNORECASE)
-WORD = re.compile(r"\S+")
-CODE_TOKEN = re.compile(r"(?=\S*[^\W\d_])(?=\S*[0-9])\S+")
-BAG_SIZE = re.compile(r"(?:[0-9][0-9.,]*)?cm\.?")
+KG_IN_NOTE = re.compile(r"(?<![\w.,\-−–])([0-9]+(?:[.,][0-9]+)?)\s*kg", re.IGNORECASE)
+MODIFIED = re.compile(rb"<dcterms:modified[^>]*>\s*([^<]*?)\s*</dcterms:modified>")
 
 
 @dataclass(frozen=True)
@@ -67,14 +61,62 @@ class Limits:
 
 LIMITS = Limits()
 
+# The numbers a check needs. A formula behind one of them with no value saved beside it is rule 2.
+OPERANDS = ("thickness", "width", "metres", "kl", "rolls", "total_metres")
+NOT_CALCULATED = "tệp chưa được Excel tính lại"
+
+
+class PlanImportError(Exception):
+    """The workbook cannot be read as a plan; the message is for the office member (Vietnamese)."""
+
+
+@dataclass(frozen=True)
+class Column:
+    """One column found by its header text: the field it fills, the header starts with (or equals, when `exact`) any of
+    `texts` (whitespace collapsed, case folded), and `label` names it when a required column is missing."""
+    name: str
+    texts: tuple
+    label: str
+    exact: bool = False
+    required: bool = False
+
+    def matches(self, header):
+        return header in self.texts if self.exact else header.startswith(self.texts)
+
+
+def _number_columns(*specs):
+    return tuple(Column(name, texts, label, exact, True) for name, texts, label, exact in specs)
+
+
+TEXT_COLUMNS = (Column("customer", ("khách hàng",), "Khách hàng"), Column("order_date", ("ngày nhận",), "Ngày nhận đơn"),
+                Column("product", ("loại",), "Loại sản phẩm"), Column("code", ("ct",), "CT Mã số"),
+                Column("core", ("lõi",), "Lõi"), Column("note", ("note", "nội dung"), "Note", exact=True))
+STANDARD_COLUMNS = (
+    Column("machine", ("máy",), "Máy", exact=True, required=True),
+    *_number_columns(("thickness", ("dày",), "Dày", False), ("width", ("rộng",), "Rộng", False),
+                     ("per_core", ("số cuộn/1",), "Số cuộn/1 lượt", False),
+                     ("metres", ("chạy số mét",), "Chạy số mét", False), ("rolls", ("số cuộn",), "Số cuộn", True),
+                     ("total_metres", ("tổng mét",), "Tổng mét", False), ("kl", ("kl/",), "KL/cuộn", False),
+                     ("total_kl", ("tổng kl",), "Tổng KL", False)),
+    *TEXT_COLUMNS)
+SONG_SAO_COLUMNS = (
+    Column("machine", ("stt",), "STT", exact=True, required=True),
+    *_number_columns(("thickness", ("dày",), "Dày", False), ("per_core", ("số cuộn/1",), "Số cuộn/1 lượt", False),
+                     ("metres", ("chạy số mét",), "Chạy số mét", False),
+                     ("rolls", ("chạy số cuộn",), "Chạy số cuộn", False), ("kl", ("kl/",), "KL/1 cuộn", False),
+                     ("total_kl", ("tổng kl",), "Tổng KL", False)),
+    *TEXT_COLUMNS)
+# Song Sao has no header over its width: it is the column right of the one headed "Ống Rộng".
+SONG_SAO_WIDTH_AFTER = "ống rộng"
+LAYOUT_COLUMNS = {"standard": STANDARD_COLUMNS, "song_sao": SONG_SAO_COLUMNS}
+
 
 @dataclass(frozen=True)
 class Line:
-    page: int
-    position: int  # 1-based among the lines stored from that page
+    sheet: str
+    row: int  # the worksheet row
     layout: str
     machine: str
-    raw: str
     customer: str | None = None
     customer_key: str | None = None
     order_date: str | None = None
@@ -82,9 +124,10 @@ class Line:
     code: str | None = None
     core: str | None = None
     note: str | None = None
-    texts: dict = field(default_factory=dict)  # number name -> as written; absent when the line gave nothing clear
+    texts: dict = field(default_factory=dict)  # number name -> as written; absent when the cell was empty
     values: dict = field(default_factory=dict)  # number name -> parsed float or None
-    shape: str = "complete"  # complete | multi_thickness | incomplete
+    kl_formula: str | None = None  # the KL/cuộn cell's formula text; None when it was typed
+    uncalculated: tuple = ()  # numbers whose cell holds a formula with no value saved beside it
 
     def text(self, name):
         return self.texts.get(name)
@@ -94,22 +137,32 @@ class Line:
 
 
 @dataclass(frozen=True)
+class SheetRead:
+    name: str
+    layout: str
+    skipped: int  # filled rows below the header with no machine in the first column
+
+
+@dataclass(frozen=True)
 class Parsed:
-    pages: int
+    sheets: tuple
     lines: tuple
-    skipped: int
-    header_time: datetime | None
+    saved: datetime | None  # core.xml dcterms:modified, UTC
+
+    @property
+    def skipped(self):
+        return sum(sheet.skipped for sheet in self.sheets)
 
 
 @dataclass(frozen=True)
 class Check:
-    status: str  # ok | ask | none
+    status: str  # ok | ask
     rule: int
     reason: str | None = None
 
 
 def parse_number(text):
-    """R6: a comma is the decimal mark, a dot followed by exactly three digits is a thousands mark; else None."""
+    """A comma is the decimal mark, a dot followed by exactly three digits is a thousands mark; else None."""
     if WHOLE.fullmatch(text):
         return float(text)
     if THOUSANDS.fullmatch(text) or DECIMAL.fullmatch(text):
@@ -117,272 +170,199 @@ def parse_number(text):
     return None
 
 
-def _is_number(token):
-    return NUMBER_TOKEN.fullmatch(token) is not None
-
-
-def _belongs_to_note(tokens, index):
-    """A number right before `kg` is the note's ("13,5 kg"), not a column."""
-    return index + 1 < len(tokens) and tokens[index + 1].casefold().startswith("kg")
-
-
-def _thickness_like(texts):
-    values = [parse_number(text) for text in texts]
-    if any(v is None or not THICKNESS_LIKE[0] <= v <= THICKNESS_LIKE[1] for v in values):
-        return False
-    return max(values) <= min(values) * THICKNESS_SPREAD
-
-
 def customer_key(customer):
     """The customer as written, spaces collapsed and case folded. The alias map is applied at lookup, never stored."""
     return " ".join(customer.split()).casefold() if customer and customer.strip() else None
 
 
-def _numbers(texts):
-    return ({name: text for name, text in texts.items()},
-            {name: parse_number(text) for name, text in texts.items()})
+def kg_text(value):
+    """13.5 as 13,5; 1200.0 as 1200; two decimals at most."""
+    return None if value is None else f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
-def _standard_columns(run):
-    """The eight columns of a number run and the line's shape; nothing is guessed from another count."""
-    if len(run) == 8:
-        return "complete", dict(zip(NUMBERS, run))
-    extra = len(run) - 8
-    if extra in (1, 2) and _thickness_like(run[:extra + 1]):
-        return "multi_thickness", dict(zip(NUMBERS, [run[0], *run[extra + 1:]]))
-    return "incomplete", {}
+# -- reading the workbook ----------------------------------------------------------------------------------------
 
 
-def _words(tokens):
-    """Product and code between the order date and the core word: the code is the last word mixing letters and digits."""
-    code = tokens[-1] if tokens and CODE_TOKEN.fullmatch(tokens[-1]) else None
-    product = " ".join(tokens[:-1] if code else tokens)
-    return product or None, code
+def _fold(cell):
+    return " ".join(unicodedata.normalize("NFC", str(cell)).split()).casefold() if cell is not None else ""
 
 
-def _front(tokens, stop):
-    """Customer, its key, the order date and the words up to `stop` (the core word or the product code)."""
-    received = next((i for i in range(1, stop) if RECEIVED.fullmatch(tokens[i])), None)
-    if received is None:
-        return None, None, None, tokens[1:stop]
-    customer = " ".join(tokens[1:received]) or None
-    return customer, customer_key(customer), tokens[received], tokens[received + 1:stop]
+def _at(row, index):
+    return row[index] if index is not None and index < len(row) else None
 
 
-def _core_index(tokens):
-    """The core word of a standard line: the first one after the order date, preferring one right after the product
-    code; when core words stand next to each other, the last of that run. Words in the customer name, the product or
-    the note never stand in for it."""
-    candidates = [i for i, word in enumerate(tokens[1:], 1) if word.casefold() in CORE_WORDS]
-    dated = [i for i in candidates if any(RECEIVED.fullmatch(word) for word in tokens[1:i])]
-    pool = dated or candidates
-    core = next((i for i in pool if i > 1 and CODE_TOKEN.fullmatch(tokens[i - 1])), pool[0] if pool else None)
-    while core is not None and core + 1 < len(tokens) and tokens[core + 1].casefold() in CORE_WORDS:
-        core += 1
-    return core
-
-
-def _run_end(tokens, start):
-    end = start
-    while end < len(tokens) and _is_number(tokens[end]) and not _belongs_to_note(tokens, end):
-        end += 1
-    return end
-
-
-def _core_follows_with_numbers(tokens, start):
-    """True when a core word with a number right after it stands anywhere from `start` on."""
-    return any(tokens[i].casefold() in CORE_WORDS and _is_number(tokens[i + 1]) and not _belongs_to_note(tokens, i + 1)
-               for i in range(start, len(tokens) - 1))
-
-
-def _core_and_run(tokens, starts, anchor):
-    """(core index, end of the number run) for a standard line, or None when it has no core word.
-
-    With the page's Dày offset, the run is the numbers that start under that column right after a core word; a core
-    word or numbers anywhere else (product, note) never form it, so a line with blank cells has an empty run. Without
-    it (a continuation page) the run is the one right after the core word, and a line is read only when no other core
-    word with numbers after it stands later on the line (a note that repeats a plan line)."""
-    left = len(tokens)
-    if anchor is not None:
-        under = next((i for i in range(2, len(tokens))
-                      if tokens[i - 1].casefold() in CORE_WORDS and _is_number(tokens[i])
-                      and not _belongs_to_note(tokens, i) and abs(starts[i] - anchor) <= COLUMN_TOLERANCE), None)
-        if under is not None:
-            return under - 1, _run_end(tokens, under)
-        left = sum(1 for start in starts if start < anchor)  # no run: the core word is one left of the Dày column
-    core = _core_index(tokens[:left])
-    if core is None:
-        core = _core_index(tokens)
-    if core is None:
+def _cell_text(cell):
+    """A text cell as the office reads it: dates as dd/mm/yyyy, numbers without a trailing .0; blank is None."""
+    if cell is None or isinstance(cell, bool):
         return None
-    end = _run_end(tokens, core + 1) if anchor is None else core + 1
-    if end > core + 1 and _core_follows_with_numbers(tokens, end):
-        end = core + 1
-    return core, end
+    if isinstance(cell, (datetime, date)):
+        return f"{cell:%d/%m/%Y}"
+    if isinstance(cell, float) and cell.is_integer():
+        cell = int(cell)
+    return " ".join(str(cell).split()) or None
 
 
-def _standard_line(raw, tokens, starts, page, position, anchor):
-    found = _core_and_run(tokens, starts, anchor)
+def _shown(value):
+    """A saved number as Excel's General format shows it, with the comma decimal mark."""
+    return f"{value:.15g}".replace(".", ",")
+
+
+def _number(cached):
+    """(text, value) of a cell's saved value: a numeric cell is a real, a text cell takes the number rules."""
+    if isinstance(cached, bool) or cached is None:
+        return None, None
+    if isinstance(cached, (int, float)):
+        value = float(cached)
+        return (_shown(value), value) if value == value and abs(value) != float("inf") else (None, None)
+    if isinstance(cached, str):
+        text = cached.strip()
+        return (text, parse_number(text)) if text else (None, None)
+    return None, None
+
+
+def _formula(cell):
+    """The formula text of a cell read without values, or None for a typed value."""
+    text = getattr(cell, "text", cell)
+    return text if isinstance(text, str) and text.startswith("=") else None
+
+
+def _is_filled(cell):
+    return cell is not None and (not isinstance(cell, str) or bool(cell.strip()))
+
+
+def _find_header(rows, first_header):
+    """The 1-based row and the folded cells of the first row within HEADER_ROWS with the machine header and one
+    starting `dày`; None when there is none."""
+    for number, row in enumerate(rows[:HEADER_ROWS], 1):
+        cells = [_fold(cell) for cell in row]
+        if first_header in cells and any(cell.startswith("dày") for cell in cells):
+            return number, cells
+    return None
+
+
+def _columns(sheet, layout, header):
+    """Field name -> column index, by header text. A missing required column fails the import naming it."""
+    found = {}
+    for column in LAYOUT_COLUMNS[layout]:
+        index = next((i for i, text in enumerate(header) if column.matches(text)), None)
+        if index is None and column.required:
+            raise PlanImportError(f"Thiếu cột «{column.label}» ở trang {sheet}")
+        if index is not None:
+            found[column.name] = index
+    if layout == "song_sao":
+        anchor = next((i for i, text in enumerate(header) if text.startswith(SONG_SAO_WIDTH_AFTER)), None)
+        if anchor is None:
+            raise PlanImportError(f"Thiếu cột «Ống Rộng» ở trang {sheet}")
+        found["width"] = anchor + 1
+    return found
+
+
+def _read_line(sheet, layout, number, columns, formulas, values):
+    machine = _cell_text(_at(values, columns["machine"]))
+    texts, parsed, missing = {}, {}, []
+    for name in NUMBERS:
+        text, value = _number(_at(values, columns.get(name)))
+        if text is not None:
+            texts[name] = text
+        parsed[name] = value
+        if value is None and _formula(_at(formulas, columns.get(name))) and _at(values, columns.get(name)) is None:
+            missing.append(name)
+    customer = _cell_text(_at(values, columns.get("customer")))
+    return Line(sheet, number, layout, machine, customer, customer_key(customer),
+                _cell_text(_at(values, columns.get("order_date"))), _cell_text(_at(values, columns.get("product"))),
+                _cell_text(_at(values, columns.get("code"))), _cell_text(_at(values, columns.get("core"))),
+                _cell_text(_at(values, columns.get("note"))), texts, parsed,
+                _formula(_at(formulas, columns.get("kl"))), tuple(missing))
+
+
+def _read_sheet(name, layout, formula_sheet, value_sheet):
+    """(lines, skipped) of one sheet. Both reads go row by row; openpyxl pads a gap, so row n is the nth row."""
+    for sheet in (formula_sheet, value_sheet):
+        sheet.reset_dimensions()  # a read-only sheet stops at its declared size, which a file may state wrongly
+    formula_rows = list(formula_sheet.iter_rows(values_only=True))
+    value_rows = list(value_sheet.iter_rows(values_only=True))
+    first = "stt" if layout == "song_sao" else "máy"
+    found = _find_header(value_rows, first)
     if found is None:
+        raise PlanImportError(f"Không tìm thấy dòng tiêu đề ({'Máy' if layout == 'standard' else 'STT'}, Dày) ở trang {name}")
+    header_row, header = found
+    columns = _columns(name, layout, header)
+    lines, skipped = [], 0
+    for number in range(header_row + 1, len(value_rows) + 1):
+        values = value_rows[number - 1]
+        formulas = formula_rows[number - 1] if number <= len(formula_rows) else ()
+        machine = _cell_text(_at(values, columns["machine"]))
+        if machine is not None and MACHINE.fullmatch(machine):
+            lines.append(_read_line(name, layout, number, columns, formulas, values))
+        elif any(_is_filled(cell) for cell in values):
+            skipped += 1
+    return lines, skipped
+
+
+def _month_sheet(names):
+    """The `KHSX MM.YY` sheet with the highest (year, month), or None."""
+    months = []
+    for name in names:
+        found = MONTH_SHEET.fullmatch(" ".join(name.split()).casefold())
+        if found:
+            months.append(((2000 + int(found[2]), int(found[1])), name))
+    return max(months, key=lambda month: month[0], default=(None, None))[1]
+
+
+def saved_time(data):
+    """docProps/core.xml dcterms:modified as an aware UTC time; None when absent or unreadable."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            found = MODIFIED.search(archive.read("docProps/core.xml"))
+        if found is None:
+            return None
+        moment = datetime.fromisoformat(found[1].decode())
+    except (KeyError, ValueError, zipfile.BadZipFile):
         return None
-    core, end = found
-    shape, texts = _standard_columns(tokens[core + 1:end])
-    customer, key, order_date, words = _front(tokens, core)
-    product, code = _words(words)
-    texts, values = _numbers(texts)
-    return Line(page, position, "standard", tokens[0], raw, customer, key, order_date, product, code,
-                tokens[core], " ".join(tokens[end:]) or None, texts, values, shape)
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
 
-def _song_sao_total_agrees(tail):
-    """Chạy số cuộn x KL/1 cuộn is Tổng KL, within SONG_SAO_TOTAL_MARGIN."""
-    rolls, kl, total = (parse_number(text) for text in tail[2:])
-    if rolls is None or kl is None or total is None or rolls * kl <= 0:
-        return False
-    return abs(total - rolls * kl) <= SONG_SAO_TOTAL_MARGIN * rolls * kl + EPSILON
+def _open(data, data_only):
+    """openpyxl read-only. It refuses a file whose core.xml dates it cannot parse, and the plan time then falls back to
+    the time received, so such a file is opened again without core.xml."""
+    try:
+        return openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=data_only)
+    except ValueError:
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as target:
+            for item in source.infolist():
+                if item.filename != "docProps/core.xml":
+                    target.writestr(item, source.read(item.filename))
+        return openpyxl.load_workbook(io.BytesIO(out.getvalue()), read_only=True, data_only=data_only)
 
 
-def _song_sao_columns(run, sets):
-    """Number name -> text for a Song Sao number run, read from the end. Every clear field is kept. Before the Set Dao
-    values: Dày, Ống, Rộng, Xẻ nắp (Ống blank: Dày, Rộng, Xẻ nắp; Dày blank too: Rộng, Xẻ nắp). Any other count leaves
-    Dày and Rộng out. A value after Tổng KL (Corona) shifts the last five by one, so when they fail the cross-check
-    one trailing number is dropped and the check is made once more; if that fails too nothing is read.
-    Returns (columns, complete)."""
-    run = next((read for read in (run, run[:-1])
-                if len(read) >= SONG_SAO_TRAILING and _song_sao_total_agrees(read[-SONG_SAO_TRAILING:])), None)
-    if run is None:
-        return {}, False
-    columns = dict(zip(("per_core", "metres", "rolls", "kl", "total_kl"), run[-SONG_SAO_TRAILING:]))
-    leading = run[:max(0, len(run) - SONG_SAO_TRAILING - sets)]
-    if len(leading) == 4:
-        columns.update(thickness=leading[0], width=leading[2])
-    elif len(leading) == 3:
-        columns.update(thickness=leading[0], width=leading[1])
-    elif len(leading) == 2:
-        columns.update(width=leading[0])
-    return columns, len(leading) in (3, 4)
+def parse_workbook(data):
+    """R4 reader: the newest month sheet and the Song Sao sheet. Raises PlanImportError when no month sheet or a
+    required column is missing, and whatever openpyxl raises on a file it cannot open."""
+    values = _open(data, data_only=True)
+    formulas = _open(data, data_only=False)
+    try:
+        month = _month_sheet(values.sheetnames)
+        if month is None:
+            raise PlanImportError("Không tìm thấy trang KHSX tháng")
+        song_sao = next((name for name in values.sheetnames if " ".join(name.split()).casefold() == SONG_SAO_SHEET), None)
+        sheets, lines = [], []
+        for name, layout in ((month, "standard"), (song_sao, "song_sao")):
+            if name is not None:
+                read, skipped = _read_sheet(name, layout, formulas[name], values[name])
+                sheets.append(SheetRead(name, layout, skipped))
+                lines.extend(read)
+        return Parsed(tuple(sheets), tuple(lines), saved_time(data))
+    finally:
+        values.close()
+        formulas.close()
 
 
-def _song_sao_line(raw, tokens, page, position, sets):
-    at = next((i for i, word in enumerate(tokens[1:], 1) if word.startswith(SONG_SAO_CODE)), None)
-    if at is None:
-        return None
-    start = len(tokens)
-    while start > at + 1 and _is_number(tokens[start - 1]):
-        start -= 1
-    customer, key, order_date, words = _front(tokens, at)
-    columns, complete = _song_sao_columns(tokens[start:], sets)
-    texts, values = _numbers(columns)
-    return Line(page, position, "song_sao", tokens[0], raw, customer, key, order_date, " ".join(words) or None,
-                tokens[at], texts=texts, values=values, shape="complete" if complete else "incomplete")
-
-
-def _is_bag(tokens):
-    return any(word.casefold() == "túi" or BAG_SIZE.fullmatch(word.casefold()) for word in tokens[1:])
-
-
-def _song_sao_header(lines):
-    """The page's header, the lines before its first machine line, holds Xẻ, Set and Dao: how many `Set` columns."""
-    header = []
-    for text in lines:
-        tokens = text.split()
-        if tokens and MACHINE.fullmatch(tokens[0]):
-            break
-        header.extend(word.casefold() for word in tokens)
-    if {"xẻ", "set", "dao"} <= set(header):
-        return max(1, header.count("set"))
-    return None
-
-
-def _day_column(lines):
-    """The character offset of `Dày` on the header line that also holds `Rộng` (the first such line before the page's
-    first machine line); None when no header line does (a continuation page). A title or note line with a word that
-    starts `dày` never sets it."""
-    for text in lines:
-        if MACHINE.fullmatch(text.split()[0]):
-            break
-        words = [(word.group().casefold(), word.start()) for word in WORD.finditer(text)]
-        if any(word.startswith("rộng") for word, _ in words):
-            return next((start for word, start in words if word.startswith("dày")), None)
-    return None
-
-
-def parse_pages(pages):
-    lines, skipped, header_time = [], 0, None
-    for number, text in enumerate(pages, 1):
-        rows = [row for row in text.splitlines() if row.strip()]
-        sets = _song_sao_header(rows)
-        anchor = _day_column(rows) if sets is None else None
-        if number == 1:
-            header_time = _header_time(text)
-        position = 0
-        for row in rows:
-            words = list(WORD.finditer(row))
-            tokens = [word.group() for word in words]
-            if not MACHINE.fullmatch(tokens[0]):
-                skipped += 1
-                continue
-            position += 1
-            if sets is None:
-                line = _standard_line(row.strip(), tokens, [word.start() for word in words], number, position, anchor)
-            else:
-                line = _song_sao_line(row.strip(), tokens, number, position, sets)
-            if line is None:
-                layout = "bag" if _is_bag(tokens) else "unparsed"
-                line = Line(number, position, layout, tokens[0], row.strip())
-            lines.append(line)
-    return Parsed(len(pages), tuple(lines), skipped, header_time)
-
-
-def _nfc_keeping_columns(text):
-    """NFC with every word left at the column it started in. A letter and its accent are two characters in layout text,
-    and the padding counts both, so plain NFC would pull every later word of a row left by its accents."""
-    rows = []
-    for row in text.splitlines():
-        out = ""
-        for word in WORD.finditer(row):
-            out += " " * (word.start() - len(out)) + unicodedata.normalize("NFC", word.group())
-        rows.append(out)
-    return "\n".join(rows)
-
-
-def extract_pages(data):
-    """Page texts in pypdf's layout mode, NFC, words at their layout columns. Raises on a file pypdf cannot read."""
-    import pypdf
-
-    reader = pypdf.PdfReader(io.BytesIO(data))
-    return [_nfc_keeping_columns(page.extract_text(extraction_mode="layout")) for page in reader.pages]
-
-
-def parse_pdf(data):
-    return parse_pages(extract_pages(data))
-
-
-def _header_time(first_page):
-    for found in UPDATED.finditer(first_page):
-        day, month, year, hour, minute = map(int, found.groups())
-        try:
-            return datetime(year, month, day, hour, minute, tzinfo=VN)
-        except ValueError:
-            continue
-    return None
-
-
-def plan_time(parsed, display_name, received_at):
-    """R9: the first dd/mm/yyyy hh:mm on page 1 (header); else the file name's dd.mm[.yyyy] (file_name), counted from
-    the end of that day as plans.py does; else the time the file was received. Returns (aware datetime, source)."""
-    if parsed.header_time:
-        return parsed.header_time, "header"
-    found = FILE_DATE.search(display_name or "")
-    if found:
-        day, month = int(found[1]), int(found[2])
-        year = int(found[3]) if found[3] else received_at.astimezone(VN).year
-        try:
-            return datetime(year, month, day, 23, 59, tzinfo=VN), "file_name"
-        except ValueError:
-            pass
+def plan_time(parsed, received_at):
+    """R9: the time the workbook was saved (core.xml); else the time it was received. Returns (aware datetime, source)."""
+    if parsed.saved:
+        return parsed.saved, "saved"
     return received_at, "received"
-
 
 def family(thickness, width, metres, limits=LIMITS):
     """Every kg per roll the spreadsheet's formulas can give for these operands."""
@@ -429,12 +409,10 @@ def one_decimal(value):
 
 def check_line(line, limits=LIMITS):
     """R7: the first rule that matches wins."""
-    if line.layout in ("bag", "unparsed"):
-        return Check("none", 1)
-    if line.shape == "multi_thickness":
-        return Check("ask", 3, "dày ghi nhiều số")
     t, w, m, kl = (line.value(name) for name in ("thickness", "width", "metres", "kl"))
-    if line.shape == "incomplete" or any(v is None or v <= 0 for v in (t, w, m, kl)):
+    if any(name in line.uncalculated for name in OPERANDS):
+        return Check("ask", 2, NOT_CALCULATED)
+    if any(v is None or v <= 0 for v in (t, w, m, kl)):
         return Check("ask", 2, "không đọc đủ cột")
     if not limits.thickness_range[0] <= t <= limits.thickness_range[1] \
             or not limits.width_range[0] <= w <= limits.width_range[1]:
@@ -450,7 +428,7 @@ def check_line(line, limits=LIMITS):
         return Check("ask", 7, f"theo ghi chú: {kg} kg/cuộn")
     if fits:
         return Check("ask", 8, "số mét/cuộn không khớp tổng mét")
-    return Check("ask", 9, f"in {line.text('kl')} kg, công thức ra {one_decimal(formula_value(line, limits))} kg")
+    return Check("ask", 9, f"in {kg_text(kl)} kg, công thức ra {one_decimal(formula_value(line, limits))} kg")
 
 
 def total_kl_off(line, limits=LIMITS):
@@ -465,45 +443,42 @@ def total_kl_off(line, limits=LIMITS):
 # -- python -m hasc.plan_import --report -------------------------------------------------------------------------
 
 
-def _pages_text(counts):
-    return ", ".join(f"{page}:{count}" if count > 1 else str(page) for page, count in sorted(counts.items()))
+def _rows_text(rows):
+    return ", ".join(map(str, rows)) or "none"
 
 
 def report(path, out):
-    """Counts and page numbers for one file. No customer, product or code is printed."""
+    """Counts and row numbers for one file. No customer, product, code or folder path is printed."""
     started = time.perf_counter()
-    data = Path(path).read_bytes()
-    parsed = parse_pdf(data)
+    parsed = parse_workbook(Path(path).read_bytes())
     checks = [(line, check_line(line)) for line in parsed.lines]
     seconds = time.perf_counter() - started
-    name = Path(path).name
-    when, source = plan_time(parsed, name, datetime.now(timezone.utc))
-    layouts = {name: sum(1 for line in parsed.lines if line.layout == name) for name in LAYOUTS}
-    rules = {rule: sum(1 for _, check in checks if check.rule == rule) for rule in range(1, 10)}
-    print(f"{name}: {parsed.pages} pages, {len(parsed.lines)} machine lines, "
-          f"{parsed.skipped} skipped lines, {seconds:.1f} s", file=out)
+    when, source = plan_time(parsed, datetime.now(timezone.utc))
+    print(f"{Path(path).name}: {len(parsed.sheets)} sheets read, {len(parsed.lines)} machine lines, "
+          f"{parsed.skipped} skipped rows, {seconds:.1f} s", file=out)
     print(f"  plan time {when.astimezone(VN):%Y-%m-%d %H:%M} ({source})", file=out)
-    print("  layouts " + ", ".join(f"{name} {count}" for name, count in layouts.items()), file=out)
-    print("  rules " + ", ".join(f"{rule}: {count}" for rule, count in rules.items())
-          + f"; Tổng KL lệch {sum(total_kl_off(line) for line in parsed.lines)}", file=out)
-    for rule in (2, 3):
-        counts = {}
-        for line, check in checks:
-            if check.rule == rule:
-                counts[line.page] = counts.get(line.page, 0) + 1
-        print(f"  rule {rule} pages (page:lines) " + (_pages_text(counts) or "none"), file=out)
+    for sheet in parsed.sheets:
+        own = [(line, check) for line, check in checks if line.sheet == sheet.name]
+        counts = {rule: sum(1 for _, check in own if check.rule == rule) for rule in RULES}
+        print(f"  sheet {sheet.name} ({sheet.layout}): {len(own)} lines, {sheet.skipped} skipped rows", file=out)
+        print("    rules " + ", ".join(f"{rule}: {count}" for rule, count in counts.items())
+              + f"; Tổng KL lệch {sum(total_kl_off(line) for line, _ in own)}", file=out)
+        print(f"    rule 2 rows {_rows_text(line.row for line, check in own if check.rule == 2)}", file=out)
 
 
 def main(argv=None, out=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--report", nargs="+", metavar="PDF", required=True,
-                        help="parse and check these files and print counts and page numbers only")
+    parser.add_argument("--report", nargs="+", metavar="XLSX", required=True,
+                        help="read and check these workbooks and print counts and row numbers only")
     args = parser.parse_args(argv)
     out = out or sys.stdout
     failed = False
     for path in args.report:
         try:
             report(path, out)
+        except PlanImportError as error:
+            failed = True
+            print(f"{Path(path).name}: {error}", file=out)
         except Exception as error:  # one unreadable file must not hide the others
             failed = True
             print(f"{Path(path).name}: cannot read ({type(error).__name__})", file=out)
