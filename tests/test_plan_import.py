@@ -424,6 +424,11 @@ class DayColumn(unittest.TestCase):
         self.assertEqual((first.texts, second.texts), (BASE, BASE))
         self.assertEqual((first.customer, first.product, second.core), ("Công ty Đông Á Châu", "Màng nhựa trắng", "giấy"))
 
+    def test_r4_f03_criterion_2_a_title_line_with_a_dày_word_above_the_column_header_does_not_set_the_anchor(self):
+        title = Row([("customer", "độ dày theo khách"), ("core", "dày")])
+        lines = parse_pdf(pdf_pages([[title, STANDARD_HEADER, standard(), standard(customer="B", core="giấy")]])).lines
+        self.assertEqual([(line.texts, check_line(line).rule) for line in lines], [(BASE, 5), (BASE, 5)])
+
     def test_r2_f03_a_page_whose_header_has_no_dày_and_rộng_is_read_without_a_column(self):
         header = Row([("machine", "Máy"), ("customer", "Khách hàng"), ("core", "Lõi")])
         line, = parse_pdf(pdf_pages([[header, standard()]])).lines

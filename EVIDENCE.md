@@ -223,7 +223,7 @@ TEST gave FAIL on `4237e73`: F03 still open, N01 to N06 new. N02 is void (no row
 | N06 | When the failed-status write and the reset both raise, the `Loop` remembers it and resets every `importing` file before the next claim (the worker imports one file at a time, so none is in flight at the start of a step) | `WorkerOrder.test_n06_*` (2: one trigger blocking both writes then dropped; a withdrawn file is left alone) |
 | N05 | The note weight must be a standalone token: no letter, digit, underscore, dot, comma or minus directly before it (`X13,5 kg` is a code) | `StandardColumnArea.test_f10_only_a_whole_number_token_matches` (four more notes) |
 
-`COLUMN_TOLERANCE` is 8 characters. Measured on generated pages with the header cell "Dày mic" (7 characters): a number left-aligned starts at `Dày`, centred 1 to 4 characters right, right-aligned 3 (`1.200`) to 8 (one digit; two digits 7) characters right; three thicknesses centred or right-aligned start up to 1 left. The next column, Rộng, starts 15 characters on, so a blank Dày never lets Rộng's number stand in for it. A real export may align differently (UNPROVEN below).
+`COLUMN_TOLERANCE` is 8 characters. Measured on generated pages with the header cell "Dày mic" (7 characters): a number left-aligned starts at `Dày`, centred 1 to 4 characters right, right-aligned 3 (`1.200`) to 8 (one digit; two digits 7) characters right; three thicknesses centred or right-aligned start up to 1 left. The next column, Rộng, starts 15 characters on, so a blank Dày never lets Rộng's number stand in for it. The real export is proven by the host run (see UNPROVEN below).
 
 ### Known limits (TEST r2)
 
@@ -253,6 +253,6 @@ TEST gave FAIL on `4237e73`: F03 still open, N01 to N06 new. N02 is void (no row
 
 ## UNPROVEN
 
-- Real KHSX PDFs: the column handling of `plan_import.py` follows the spec's description, not a real file; criterion 4 (host) is the proof. The 8-character `COLUMN_TOLERANCE` was measured on generated pages only: if the real export aligns the Dày numbers further from the header, rule-5 counts drop and the host report shows it. Layout-mode text of the real files may place cells differently from the made-up ones (wrapped cells, Song Sao header split over lines).
+- Real KHSX PDFs, PROVEN by the orchestrator's host `--report` on the six real files (fix round 4). The first host run sent every standard line on a header page to rule 2 (19.10 11/11, 27.10 6/6, 29.10 8/8, 14.10 8, 12.11 p.1 6), because `_day_column` took the first word starting `dày`, which stood in another header line at offset 144. The real column header line holds `Dày` at 88 and `Rộng` at 96, and the numbers under it start at 88-89, so the 8-character `COLUMN_TOLERANCE` holds. With the anchor taken from the `Dày` on the line that also holds `Rộng`, the host counts were: 12.11 rule 5 1015, rule 3 24; 14.10 rule 5 11, rule 6 1; 19.10 rule 5 10, rule 6 1; 27.10 rule 5 6; 29.10 rule 5 8; Song Sao rule 5 6, rule 2 7. Test: `DayColumn.test_r4_f03_criterion_2_a_title_line_with_a_dày_word_above_the_column_header_does_not_set_the_anchor`.
 - Import time and memory of the 198-page 12.11 on the office PC (criterion 4 and the first live upload).
 - Alias consistency after a names-file change (F09) is covered by tests with an injected map and with the env file; the live names file of the office PC is not read here.

@@ -295,16 +295,16 @@ def _song_sao_header(lines):
 
 
 def _day_column(lines):
-    """The character offset of `Dày` in the page's header, the lines before its first machine line; None when those
-    lines do not hold both `Dày` and `Rộng` (a continuation page)."""
-    header = []
+    """The character offset of `Dày` on the header line that also holds `Rộng` (the first such line before the page's
+    first machine line); None when no header line does (a continuation page). A title or note line with a word that
+    starts `dày` never sets it."""
     for text in lines:
         if MACHINE.fullmatch(text.split()[0]):
             break
-        header.append(text)
-    words = [(word.group().casefold(), word.start()) for text in header for word in WORD.finditer(text)]
-    day = next((start for word, start in words if word.startswith("dày")), None)
-    return day if any(word.startswith("rộng") for word, _ in words) else None
+        words = [(word.group().casefold(), word.start()) for word in WORD.finditer(text)]
+        if any(word.startswith("rộng") for word, _ in words):
+            return next((start for word, start in words if word.startswith("dày")), None)
+    return None
 
 
 def parse_pages(pages):
