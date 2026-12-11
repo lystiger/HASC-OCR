@@ -41,8 +41,8 @@ class EditRefused(Exception):
 class CurrentLine:
     line_id: int
     file_id: int
-    page: int
-    position: int
+    sheet: str
+    row: int
     version: int
     target: float | None
 
@@ -111,11 +111,11 @@ def current_plan_line(conn, customer, thickness, width, at, aliases=None):
         at = at.replace(tzinfo=timezone.utc)
     keys = sorted(customer_keys(_aliases(_read_known_names()) if aliases is None else aliases, customer))
     rows = conn.execute(f"""
-        SELECT l.id, l.file_id, l.page, l.position, l.version, {TARGET} AS target, f.plan_time, f.received_at
+        SELECT l.id, l.file_id, l.sheet, l.row, l.version, {TARGET} AS target, f.plan_time, f.received_at
         FROM {LINES_WITH_TARGET} JOIN plan_files f ON f.id = l.file_id
         WHERE f.status = 'imported' AND l.customer_key IN ({", ".join("?" * len(keys))})
             AND l.thickness = ? AND l.width = ?
-        ORDER BY l.page, l.position
+        ORDER BY l.id
     """, (*keys, thickness, width)).fetchall()
     eligible = [row for row in rows if parse_stamp(row["plan_time"]) < at]
     if not eligible:
@@ -123,7 +123,7 @@ def current_plan_line(conn, customer, thickness, width, at, aliases=None):
     newest = max({row["file_id"]: (parse_stamp(row["plan_time"]), parse_stamp(row["received_at"]), row["file_id"])
                   for row in eligible}.items(), key=lambda item: item[1])[0]
     lines = [row for row in eligible if row["file_id"] == newest]
-    first = CurrentLine(*(lines[0][name] for name in ("id", "file_id", "page", "position", "version", "target")))
+    first = CurrentLine(*(lines[0][name] for name in ("id", "file_id", "sheet", "row", "version", "target")))
     targets = {row["target"] for row in lines}
     if len(lines) == 1 or (len(targets) == 1 and None not in targets):
         return first

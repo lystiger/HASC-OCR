@@ -1,4 +1,4 @@
-"""Migration 014 (KHSX import spec r3, criterion 1): on an empty database and on one built by 001-013 with data."""
+"""Migration 014 (KHSX import spec r4, criterion 1): on an empty database and on one built by 001-013 with data."""
 import gc
 import shutil
 import sqlite3
@@ -81,9 +81,9 @@ class Migration014(unittest.TestCase):
         self.assertEqual(after, snapshot)
         self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
         conn.execute("INSERT INTO plan_files (sha256, content, display_name, source, uploaded_by, received_at, status) "
-                     "VALUES ('h', x'255044462d', 'a.pdf', 'web', 1, ?, 'received')", (NOW,))
-        conn.execute("INSERT INTO plan_lines (file_id, page, position, layout, machine, raw_text, check_status, check_rule) "
-                     "VALUES (1, 1, 1, 'standard', 'T1', 'T1', 'ask', 2)")
+                     "VALUES ('h', x'504b0304', 'a.xlsx', 'web', 1, ?, 'received')", (NOW,))
+        conn.execute("INSERT INTO plan_lines (file_id, sheet, row, layout, machine, check_status, check_rule) "
+                     "VALUES (1, 'KHSX 12.26', 12, 'standard', 'T1', 'ask', 2)")
         conn.execute("INSERT INTO plan_line_edits (line_id, action, user_id, at) VALUES (1, 'keep', 1, ?)", (NOW,))
         conn.commit()
 
@@ -96,6 +96,26 @@ class Migration014(unittest.TestCase):
         for args in (("a", "folder", NOW, "received"), ("b", "ftp", NOW, "received"), ("c", "web", NOW, "done")):
             with self.subTest(args), self.assertRaises(sqlite3.IntegrityError):
                 conn.execute(insert, args)
+
+    def test_criterion_1_plan_lines_hold_sheet_row_and_formula_and_the_vocabulary_of_r4(self):
+        conn = get_connection(self.root / "lines.db")
+        self.addCleanup(conn.close)
+        columns = {r["name"] for r in conn.execute("PRAGMA table_info(plan_lines)")}
+        self.assertTrue({"sheet", "row", "kl_formula"} <= columns)
+        self.assertFalse({"page", "position", "raw_text"} & columns)
+        conn.execute("INSERT INTO plan_files (sha256, content, display_name, source, received_at, status) "
+                     "VALUES ('h', x'504b0304', 'a.xlsx', 'web', ?, 'received')", (NOW,))
+        insert = ("INSERT INTO plan_lines (file_id, sheet, row, layout, machine, check_status, check_rule) "
+                  "VALUES (1, ?, ?, ?, 'T1', ?, 5)")
+        conn.execute(insert, ("KHSX 12.26", 12, "standard", "ok"))
+        for args in (("KHSX 12.26", 12, "standard", "ok"), ("s", 1, "bag", "ok"), ("s", 1, "standard", "none")):
+            with self.subTest(args), self.assertRaises(sqlite3.IntegrityError):  # same sheet and row; old vocabulary
+                conn.execute(insert, args)
+        for source in ("saved", "received"):
+            conn.execute("UPDATE plan_files SET plan_time_source = ?", (source,))
+        for source in ("header", "file_name"):
+            with self.subTest(source), self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("UPDATE plan_files SET plan_time_source = ?", (source,))
 
     def test_criterion_1_applying_twice_changes_nothing(self):
         conn = get_connection(self.root / "twice.db")

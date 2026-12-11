@@ -1,29 +1,25 @@
--- KHSX import (decision 013 part 1, spec r3 R1). Three new tables, nothing existing is touched.
--- plan_files keeps the PDF bytes, so the file and its row commit together. The display name is shown only: it is
--- never a path and never chooses a layout. plan_lines is written in one transaction with the status change to
--- 'imported' (R2). plan_line_edits is append-only: one row per Keep or correction.
+-- KHSX import (decision 013 part 1, spec r4 R1). Three new tables, nothing existing is touched.
+-- plan_files keeps the .xlsx bytes, so the file and its row commit together. The display name is shown only: it is
+-- never a path. plan_lines is written in one transaction with the status change to 'imported' (R2); each line keeps
+-- its sheet and worksheet row. plan_line_edits is append-only: one row per Keep or correction.
 CREATE TABLE plan_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     sha256 TEXT NOT NULL UNIQUE,
-    content BLOB NOT NULL,
+    content BLOB NOT NULL,  -- the workbook
     display_name TEXT NOT NULL,
     source TEXT NOT NULL CHECK (source IN ('web', 'folder')),
     uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,  -- NULL for source 'folder'
     received_at TEXT NOT NULL,
     plan_time TEXT,  -- UTC; set when imported
-    plan_time_source TEXT CHECK (plan_time_source IN ('header', 'file_name', 'received')),
+    plan_time_source TEXT CHECK (plan_time_source IN ('saved', 'received')),  -- saved: core.xml dcterms:modified
     status TEXT NOT NULL CHECK (status IN ('received', 'importing', 'imported', 'failed', 'withdrawn')),
     withdrawn_from TEXT CHECK (withdrawn_from IN ('received', 'importing', 'imported', 'failed')),
     error TEXT,
-    pages INTEGER,
     lines_standard INTEGER,
     lines_song_sao INTEGER,
-    lines_bag INTEGER,
-    lines_unparsed INTEGER,
     lines_ok INTEGER,
     lines_ask INTEGER,
-    lines_none INTEGER,
-    lines_skipped INTEGER,
+    lines_skipped INTEGER,  -- filled rows below a header with no machine in the first column
     import_seconds REAL,
     withdrawn_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     withdrawn_at TEXT
@@ -33,9 +29,9 @@ CREATE INDEX idx_plan_files_status ON plan_files (status, id);
 CREATE TABLE plan_lines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     file_id INTEGER NOT NULL REFERENCES plan_files(id) ON DELETE CASCADE,
-    page INTEGER NOT NULL,
-    position INTEGER NOT NULL,
-    layout TEXT NOT NULL CHECK (layout IN ('standard', 'song_sao', 'bag', 'unparsed')),
+    sheet TEXT NOT NULL,
+    row INTEGER NOT NULL,  -- the worksheet row
+    layout TEXT NOT NULL CHECK (layout IN ('standard', 'song_sao')),
     machine TEXT NOT NULL,
     customer TEXT,
     customer_key TEXT,
@@ -51,14 +47,14 @@ CREATE TABLE plan_lines (
     total_metres_text TEXT, total_metres REAL,
     kl_text TEXT, kl REAL,
     total_kl_text TEXT, total_kl REAL,
+    kl_formula TEXT,  -- the KL/cuộn cell's formula text; NULL when it was typed
     note TEXT,
-    raw_text TEXT NOT NULL,
-    check_status TEXT NOT NULL CHECK (check_status IN ('ok', 'ask', 'none')),
+    check_status TEXT NOT NULL CHECK (check_status IN ('ok', 'ask')),
     check_rule INTEGER NOT NULL,
     check_reason TEXT,
     total_kl_off INTEGER NOT NULL DEFAULT 0 CHECK (total_kl_off IN (0, 1)),
     version INTEGER NOT NULL DEFAULT 1,
-    UNIQUE (file_id, page, position)
+    UNIQUE (file_id, sheet, row)
 );
 CREATE INDEX idx_plan_lines_key ON plan_lines (customer_key, thickness, width);
 

@@ -1,6 +1,6 @@
-"""KHSX imports in SQLite (decision 013 part 1, spec r3 R1-R5, R10): store, import, back-fill, withdraw.
+"""KHSX imports in SQLite (decision 013 part 1, spec r4 R1-R5, R10): store, import, back-fill, withdraw.
 
-The PDF bytes live in plan_files.content, so a file and its row commit together. Nothing here writes a file or uses
+The workbook bytes live in plan_files.content, so a file and its row commit together. Nothing here writes a file or uses
 a name as a path, and machine lookup (hasc.plans) never reads these tables.
 
 A plan file moves received -> importing -> imported | failed, and any of them can be withdrawn:
@@ -18,7 +18,9 @@ from hasc import plan_import
 
 SCAN_EVERY = timedelta(hours=1)
 ERROR_LENGTH = 300
-LINE_FIELDS = ("customer", "customer_key", "order_date", "product", "code", "core", "note")
+LINE_FIELDS = ("customer", "customer_key", "order_date", "product", "code", "core", "note", "kl_formula")
+PLAN_SUFFIX = ".xlsx"
+LOCK_PREFIX = "~$"  # Excel keeps a lock file beside an open workbook
 
 
 def stamp(moment):
@@ -65,9 +67,9 @@ def claim_next(conn):
 
 
 def _insert_line(conn, file_id, line, check):
-    columns = {"file_id": file_id, "page": line.page, "position": line.position, "layout": line.layout,
-               "machine": line.machine, "raw_text": line.raw, "check_status": check.status, "check_rule": check.rule,
-               "check_reason": check.reason, "total_kl_off": int(plan_import.total_kl_off(line))}
+    columns = {"file_id": file_id, "sheet": line.sheet, "row": line.row, "layout": line.layout, "machine": line.machine,
+               "check_status": check.status, "check_rule": check.rule, "check_reason": check.reason,
+               "total_kl_off": int(plan_import.total_kl_off(line))}
     columns.update({field: getattr(line, field) for field in LINE_FIELDS})
     for name in plan_import.NUMBERS:
         columns[f"{name}_text"] = line.text(name)
@@ -84,13 +86,12 @@ def _write_import(conn, file_id, parsed, verdicts, when, source, seconds):
     conn.execute("BEGIN IMMEDIATE")
     try:
         changed = conn.execute("""
-            UPDATE plan_files SET status = 'imported', error = NULL, plan_time = ?, plan_time_source = ?, pages = ?,
-                lines_standard = ?, lines_song_sao = ?, lines_bag = ?, lines_unparsed = ?,
-                lines_ok = ?, lines_ask = ?, lines_none = ?, lines_skipped = ?, import_seconds = ?
+            UPDATE plan_files SET status = 'imported', error = NULL, plan_time = ?, plan_time_source = ?,
+                lines_standard = ?, lines_song_sao = ?, lines_ok = ?, lines_ask = ?, lines_skipped = ?,
+                import_seconds = ?
             WHERE id = ? AND status = 'importing'
-        """, (stamp(when), source, parsed.pages, layouts.count("standard"), layouts.count("song_sao"),
-               layouts.count("bag"), layouts.count("unparsed"), statuses.count("ok"), statuses.count("ask"),
-               statuses.count("none"), parsed.skipped, seconds, file_id)).rowcount
+        """, (stamp(when), source, layouts.count("standard"), layouts.count("song_sao"), statuses.count("ok"),
+               statuses.count("ask"), parsed.skipped, seconds, file_id)).rowcount
         if changed:
             for line, check in verdicts:
                 _insert_line(conn, file_id, line, check)
@@ -115,11 +116,10 @@ def import_next(conn):
         return False
     started = time.perf_counter()
     try:
-        row = conn.execute("SELECT content, display_name, received_at FROM plan_files WHERE id = ?",
-                           (file_id,)).fetchone()
-        parsed = plan_import.parse_pdf(bytes(row["content"]))
+        row = conn.execute("SELECT content, received_at FROM plan_files WHERE id = ?", (file_id,)).fetchone()
+        parsed = plan_import.parse_workbook(bytes(row["content"]))
         verdicts = [(line, plan_import.check_line(line)) for line in parsed.lines]
-        when, source = plan_import.plan_time(parsed, row["display_name"], parse_stamp(row["received_at"]))
+        when, source = plan_import.plan_time(parsed, parse_stamp(row["received_at"]))
         _write_import(conn, file_id, parsed, verdicts, when, source, time.perf_counter() - started)
     except Exception as error:
         _fail(conn, file_id, error)
@@ -131,10 +131,11 @@ def _identity(stat):
 
 
 class FolderScan:
-    """R5: back-fill from HASC_PLAN_DIR. A PDF is stored only when its size and mtime match the previous scan, so
-    a file is taken at the earliest one scan after it stops changing. The folder is only read. A name that is absent
-    from a scan is forgotten, so a later file under that name is a new file whatever its size and mtime. A scan that
-    cannot list the folder (unset, missing, unreadable) forgets every name for the same reason."""
+    """R5: back-fill from HASC_PLAN_DIR. A *.xlsx (never an Excel lock file, `~$...`) is stored only when its size
+    and mtime match the previous scan, so a file is taken at the earliest one scan after it stops changing. The folder
+    is only read. A name that is absent from a scan is forgotten, so a later file under that name is a new file
+    whatever its size and mtime. A scan that cannot list the folder (unset, missing, unreadable) forgets every name
+    for the same reason."""
 
     def __init__(self):
         self.previous = {}
@@ -155,7 +156,7 @@ class FolderScan:
             raise
         seen, stored = {}, 0
         for path in entries:
-            if path.suffix.lower() != ".pdf" or not path.is_file():
+            if path.suffix.lower() != PLAN_SUFFIX or path.name.startswith(LOCK_PREFIX) or not path.is_file():
                 continue
             try:
                 seen[path.name] = before = _identity(path.stat())
