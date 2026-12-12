@@ -1,0 +1,104 @@
+{% extends "office_base.html" %}
+
+{% block nav_plans_active %}is-active{% endblock %}
+
+{% block title %}Kế hoạch – HASC VN{% endblock %}
+
+{% block content %}
+<div class="page">
+  <div class="page-header">
+    <div>
+      <h1>Kế hoạch</h1>
+      <p class="page-header__sub">Tệp KHSX đã nhập và các dòng cần xem lại</p>
+    </div>
+  </div>
+
+  {% if uploaded %}
+  <div class="alert alert--success" role="status" data-toast="success" data-toast-only>Đã nhận tệp. Máy xử lý sẽ nhập trong ít phút.</div>
+  {% endif %}
+  {% if error %}
+  <div class="alert alert--error" role="alert" data-toast="error">{{ error }}{% if duplicate_id %} <a href="/office/plans/{{ duplicate_id }}">Xem lần nhập đó</a>{% endif %}</div>
+  {% endif %}
+
+  <div class="card">
+    <form method="post" action="/office/plans/upload" enctype="multipart/form-data" class="inline-form plan-upload" data-loading="Đang tải lên...">
+      <div class="form-field" style="margin-bottom: 0;">
+        <label for="plan-file">Tệp KHSX (.xlsx, tối đa {{ max_mb }} MB)</label>
+        <div class="file-pick file-pick--drop" role="group" aria-label="Tệp KHSX">
+          <label class="btn btn--secondary file-pick__option">
+            Chọn tệp KHSX
+            <input type="file" id="plan-file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+          </label>
+          <span class="file-pick__name" data-empty="Chưa chọn tệp" aria-live="polite">Chưa chọn tệp</span>
+        </div>
+      </div>
+      <button type="submit" class="btn">Tải lên</button>
+    </form>
+  </div>
+
+  {% if not files %}
+  <div class="alert" style="background: var(--color-surface); border: 1px dashed var(--color-border); color: var(--color-muted); text-align: center; padding: 2rem 1rem;">
+    Chưa có tệp kế hoạch nào.
+  </div>
+  {% else %}
+  <div class="card" style="padding: 0; overflow: hidden;">
+    <div class="table-wrap">
+      <table id="plan-list" class="plan-table">
+        <thead>
+          <tr>
+            <th>Tệp</th>
+            <th>Nhận lúc</th>
+            <th>Giờ kế hoạch</th>
+            <th>Trạng thái</th>
+            <th>Số dòng</th>
+            <th>Thao tác</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in files %}
+          <tr class="{% if f.status == 'withdrawn' %}plan-row--withdrawn{% endif %}">
+            <td>
+              <a href="/office/plans/{{ f.id }}"><strong>{{ f.display_name }}</strong></a>
+              <div class="muted">{{ f.source_label }}{% if f.uploader %} · {{ f.uploader }}{% endif %}</div>
+            </td>
+            <td data-label="Nhận lúc" class="num">{{ f.received_at|vntime }}</td>
+            <td data-label="Giờ kế hoạch">{% if f.plan_time %}<span class="num">{{ f.plan_time|vntime }}</span><div class="muted">{{ f.time_source_label }}</div>{% else %}—{% endif %}</td>
+            <td data-label="Trạng thái">
+              <span class="badge badge--{{ f.status_badge }}">{{ f.status_label }}</span>
+              {% if f.status == 'failed' and f.error %}<div class="muted">{{ f.error }}</div>{% endif %}
+            </td>
+            <td data-label="Số dòng">
+              {% if f.lines_total is defined %}
+              <div class="plan-counts">
+                <span class="num"><strong>{{ f.lines_total }}</strong> dòng</span>
+                <span class="badge badge--ok">ok <span class="num">{{ f.lines_ok }}</span></span>
+                <span class="badge {{ 'badge--warn' if f.open else 'badge--off' }}">cần xem lại <span class="num">{{ f.open }}</span></span>
+                <span class="badge badge--off">đã xử lý <span class="num">{{ f.handled }}</span></span>
+                <span class="badge badge--off">hàng bỏ qua <span class="num">{{ f.lines_skipped }}</span></span>
+              </div>
+              {% else %}—{% endif %}
+            </td>
+            <td>
+              <div class="plan-actions">
+                <a href="/office/plans/{{ f.id }}" class="btn btn--secondary btn--small">Xem</a>
+                {% if f.status == 'failed' %}
+                <form method="post" action="/office/plans/{{ f.id }}/retry"><input type="hidden" name="back" value="list" /><button type="submit" class="btn btn--small">Thử lại</button></form>
+                {% endif %}
+                {% if f.status == 'withdrawn' %}
+                {% if user.role == 'admin' %}
+                <form method="post" action="/office/plans/{{ f.id }}/restore"><input type="hidden" name="back" value="list" /><button type="submit" class="btn btn--secondary btn--small">Khôi phục</button></form>
+                {% endif %}
+                {% else %}
+                <form method="post" action="/office/plans/{{ f.id }}/withdraw"><input type="hidden" name="back" value="list" /><button type="submit" class="btn btn--secondary btn--small">Gỡ</button></form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -106,6 +106,18 @@ class TestImportBoundaries(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
         self.assertEqual(out.stdout.strip(), "[]")
 
+    def test_plan_import_imports_no_web_reader_db_or_worker(self):
+        # R12. The file is read twice: its imports, and a fresh interpreter, so an import through another module counts too.
+        path = REPO_ROOT / "hasc" / "plan_import.py"
+        banned = (["hasc", "web"], ["hasc", "reader"], ["hasc", "db"], ["hasc", "worker"])
+        bad = [i for i in extract_imports(path.read_text(encoding="utf-8"), path) if i.split(".")[:2] in banned]
+        self.assertEqual(bad, [], f"hasc/plan_import.py must stay free of web, reader, db and worker: {bad}")
+        code = ("import sys, hasc.plan_import; "
+                "print([m for m in sys.modules if m.split('.')[:2] in "
+                "(['hasc', 'web'], ['hasc', 'reader'], ['hasc', 'db'], ['hasc', 'worker'])])")
+        out = subprocess.run([sys.executable, "-c", code], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip(), "[]")
+
     def test_boundary_checker_catches_violations(self):
         sample_web = REPO_ROOT / "hasc" / "web" / "sample.py"
         sample_reader = REPO_ROOT / "hasc" / "reader" / "sample.py"

@@ -5,6 +5,7 @@ __pycache__/
 *.jpg
 *.jpeg
 *.png
+!evidence/khsx-import/*.png
 known_names.json
 .venv/
 *.db

@@ -266,7 +266,7 @@ class TestCriterion13P62Upgrade(unittest.TestCase):
             return data, cells
 
         before = snapshot()
-        self.assertEqual(migrate(conn), ["013_bot_replies.sql"])
+        self.assertEqual(migrate(conn), ["013_bot_replies.sql", "014_plan_import.sql"])
         after = snapshot()
         self.assertEqual(before, after, "data and page export are unchanged")
         flags = {r["field"]: (r["flag"], r["note"], r["source"], r["value"]) for r in conn.execute("SELECT * FROM cells")}

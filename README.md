@@ -137,7 +137,7 @@ The worker turns the receiver's photos into sheets. Set these in the worker env 
 ```ini
 # Minutes between gate batches. Unset or 0: no gating, the inbox only collects photos.
 HASC_GATE_MINUTES=120
-# Folder of production plan PDFs (KHSX). The worker reads them to give each row its machine.
+# Folder of production plan PDFs (KHSX). The worker reads them to give each row its machine, and also back-fills the KHSX .xlsx workbooks in it (see KHSX below).
 HASC_PLAN_DIR=/absolute/path/to/production plan
 ```
 
@@ -145,6 +145,20 @@ HASC_PLAN_DIR=/absolute/path/to/production plan
 - **Unsure photos.** A photo the checks cannot place (bad or disagreeing date or shift, a header that could not be read, a back with no front) is still filed as a new paper on the date and shift guessed from its send time, read as usual, and marked `cần kiểm tra ngày/ca` with its reason in the sheet list and on the review screen. The summary counts them. Employees and admins correct one with `Sửa ngày / ca / tờ` on the review screen, which clears the mark. A photo whose file is missing or cannot be opened is `rejected` on the AI page and makes no sheet.
 - **Machines.** A Zalo sheet has no machine of its own. After the full read each row gets its machine: the `Máy` cell if written, else the plan's machine (shown flagged with the note `theo kế hoạch` and the plan file), else blank and flagged. Rows without a machine count under `chưa rõ máy` in the daily report and the 9:00 summary.
 - **Way back.** Set `HASC_GATE_MINUTES=0` and restart the worker. Sheets already filed stay.
+
+## KHSX (Kế hoạch)
+
+Office members (employee, boss, admin) import the production plan workbook (`KHSX  20.07.xlsx`, the one Excel file that keeps the whole year) on **Kế hoạch** (`/office/plans`, "Công việc" in the side menu).
+
+- **Upload.** Choose an `.xlsx` of at most 20 MB (the name ends `.xlsx` in any case and the bytes start `PK`). The website keeps the bytes in the database and the worker imports it within a few seconds, one plan per loop, before it reads photos. The same bytes are never imported twice ("Tệp này đã nhập trước đó"). A `.pdf` is not accepted.
+- **What is read.** The newest `KHSX MM.YY` sheet (by year, then month; the name may differ in case and spaces) and the sheet `khsx song sao` when there is one. Older month sheets, the archive and every other sheet are not read. Columns are found by their header text (the first row in 1 to 30 holding `Máy` or `STT` and a `Dày` header), not by letter; every row below it with a machine (`T1`, `M2` ...) in the first column is a line, other filled rows are counted as skipped. Each line is stored with its sheet and row. Every cell is read twice with `openpyxl`: its formula and the value Excel saved beside it. Nothing is calculated here, so a file not saved by Excel (a formula with no saved value) gives "tệp chưa được Excel tính lại" on the lines it touches. No month sheet, no header row or a missing column fails the import with that reason on the page.
+- **Plan time.** The time the workbook was saved (`docProps/core.xml`, shown as "giờ lưu trong tệp"); the file name and the `Ngày Cập Nhật` cell (`=TODAY()`) say nothing. A file without a readable saved time uses the time it was received.
+- **Back-fill from `HASC_PLAN_DIR`.** If the worker env file sets `HASC_PLAN_DIR` (the folder machine lookup already reads), the worker also imports the `*.xlsx` in it (never an Excel lock file `~$...`): at start and then once an hour, a file is taken when its size, modified time and file identity are the same as at the previous scan and did not change while it was read; a file that disappears from the folder is forgotten, so a new file under the same name is taken again. PDFs in the folder are still read for machine lookup but are not imported. The folder is only read, never written. Without `HASC_PLAN_DIR` the worker logs `Plan folder not set or not found` once per start and skips this.
+- **Check.** Each line's `KL/cuộn` is compared with the spreadsheet's formula family (`(Dày − 1 or Dày) × Rộng × 0.92 / 0.925 / 0.93 × mét/cuộn`, within 3%, and the metres per roll against Tổng mét / Số cuộn).
+- **What "cần xem lại" means.** The line is stored but its weight did not pass the check, or a number could not be read. The page shows the reason, the formula value, the sheet and row, and the `KL/cuộn` formula text from the file ("công thức trong tệp") or "gõ tay" when somebody typed the weight. An office member can `Giữ số in` (only when the printed numbers were read cleanly) or type the correct `KL/cuộn`. A line left open has no target weight for the later NG check. Nothing is lost or blocked: it is a list to clear.
+- **Gỡ / Khôi phục.** `Gỡ` withdraws an import (its lines stay visible, greyed, and are not used); an admin can `Khôi phục` it. `Thử lại` re-imports a failed one (the page shows a short Vietnamese message; the raw error is in the database). The lines of a withdrawn import cannot be kept or corrected until it is restored.
+- **Machine lookup is unchanged.** `hasc/plans.py` still reads only the PDFs in the folder; imports never feed it.
+- **Check a real file.** `python -m hasc.plan_import --report FILE.xlsx ...` prints per file the sheets read, the lines and skipped rows per sheet, the count per check rule, the plan time and source, the seconds taken and the worksheet rows of lines that could not be read. It prints no customer, product, code or folder path (only the file's base name).
 
 ## Daily Report (Báo cáo sản xuất ngày)
 

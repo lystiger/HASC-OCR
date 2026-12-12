@@ -427,6 +427,24 @@ th {
   overflow-wrap: anywhere;
 }
 
+/* One file, also taken by drop: a dashed area round the button and the name. */
+.file-pick--drop {
+  padding: 0.75rem 1rem;
+  border: 1px dashed #CBD5E1;
+  border-radius: var(--radius-md);
+  background: var(--color-page);
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.file-pick--drop.is-dragover {
+  border-color: var(--color-action);
+  background: #FFF4EA;
+}
+
+.file-pick--drop .file-pick__name {
+  flex: 1 1 10rem;
+}
+
 .file-pick__option:focus-within {
   outline: 2px solid var(--color-action);
   outline-offset: 2px;
@@ -595,6 +613,14 @@ th {
   padding: 0 0.25rem;
 }
 
+/* Phones: messages start under the top bar (Menu, or the logo and links), never over it and never over the
+   Gửi / Tải lên buttons at the foot of a page. */
+@media (max-width: 900px) {
+  .toast-region {
+    top: 4.5rem; /* clears the 56 px top bar and the 65 px site header */
+  }
+}
+
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
@@ -656,6 +682,10 @@ select.is-invalid {
 }
 
 .file-pick.is-invalid .file-pick__option {
+  border-color: var(--color-error);
+}
+
+.file-pick--drop.is-invalid {
   border-color: var(--color-error);
 }
 
@@ -1567,6 +1597,8 @@ input.file-input { flex: 1 1 14rem; min-width: 0; border: 0; padding: 0; backgro
 input.file-input::file-selector-button { min-height: 40px; margin-right: 0.6rem; padding: 0 0.9rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-weight: 500; cursor: pointer; }
 input.file-input::file-selector-button:hover { border-color: var(--color-action); }
 .correction-form__row .btn { min-height: 40px; }
+.correction-form__row .file-pick { flex: 1 1 14rem; min-width: 0; }
+.correction-form__row .file-pick__name { flex: 1 1 8rem; }
 .history-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 .history-table th, .history-table td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid var(--color-border); vertical-align: top; }
 .history-table th { background: #F1F5F9; position: sticky; top: 0; }
@@ -1619,4 +1651,159 @@ input.file-input::file-selector-button:hover { border-color: var(--color-action)
   .zalo-join-form .form-field { max-width: none; }
   .zalo-join-actions { width: 100%; }
   .zalo-join-actions .btn { flex: 1 1 auto; }
+}
+
+/* Kế hoạch (KHSX imports) */
+.plan-row--withdrawn,
+.plan--withdrawn .card,
+.plan--withdrawn .page-header {
+  opacity: 0.65;
+}
+
+.plan-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.5rem;
+}
+
+.plan-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.plan-actions form,
+.plan-correct {
+  margin: 0;
+}
+
+.plan-correct {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.plan-correct input[type="text"] {
+  width: 11rem;
+  padding: 0.35rem 0.6rem;
+}
+
+.plan-upload .form-field {
+  flex: 1 1 22rem;
+  max-width: 36rem;
+}
+
+/* Wide screens: the submit button stays level with "Chọn tệp KHSX" when an error note opens under the area. */
+@media (min-width: 601px) {
+  .plan-upload {
+    align-items: flex-start;
+  }
+
+  .plan-upload > .btn {
+    margin-top: 2.6rem;
+  }
+}
+
+.plan-formula code {
+  font-family: var(--font-mono);
+  white-space: normal; /* .num keeps a number on one line; a formula has to wrap inside its box */
+  overflow-wrap: anywhere;
+}
+
+.plan-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long formula wraps inside the card instead of widening the track */
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.plan-item:last-child {
+  margin-bottom: 0;
+}
+
+.plan-item__head,
+.plan-item__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+.plan-item__head {
+  font-weight: 600;
+}
+
+.plan-reason {
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .plan-correct {
+    flex: 1 1 100%;
+    min-width: 0; /* the input's own width must not keep the form wider than the card */
+  }
+
+  .plan-correct input[type="text"] {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+}
+
+.plan-all th,
+.plan-all td {
+  white-space: nowrap;
+}
+
+.plan-all .plan-formula {
+  white-space: normal;
+  width: max-content; /* a short formula stays on one line; a long one stops at 24rem and wraps, and the table scrolls */
+  min-width: 16rem; /* never squeezed into a tall sliver */
+  max-width: 24rem;
+}
+
+.plan-formula {
+  display: block;
+  max-width: min(22rem, 100%);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+/* Phones: one card per import instead of a table the status and buttons scroll out of. */
+@media (max-width: 600px) {
+  .plan-table thead {
+    position: absolute;
+    left: -9999px;
+  }
+
+  .plan-table,
+  .plan-table tbody,
+  .plan-table tr,
+  .plan-table td {
+    display: block;
+  }
+
+  .plan-table tr {
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .plan-table td {
+    padding: 0.25rem 0;
+    border: 0;
+  }
+
+  .plan-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 0.8rem;
+    color: var(--color-muted);
+  }
 }

@@ -36,6 +36,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
     "view_ai_calls": {"admin"},
     # 13. Move one sheet to another date, shift and page (zalo-intake spec R8): employees, bosses and admins (Lystiger, 2026-12-02)
     "move_sheet": {"employee", "boss", "admin"},
+    # 15. KHSX imports on the Kế hoạch page (decision 013): upload, keep or correct a line, withdraw, retry. Restoring a withdrawn import is admin only.
+    "manage_plans": {"employee", "boss", "admin"},
 }
 
 ROLE_GROUPS: dict[str, set[str]] = {

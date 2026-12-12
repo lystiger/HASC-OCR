@@ -228,7 +228,13 @@
           <h2 class="panel-title">Sửa bằng Excel (cách cũ)</h2>
           <p class="muted">Tải tệp Excel ở trên, sửa giá trị, rồi tải lên lại. Tải lên là xác nhận biểu mẫu.</p>
           <div class="correction-form__row">
-            <input type="file" id="correction-file" name="file" class="file-input" aria-label="Tệp Excel đã sửa" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+            <div class="file-pick" role="group" aria-label="Tệp Excel đã sửa">
+              <label class="btn btn--secondary file-pick__option">
+                Chọn tệp Excel
+                <input type="file" id="correction-file" name="file" aria-label="Tệp Excel đã sửa" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+              </label>
+              <span class="file-pick__name" data-empty="Chưa chọn tệp" aria-live="polite">Chưa chọn tệp</span>
+            </div>
             <button type="submit" class="btn btn--secondary">Tải lên bản sửa</button>
           </div>
         </form>

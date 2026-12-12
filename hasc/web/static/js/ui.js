@@ -106,11 +106,13 @@
     form.querySelectorAll("input, select, textarea").forEach(function (field) {
       // The photo buttons are checked by their page (hascCheck); a required file field is checked here.
       if (!field.willValidate || (field.type === "file" && !field.required)) return;
-      clearError(field);
+      // A file field inside a .file-pick is invisible: its group carries the red border and the note.
+      var target = field.closest(".file-pick") || field;
+      clearError(target);
       var text = problem(field);
       if (text) {
-        markError(field, text);
-        first = first || [field, text];
+        markError(target, text);
+        first = first || [target, text];
       }
     });
     if (typeof form.hascCheck === "function") {
@@ -123,11 +125,10 @@
     return first;
   }
 
-  // Says why the form cannot be sent yet, at its first wrong field; false when it can be sent.
+  // Says why the form cannot be sent yet, in a note at its first wrong field (no pop-up as well: one message); false when it can be sent.
   function refuse(form) {
     var bad = check(form);
     if (!bad) return false;
-    toast(bad[1], "warning");
     // A group (the photo buttons) cannot take focus itself: focus its first control.
     var focusable = bad[0].matches("input, select, textarea, button") ? bad[0] : bad[0].querySelector("input, select, textarea, button");
     if (focusable) focusable.focus();
@@ -159,6 +160,48 @@
     box.appendChild(button);
   }
 
+  // Shows the chosen file's name in Vietnamese in place of the browser's "No file chosen". A group may
+  // hold two inputs for one file (the operator's camera and saved photo): choosing with one clears the
+  // other, so one file is sent, and a cancelled picker keeps what the other chose. A group marked
+  // file-pick--drop with one input also takes a file dropped on it (desktop).
+  function setUpFilePick(group) {
+    if (group.hascPick) return;
+    group.hascPick = true;
+    var inputs = group.querySelectorAll("input[type=file]");
+    var name = group.querySelector(".file-pick__name");
+    inputs.forEach(function (input) {
+      input.addEventListener("change", function () {
+        if (!input.files.length) {
+          var kept = [].find.call(inputs, function (other) { return other.files.length; });
+          name.textContent = kept ? "Đã chọn: " + kept.files[0].name : name.dataset.empty;
+          return;
+        }
+        inputs.forEach(function (other) { if (other !== input) other.value = ""; });
+        name.textContent = "Đã chọn: " + input.files[0].name;
+      });
+    });
+    if (!group.classList.contains("file-pick--drop") || inputs.length !== 1) return;
+    var input = inputs[0];
+    ["dragenter", "dragover"].forEach(function (type) {
+      group.addEventListener(type, function (event) {
+        event.preventDefault();
+        group.classList.add("is-dragover");
+      });
+    });
+    group.addEventListener("dragleave", function (event) {
+      if (!event.relatedTarget || !group.contains(event.relatedTarget)) group.classList.remove("is-dragover");
+    });
+    group.addEventListener("drop", function (event) {
+      event.preventDefault();
+      group.classList.remove("is-dragover");
+      if (!event.dataTransfer.files.length) return;
+      var one = new DataTransfer();  // the field takes one file
+      one.items.add(event.dataTransfer.files[0]);
+      input.files = one.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
   // Runs on the page and again on every part htmx swaps in (the accounts screen after an add), which
   // would otherwise lose the Vietnamese checks and messages. Each box and form is set up once.
   function setUp(root) {
@@ -174,6 +217,7 @@
       input.hascEye = true;
       addEye(input);
     });
+    root.querySelectorAll(".file-pick").forEach(setUpFilePick);
     root.querySelectorAll("form").forEach(function (form) {
       if (form.hascReady) return;
       form.hascReady = true;

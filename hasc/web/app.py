@@ -564,6 +564,7 @@ def create_app(
     from hasc.web.ai_calls import router as ai_calls_router
     from hasc.web.zalo_inbox import router as zalo_router
     from hasc.web.forms import router as forms_router
+    from hasc.web.plans_page import router as plans_router
 
     app.include_router(operator_router)
     app.include_router(office_router)
@@ -575,6 +576,7 @@ def create_app(
     app.include_router(zalo_router)
     app.include_router(ai_calls_router)
     app.include_router(forms_router)
+    app.include_router(plans_router)
 
     # -------------------------------------------------------------------------
     # API Routes: Section 4 Role Table Endpoints
