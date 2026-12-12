@@ -247,10 +247,120 @@ textarea {
   color: var(--color-text);
   border: 1px solid #CBD5E1;
   border-radius: var(--radius-md);
+  transition: border-color 0.15s ease;
+}
+
+/* One height for every one-line field, so a select, a date and a text box sit level. */
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="date"],
+select {
+  min-height: 2.75rem;
+}
+
+input[type="text"]:hover,
+input[type="password"]:hover,
+input[type="number"]:hover,
+input[type="date"]:hover,
+select:hover,
+textarea:hover {
+  border-color: #94A3B8;
 }
 
 input[type="file"] {
   padding: 0.5rem;
+}
+
+/* The browser's own drop-down box is replaced by the site's: same border, radius and focus ring as a text field,
+   its own chevron. A phone still opens its native option list on tap, and a long option is never cut: the room
+   for the chevron is padding, not a clip. */
+select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 2.5rem;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.8rem center;
+  background-size: 1.1rem;
+  cursor: pointer;
+}
+
+select:disabled {
+  cursor: not-allowed;
+  background-color: var(--color-page);
+  color: var(--color-muted);
+}
+
+/* Checkboxes and radios take the site's action colour (the only one on the site is the hidden menu switch). */
+input[type="checkbox"],
+input[type="radio"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--color-action);
+  cursor: pointer;
+}
+
+/* Scroll boxes: thin bars in the site's greys instead of the system's wide ones. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #94A3B8 transparent;
+}
+
+.office-sidebar {
+  scrollbar-color: #475569 transparent;
+}
+
+/* Date fields (ui.js): a dd/mm/yyyy box plus a calendar button; the native date input stays inside, hidden, and
+   is what the form sends (yyyy-mm-dd). Without the script the native date input shows as it is. */
+.date-field {
+  position: relative;
+  display: block;
+}
+
+.date-field__text {
+  padding-right: 3rem;
+}
+
+.date-field__btn {
+  position: absolute;
+  top: 50%;
+  right: 0.15rem;
+  transform: translateY(-50%);
+  width: 2.5rem;
+  height: 2.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.date-field__btn:hover {
+  color: var(--color-text);
+  background: var(--color-page);
+}
+
+.date-field .date-field__native {
+  position: absolute;
+  top: 0;
+  right: 0.15rem;
+  width: 2.5rem;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.date-field.is-invalid .date-field__text {
+  border-color: var(--color-error);
+  box-shadow: 0 0 0 1px var(--color-error);
 }
 
 .num {
@@ -478,9 +588,7 @@ th {
 }
 
 .filter-form select,
-.filter-form input[type="date"] {
-  height: 2.625rem;
-  box-sizing: border-box;
+.filter-form .date-field__text {
   margin: 0;
 }
 
@@ -496,8 +604,8 @@ th {
 }
 
 .filter-form__actions .btn {
-  height: 2.625rem;
-  min-height: 2.625rem;
+  height: 2.75rem;
+  min-height: 2.75rem;
   padding-top: 0;
   padding-bottom: 0;
   display: inline-flex;
@@ -1248,6 +1356,9 @@ body.app-body {
 .row-menu__panel select {
   flex: 1;
   min-width: 0;
+  min-height: 2.25rem;
+  padding-top: 0.3rem;
+  padding-bottom: 0.3rem;
   font-size: 1rem;
 }
 
@@ -1626,9 +1737,6 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 .correction-form .panel-title { margin: 0; }
 .correction-form p { margin: 0; font-size: 0.85rem; }
 .correction-form__row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-input.file-input { flex: 1 1 14rem; min-width: 0; border: 0; padding: 0; background: none; box-shadow: none; font: inherit; font-size: 0.85rem; color: var(--color-muted); }
-input.file-input::file-selector-button { min-height: 40px; margin-right: 0.6rem; padding: 0 0.9rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-weight: 500; cursor: pointer; }
-input.file-input::file-selector-button:hover { border-color: var(--color-action); }
 .correction-form__row .btn { min-height: 40px; }
 .correction-form__row .file-pick { flex: 1 1 14rem; min-width: 0; }
 .correction-form__row .file-pick__name { flex: 1 1 8rem; }
@@ -1720,6 +1828,7 @@ input.file-input::file-selector-button:hover { border-color: var(--color-action)
 
 .plan-correct input[type="text"] {
   width: 11rem;
+  min-height: 36px;
   padding: 0.35rem 0.6rem;
 }
 

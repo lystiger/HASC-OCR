@@ -1,9 +1,13 @@
 """UI polish (A): one badge system. Every status and count on the site goes through templates/_badges.html, so the
 same meaning has the same tone on every page, and a count of 0 is grey."""
 import gc
+import json
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -178,6 +182,120 @@ class PlanBadges(plan_page.PlanPageCase):
         self.assertEqual(tone_of(detail, "cần xem lại"), "warning")
         self.assertEqual(tone_of(detail, "ok"), "success")
         self.assertEqual(self.clients["admin"].get(f"/office/plans/{failed}").status_code, 200)
+
+
+class Controls(HTMLParser):
+    """Every select, date, file, checkbox and radio input in a page, with the classes of the tags around it."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.stack, self.selects, self.dates, self.files, self.checks = [], [], [], [], []
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        around = [c for _, cs in self.stack for c in cs]
+        if tag == "select":
+            self.selects.append(attrs)
+        if tag == "input":
+            kind = attrs.get("type")
+            {"date": self.dates, "file": self.files, "checkbox": self.checks, "radio": self.checks}.get(kind, []).append((attrs, around))
+        if tag not in ("input", "br", "img", "meta", "link", "option", "hr"):
+            self.stack.append((tag, (attrs.get("class") or "").split()))
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+
+class NoBrowserDefaults(Pages):
+    """UI polish (B): the site styles select, date and file controls itself; a page cannot ship one without."""
+
+    def pages(self):
+        return {
+            "/office": self.adm, "/office/sheets/3": self.adm, "/ai": self.adm, "/admin/accounts": self.adm,
+            "/operator": self.op,
+        }
+
+    def test_the_stylesheet_replaces_the_native_select_and_date_boxes_for_every_page(self):
+        css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+        select = css[css.index("\nselect {\n  -webkit-appearance"):]
+        select = select[:select.index("}")]
+        self.assertIn("appearance: none", select)
+        self.assertIn("data:image/svg+xml", select)
+        self.assertIn("padding-right: 2.5rem", select)
+        self.assertIn("min-height: 2.75rem", css[css.index("One height for every"):css.index("input[type=\"text\"]:hover")])
+        self.assertNotIn("file-input", css)
+        self.assertIn(".date-field__text", css)
+        self.assertIn("scrollbar-width: thin", css)
+        self.assertIn("accent-color", css)
+
+    def test_selects_carry_no_inline_style_that_would_undo_the_site_look(self):
+        seen = 0
+        for path, client in self.pages().items():
+            for attrs in Controls(client.get(path).text).selects:
+                seen += 1
+                self.assertNotIn("style", attrs, (path, attrs))
+                self.assertNotIn("multiple", attrs, (path, attrs))
+        self.assertGreaterEqual(seen, 4)
+
+    def test_every_date_field_posts_iso_and_gets_the_dd_mm_yyyy_box_from_ui_js(self):
+        js = (STATIC / "js" / "ui.js").read_text(encoding="utf-8")
+        self.assertIn('querySelectorAll(\'input[type="date"]\').forEach(setUpDate)', js)
+        names = []
+        for path, client in self.pages().items():
+            for attrs, _ in Controls(client.get(path).text).dates:
+                names.append((path, attrs["name"]))
+                self.assertTrue(attrs.get("id"), (path, attrs))
+                self.assertRegex(attrs.get("value") or "2026-01-01", r"^\d{4}-\d{2}-\d{2}$")
+        self.assertEqual(sorted(n for _, n in names), ["date", "date", "production_date", "production_date"])
+        self.assertEqual(len(names), len(set(names)) + 1)  # /office has two: the daily report and the filter
+        self.assertIn(("/office", "date"), names)
+        self.assertIn(("/operator", "production_date"), names)
+
+    def test_every_file_input_sits_in_a_file_pick_group_including_the_ai_qr_upload(self):
+        seen = []
+        for path, client in self.pages().items():
+            for attrs, around in Controls(client.get(path).text).files:
+                seen.append(attrs["name"])
+                self.assertIn("file-pick", around, (path, attrs))
+                self.assertIn("file-pick__option", around, (path, attrs))
+        self.assertIn("qr_image", seen)
+        self.assertIn("file_front", seen)
+
+    def test_checkboxes_and_radios_on_the_site_are_only_the_hidden_menu_switch(self):
+        for path, client in self.pages().items():
+            for attrs, _ in Controls(client.get(path).text).checks:
+                self.assertEqual(attrs.get("id"), "menu-toggle", path)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class DateParsing(unittest.TestCase):
+    """ui.js turns what a person types into the ISO date the server reads, and back."""
+
+    def run_js(self, expr):
+        source = (STATIC / "js" / "ui.js").read_text(encoding="utf-8")
+        script = (
+            "const vm = require('vm'); const noop = () => {};"
+            "const ctx = {addEventListener: noop, document: {addEventListener: noop, querySelectorAll: () => []}, setTimeout, clearTimeout};"
+            "ctx.window = ctx; vm.createContext(ctx); vm.runInContext(process.argv[1], ctx);"
+            "console.log(JSON.stringify(vm.runInContext(process.argv[2], ctx)));"
+        )
+        out = subprocess.run(["node", "-e", script, source, expr], capture_output=True, text=True, check=True)
+        return json.loads(out.stdout)
+
+    def test_display_to_iso(self):
+        cases = {"05/12/2026": "2026-12-05", "5/1/2026": "2026-01-05", "05-12-2026": "2026-12-05",
+                 "29/02/2024": "2024-02-29", "29/02/2026": "", "31/04/2026": "", "00/12/2026": "",
+                 "12/13/2026": "", "05/12/26": "", "": "", "ab": ""}
+        got = self.run_js("window.hascUI && " + json.dumps(list(cases)) + ".map(window.hascUI.displayToIso)")
+        self.assertEqual(got, list(cases.values()))
+
+    def test_iso_to_display(self):
+        got = self.run_js('["2026-12-05", "", "2026-1-5", "x"].map(window.hascUI.isoToDisplay)')
+        self.assertEqual(got, ["05/12/2026", "", "", ""])
 
 
 if __name__ == "__main__":

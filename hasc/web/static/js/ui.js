@@ -63,18 +63,24 @@
   }
 
   function fieldName(field) {
-    var label = field.id && document.querySelector('label[for="' + field.id + '"]');
+    var label = field.id && document.querySelector('label[for="' + field.id + '"], label[for="' + field.id + '-text"]');
     return label ? label.textContent.trim() : (field.getAttribute("aria-label") || "Trường này");
   }
 
   function problem(field) {
     var v = field.validity;
+    if (field.hascDateText && field.hascDateText.value && !field.value) return fieldName(field) + " phải có dạng dd/mm/yyyy";
     if (v.valueMissing) return field.type === "file" ? "Chưa chọn tệp" : "Chưa nhập " + fieldName(field).toLowerCase();
     if (v.tooShort) return fieldName(field) + " phải có ít nhất " + field.minLength + " ký tự";
     if (v.rangeUnderflow) return fieldName(field) + " phải từ " + field.min + " trở lên";
     if (v.rangeOverflow) return fieldName(field) + " tối đa là " + field.max;
     if (v.badInput || v.typeMismatch || v.stepMismatch) return fieldName(field) + " không hợp lệ";
     return "";
+  }
+
+  // The element that carries the red border and the note: a file group or a date box wraps its inputs.
+  function holder(field) {
+    return field.closest(".file-pick, .date-field") || field;
   }
 
   function clearError(field) {
@@ -107,7 +113,7 @@
       // The photo buttons are checked by their page (hascCheck); a required file field is checked here.
       if (!field.willValidate || (field.type === "file" && !field.required)) return;
       // A file field inside a .file-pick is invisible: its group carries the red border and the note.
-      var target = field.closest(".file-pick") || field;
+      var target = holder(field);
       clearError(target);
       var text = problem(field);
       if (text) {
@@ -158,6 +164,95 @@
     if (input.form) input.form.addEventListener("submit", function () { show(false); });
     show(false);
     box.appendChild(button);
+  }
+
+  var CALENDAR = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
+
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+
+  // "2026-12-05" -> "05/12/2026"; anything else -> "".
+  function isoToDisplay(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+    return m ? m[3] + "/" + m[2] + "/" + m[1] : "";
+  }
+
+  // "05/12/2026" (also 5/12/2026, 05-12-2026, 05.12.2026) -> "2026-12-05"; "" for a day that does not exist.
+  function displayToIso(text) {
+    var m = /^\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})\s*$/.exec(text || "");
+    if (!m) return "";
+    var d = +m[1], mo = +m[2], y = +m[3];
+    var date = new Date(Date.UTC(y, mo - 1, d));
+    if (y < 1900 || y > 2100 || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return "";
+    return y + "-" + pad(mo) + "-" + pad(d);
+  }
+
+  // Typing 05122026 shows 05/12/2026; only while typing at the end, so a fix in the middle is left alone.
+  function maskDate(input, event) {
+    if (input.selectionStart !== input.value.length) return;
+    var digits = input.value.replace(/\D/g, "").slice(0, 8);
+    var out = digits.slice(0, 2);
+    if (digits.length > 2) out += "/" + digits.slice(2, 4);
+    if (digits.length > 4) out += "/" + digits.slice(4);
+    var deleting = event && /^delete/.test(event.inputType || "");
+    if (deleting && /\/$/.test(input.value)) out = input.value.replace(/\/$/, "");
+    input.value = out;
+  }
+
+  // Browsers show a date field in the language of the machine (mm/dd/yyyy on an English one). Here every date
+  // reads and types as dd/mm/yyyy, with the browser's own calendar (a wheel on a phone) behind a button. The
+  // native date input stays in the form, hidden, so the server still gets yyyy-mm-dd.
+  function setUpDate(iso) {
+    if (iso.hascDateText) return;
+    var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    var box = document.createElement("span");
+    box.className = "date-field";
+    var text = document.createElement("input");
+    text.type = "text";
+    text.className = "date-field__text";
+    if (iso.id) text.id = iso.id + "-text";
+    text.placeholder = "dd/mm/yyyy";
+    text.maxLength = 10;
+    text.autocomplete = "off";
+    text.inputMode = coarse ? "none" : "numeric";
+    text.readOnly = coarse;  // a phone opens its date wheel on tap; no keyboard in the way
+    if (iso.required) text.setAttribute("aria-required", "true");
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "date-field__btn";
+    button.setAttribute("aria-label", "Mở lịch chọn ngày");
+    button.innerHTML = CALENDAR;
+    iso.parentNode.insertBefore(box, iso);
+    box.appendChild(text);
+    box.appendChild(button);
+    box.appendChild(iso);
+    iso.classList.add("date-field__native");
+    iso.tabIndex = -1;
+    iso.setAttribute("aria-hidden", "true");
+    iso.hascDateText = text;
+    if (iso.id) {
+      document.querySelectorAll('label[for="' + iso.id + '"]').forEach(function (label) { label.htmlFor = text.id; });
+    }
+
+    var syncing = false;
+    function fromIso() { text.value = isoToDisplay(iso.value); }
+    function fromText() {
+      var value = displayToIso(text.value);
+      if (value === iso.value) return;
+      iso.value = value;
+      syncing = true;  // the form hears the change (the operator's send button shows the date), the box keeps what was typed
+      iso.dispatchEvent(new Event("input", { bubbles: true }));
+      iso.dispatchEvent(new Event("change", { bubbles: true }));
+      syncing = false;
+    }
+    function openCalendar() {
+      try { iso.showPicker(); } catch (e) { iso.focus(); }
+    }
+    text.addEventListener("input", function (event) { maskDate(text, event); fromText(); });
+    text.addEventListener("blur", function () { if (iso.value) fromIso(); });
+    iso.addEventListener("change", function () { if (!syncing) fromIso(); });
+    button.addEventListener("click", openCalendar);
+    if (coarse) text.addEventListener("click", openCalendar);
+    fromIso();
   }
 
   // Shows the chosen file's name in Vietnamese in place of the browser's "No file chosen". A group may
@@ -218,11 +313,12 @@
       addEye(input);
     });
     root.querySelectorAll(".file-pick").forEach(setUpFilePick);
+    root.querySelectorAll('input[type="date"]').forEach(setUpDate);
     root.querySelectorAll("form").forEach(function (form) {
       if (form.hascReady) return;
       form.hascReady = true;
       form.setAttribute("novalidate", "");
-      function clearFor(event) { clearError(event.target.closest(".file-pick") || event.target); }
+      function clearFor(event) { clearError(holder(event.target)); }
       form.addEventListener("input", clearFor);
       form.addEventListener("change", clearFor);
       form.addEventListener("submit", function (event) {
@@ -292,5 +388,5 @@
     });
   }
 
-  window.hascUI = { toast: toast, showLoading: showLoading, hideLoading: hideLoading };
+  window.hascUI = { toast: toast, showLoading: showLoading, hideLoading: hideLoading, isoToDisplay: isoToDisplay, displayToIso: displayToIso };
 })();
