@@ -1,3 +1,4 @@
+{% from "_badges.html" import status, count, badge %}
 <section class="card" id="ai-calls">
   <h2 class="card__title">Lượt gọi AI</h2>
   <form method="get" action="/ai#ai-calls" class="form-row">
@@ -30,7 +31,7 @@
           <td>{{ calls.kinds.get(c.kind, c.kind) }}</td>
           <td class="muted">{{ c.model or "—" }}</td>
           <td class="num">{{ c.attempt }}</td>
-          <td>{{ calls.outcomes.get(c.outcome, c.outcome) }}</td>
+          <td>{{ status(c.outcome, calls.outcomes.get(c.outcome, c.outcome)) }}</td>
           <td class="num">{{ (c.latency_ms / 1000)|round(1) ~ " s" if c.latency_ms is not none else "—" }}</td>
           <td class="num">{{ (c.prompt_tokens or 0) + (c.completion_tokens or 0) if c.prompt_tokens is not none or c.completion_tokens is not none else "—" }}</td>
           <td><a href="/ai/calls/{{ c.id }}">Chi tiết</a></td>

@@ -5,6 +5,7 @@
 {% block title %}Biểu mẫu Máy {{ machine_label }} · Ca {{ sheet.shift }} · Trang {{ sheet.page_no }} – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, count, badge %}
 {# Review screen (P154): photo on the left, the page's table on the right. #}
 {% set editable = can_review and sheet.status in ('needs_review', 'in_review', 'reviewed') and table.rows %}
 <div class="page page--review">
@@ -39,11 +40,11 @@
     <div>
       <h1 class="review-head__title">Biểu mẫu {{ sheet.production_date|vndate }} · Ca {{ sheet.shift }} · Trang {{ sheet.page_no }}</h1>
       <div class="review-head__chips">
-        <span class="chip chip--{{ sheet.status }}">{{ status_label }}</span>
-        {% if is_overdue %}<span class="chip chip--danger">Quá hạn</span>{% endif %}
-        {% if resent %}<span class="chip chip--doubt">gửi lại</span>{% endif %}
-        {% if needs_check %}<span class="chip chip--doubt">cần kiểm tra ngày/ca</span>{% endif %}
-        {% if table.flagged and sheet.status != 'reviewed' %}<span class="chip chip--doubt"><span class="num">{{ table.flagged }}</span> ô cần kiểm tra</span>{% endif %}
+        {{ status(sheet.status, status_label) }}
+        {% if is_overdue %}{{ status("overdue", "Quá hạn") }}{% endif %}
+        {% if resent %}{{ badge("warning", "gửi lại") }}{% endif %}
+        {% if needs_check %}{{ badge("warning", "cần kiểm tra ngày/ca") }}{% endif %}
+        {% if table.flagged and sheet.status != 'reviewed' %}{{ badge("warning", table.flagged ~ " ô cần kiểm tra") }}{% endif %}
       </div>
     </div>
     {% if can_review %}

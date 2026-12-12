@@ -5,6 +5,7 @@
 {% block title %}AI – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, count, badge %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -56,9 +57,9 @@
       <div class="zalo-card-head__title">
         <h2 class="card__title">Người gửi Zalo &amp; mã tham gia</h2>
         {% if zalo_admin.join_code %}
-        <span class="badge badge--ok">Đang bật</span>
+        {{ status("active", "Đang bật") }}
         {% else %}
-        <span class="badge badge--off">Đang tắt</span>
+        {{ status("inactive", "Đang tắt") }}
         {% endif %}
       </div>
       <a href="/ai/zalo/qr-poster" target="_blank" rel="noopener" class="btn btn--secondary btn--small zalo-print-btn">
@@ -122,8 +123,8 @@
               <td>{{ s.display_name }}</td>
               <td class="num muted">{{ s.masked_id }}</td>
               <td>
-                {% if s.active %}<span class="badge badge--ok">Đang hoạt động</span>
-                {% else %}<span class="badge badge--off">Đã gỡ</span>{% endif %}
+                {% if s.active %}{{ status("active", "Đang hoạt động") }}
+                {% else %}{{ status("withdrawn", "Đã gỡ") }}{% endif %}
               </td>
               <td class="num">{{ s.joined_at|vntime }}</td>
               <td class="num">{{ s.last_photo_at|vntime if s.last_photo_at else "—" }}</td>
@@ -172,7 +173,7 @@
           {% for c in watchdog.checks %}
           <tr>
             <td>{{ c.label }}</td>
-            <td>{% if c.state == 'ok' %}<span class="badge badge--ok">Ổn</span>{% else %}<span class="badge badge--danger">Lỗi</span>{% endif %}</td>
+            <td>{% if c.state == 'ok' %}{{ status("ok", "Ổn") }}{% else %}{{ status("failed", "Lỗi") }}{% endif %}</td>
             <td>{{ c.reason or "—" }}</td>
             <td class="num">{{ c.since|vntime }}</td>
           </tr>

@@ -5,12 +5,13 @@
 {% block title %}Lượt gọi AI #{{ call.id }} – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, count, badge %}
 <div class="page">
   <a href="/ai#ai-calls" class="back-link">&larr; Quay lại trang AI</a>
   <div class="page-header">
     <div>
       <h1>Lượt gọi AI #{{ call.id }}</h1>
-      <p class="page-header__sub">{{ kinds.get(call.kind, call.kind) }} · {{ outcomes.get(call.outcome, call.outcome) }}</p>
+      <p class="page-header__sub">{{ kinds.get(call.kind, call.kind) }} · {{ status(call.outcome, outcomes.get(call.outcome, call.outcome)) }}</p>
     </div>
   </div>
   <section class="card">

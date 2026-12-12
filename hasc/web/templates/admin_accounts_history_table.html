@@ -20,7 +20,7 @@
         <td class="num" style="white-space: nowrap; font-size: 0.85rem;">{{ e.at|vntime }}</td>
         <td><strong>{{ e.actor_username or '-' }}</strong></td>
         <td>
-          <span class="badge badge--event badge--{{ e.action }}">{{ e.action_label }}</span>
+          <span class="badge badge--neutral badge--plain badge--event badge--{{ e.action }}">{{ e.action_label }}</span>
         </td>
         <td><strong>{{ e.target_username or ('#' ~ e.target_user_id) or '-' }}</strong></td>
         <td>{{ e.detail_text }}</td>

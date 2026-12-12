@@ -1,0 +1,25 @@
+{# The one place that says which status gets which colour. Import with:
+   {% from "_badges.html" import status, count, badge with context %} #}
+{% set TONES = {
+  "received": "info", "reading": "info", "in_review": "info", "importing": "info",
+  "needs_review": "warning",
+  "reviewed": "success", "imported": "success", "ok": "success", "active": "success", "online": "success", "valid": "success",
+  "failed": "danger", "overdue": "danger", "invalid_reply": "danger", "transport_error": "danger", "timeout": "danger",
+  "interrupted": "warning", "open": "warning", "resent": "warning", "needs_check": "warning",
+  "withdrawn": "neutral", "handled": "neutral", "skipped": "neutral", "inactive": "neutral", "offline": "neutral",
+} %}
+
+{# A badge in a tone: success, warning, info, danger or neutral. icon=false for a plain tag that is not a status. #}
+{% macro badge(tone, label, icon=true) -%}
+<span class="badge badge--{{ tone }}{% if not icon %} badge--plain{% endif %}">{{ label }}</span>
+{%- endmacro %}
+
+{# A status by its key ("needs_review", "imported", "online"...); the label is the one the page already has. #}
+{% macro status(key, label) -%}
+{{ badge(TONES.get(key, "neutral"), label) }}
+{%- endmacro %}
+
+{# A label with a number: in its tone when there is something to see, muted when the number is 0. #}
+{% macro count(key, label, n) -%}
+<span class="badge badge--{{ TONES.get(key, 'neutral') if n else 'neutral badge--zero' }}">{{ label }} <span class="num">{{ n }}</span></span>
+{%- endmacro %}

@@ -1,3 +1,4 @@
+{% from "_badges.html" import status, count, badge %}
 {% macro action_form(a, action, label, question, kind="btn--secondary") %}
 <form method="post" action="/admin/accounts" onsubmit="return confirm(this.querySelector('[data-confirm]').dataset.confirm);">
   <input type="hidden" name="action" value="{{ action }}" />
@@ -25,17 +26,17 @@
       <tr class="account-row {% if a.active == 0 %}row-deactivated{% endif %}" data-user-id="{{ a.id }}" data-username="{{ a.username }}">
         <td>
           <strong>{{ a.username }}</strong>
-          {% if a.is_owner %}<span class="badge badge--owner">Chủ sở hữu</span>{% endif %}
-          {% if a.reset_requested %}<span class="badge badge--warn">Yêu cầu đặt lại MK</span>{% endif %}
+          {% if a.is_owner %}{{ badge("neutral", "Chủ sở hữu", icon=false) }}{% endif %}
+          {% if a.reset_requested %}{{ status("open", "Yêu cầu đặt lại MK") }}{% endif %}
         </td>
         <td><span class="role-label role-label--{{ a.role }}">{{ a.role_label }}</span></td>
         <td>
-          {% if a.active == 1 %}<span class="badge badge--ok">Hoạt động</span>
-          {% else %}<span class="badge badge--danger">Đã vô hiệu hóa</span>{% endif %}
+          {% if a.active == 1 %}{{ status("active", "Hoạt động") }}
+          {% else %}{{ status("inactive", "Đã vô hiệu hóa") }}{% endif %}
         </td>
         <td>
-          {% if a.online %}<span class="badge badge--ok badge--online">● Trực tuyến</span>
-          {% else %}<span class="badge badge--off badge--offline">Ngoại tuyến</span>{% endif %}
+          {% if a.online %}{{ status("online", "Trực tuyến") }}
+          {% else %}{{ status("offline", "Ngoại tuyến") }}{% endif %}
         </td>
         <td class="num muted">{% if a.last_seen_at %}{{ a.last_seen_at|vntime }}{% else %}-{% endif %}</td>
         <td class="num muted">{% if a.created_at %}{{ a.created_at|vntime }}{% else %}-{% endif %}</td>

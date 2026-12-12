@@ -1,3 +1,4 @@
+{% from "_badges.html" import status, count, badge %}
 {% set h = zalo.health %}
 {% set m = zalo.usage.month %}
 <h2 class="ai-section">Zalo Bot</h2>
@@ -5,16 +6,16 @@
   <div class="card stat">
     <p class="stat__label">Bộ nhận ảnh</p>
     {% if h.state == "never" %}
-    <p class="stat__value"><span class="badge badge--off">Chưa chạy</span></p>
+    <p class="stat__value">{{ badge("neutral", "Chưa chạy") }}</p>
     <p class="muted">Chưa thấy bộ nhận ảnh (python -m hasc.zalo) chạy lần nào trên máy này.</p>
     {% elif h.state == "stale" %}
-    <p class="stat__value"><span class="badge badge--danger">Mất tín hiệu</span></p>
+    <p class="stat__value">{{ status("failed", "Mất tín hiệu") }}</p>
     <p class="muted">Tín hiệu cuối lúc {{ h.row.heartbeat_at|vntime }}. Bộ nhận ảnh đã dừng hoặc treo.</p>
     {% elif h.state == "error" %}
-    <p class="stat__value"><span class="badge badge--warn">Đang lỗi</span></p>
+    <p class="stat__value">{{ badge("warning", "Đang lỗi") }}</p>
     <p class="muted">{{ h.row.last_error }} ({{ h.row.last_error_at|vntime }})</p>
     {% else %}
-    <p class="stat__value"><span class="badge badge--ok">Đang nhận</span></p>
+    <p class="stat__value">{{ status("active", "Đang nhận") }}</p>
     <p class="muted">Tín hiệu cuối lúc {{ h.row.heartbeat_at|vntime }}. Không có ảnh mới không phải là lỗi.</p>
     {% endif %}
   </div>
@@ -29,7 +30,7 @@
     <p class="stat__value num">{{ zalo.staging_test.saved }} <span class="stat__unit">đã lưu</span></p>
     <p class="muted">Ảnh thử gửi riêng cho bot đã vào hộp thư, lần cuối {{ zalo.staging_test.last_at|vntime }}.</p>
     {% else %}
-    <p class="stat__value"><span class="badge badge--warn">Chưa chứng minh</span></p>
+    <p class="stat__value">{{ badge("warning", "Chưa chứng minh") }}</p>
     <p class="muted">Người thử gửi một ảnh riêng cho bot để kiểm tra cả đường từ Zalo vào HASC.</p>
     {% endif %}
   </div>
@@ -37,16 +38,16 @@
     <p class="stat__label">Bản tin hằng ngày (9:00)</p>
     {% set s = zalo.summary %}
     {% if not s %}
-    <p class="stat__value"><span class="badge badge--off">Chưa gửi</span></p>
+    <p class="stat__value">{{ badge("neutral", "Chưa gửi") }}</p>
     <p class="muted">Bot chỉ gửi bản tin số liệu hôm qua vào nhóm văn phòng lúc 9:00, khi đã cài nhóm nhận.</p>
     {% elif s.status == "sent" %}
-    <p class="stat__value"><span class="badge badge--ok">Đã gửi</span></p>
+    <p class="stat__value">{{ status("ok", "Đã gửi") }}</p>
     <p class="muted">Ngày {{ s.production_date }}, gửi lúc {{ s.sent_at|vntime }}. {{ zalo.outgoing }} tin tháng này.</p>
     {% elif s.status == "failed" %}
-    <p class="stat__value"><span class="badge badge--danger">Lỗi</span></p>
+    <p class="stat__value">{{ status("failed", "Lỗi") }}</p>
     <p class="muted">Ngày {{ s.production_date }}: {{ s.last_error }}. Không tự gửi lại.</p>
     {% else %}
-    <p class="stat__value"><span class="badge badge--warn">Đang thử lại</span></p>
+    <p class="stat__value">{{ badge("warning", "Đang thử lại") }}</p>
     <p class="muted">Ngày {{ s.production_date }}, lần {{ s.attempts }}/3: {{ s.last_error or "đang gửi" }}</p>
     {% endif %}
   </div>
@@ -101,15 +102,15 @@
           <td>{{ "Staging" if z.staging else "Pilot" }} · {{ "nhóm" if z.chat_type == "GROUP" else "tin riêng" }}</td>
           <td>{{ z.sender_name or "—" }} <span class="muted num">…{{ (z.sender_id or "")[-5:] }}</span></td>
           <td>
-            {% if z.status == "delivered" %}<span class="badge badge--ok">Đã lưu, chờ xử lý</span>
-            {% elif z.status == "filed" %}<span class="badge badge--ok">Đã xếp thành biểu mẫu</span>{% if z.reason %} <span class="muted">Cần kiểm tra ngày/ca: {{ z.reason }}</span>{% endif %}
-            {% elif z.status == "not_form" %}<span class="badge badge--off">Không phải biểu mẫu</span>
-            {% elif z.status == "other_sheet" %}<span class="badge badge--off">Báo cáo ngày/hạt</span> <span class="muted">{{ z.reason }}</span>
-            {% elif z.status == "staging_checked" %}<span class="badge badge--ok">Đã kiểm thử</span> <span class="muted">{{ z.outcome_label }}</span>
-            {% elif z.status == "duplicate" %}<span class="badge badge--off">Ảnh trùng</span>
-            {% elif z.status == "received" %}<span class="badge badge--warn">Đang tải ({{ z.attempts }} lần)</span>
-            {% elif z.status == "rejected" %}<span class="badge badge--off">Bị loại</span> <span class="muted">{{ z.reason or z.last_error }}</span>
-            {% else %}<span class="badge badge--danger">Lỗi</span> <span class="muted">{{ z.last_error }}</span>{% endif %}
+            {% if z.status == "delivered" %}{{ badge("info", "Đã lưu, chờ xử lý") }}
+            {% elif z.status == "filed" %}{{ status("ok", "Đã xếp thành biểu mẫu") }}{% if z.reason %} <span class="muted">Cần kiểm tra ngày/ca: {{ z.reason }}</span>{% endif %}
+            {% elif z.status == "not_form" %}{{ badge("neutral", "Không phải biểu mẫu") }}
+            {% elif z.status == "other_sheet" %}{{ badge("neutral", "Báo cáo ngày/hạt") }} <span class="muted">{{ z.reason }}</span>
+            {% elif z.status == "staging_checked" %}{{ status("ok", "Đã kiểm thử") }} <span class="muted">{{ z.outcome_label }}</span>
+            {% elif z.status == "duplicate" %}{{ badge("neutral", "Ảnh trùng") }}
+            {% elif z.status == "received" %}{{ status("received", "Đang tải (" ~ z.attempts ~ " lần)") }}
+            {% elif z.status == "rejected" %}{{ badge("neutral", "Bị loại") }} <span class="muted">{{ z.reason or z.last_error }}</span>
+            {% else %}{{ status("failed", "Lỗi") }} <span class="muted">{{ z.last_error }}</span>{% endif %}
           </td>
           <td>
             {% if z.has_photo %}<a href="/ai/zalo/{{ z.id }}/photo" target="_blank" rel="noopener">Xem ảnh</a>{% endif %}

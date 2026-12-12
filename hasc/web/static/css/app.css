@@ -1128,20 +1128,60 @@ body.app-body {
   background: var(--color-danger-hover);
 }
 
+/* One badge for every status and count (templates/_badges.html picks the tone). Each tone has its own icon,
+   so the meaning does not rest on colour. Text is at least 4.5:1 on its own background. */
 .badge {
-  display: inline-block;
-  padding: 2px 8px;
+  --badge-fg: #334155;
+  --badge-bg: #F1F5F9;
+  --badge-line: #CBD5E1;
+  --badge-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E");
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  padding: 0.2rem 0.7rem 0.2rem 0.5rem;
+  border: 1px solid var(--badge-line);
   border-radius: 999px;
-  font-size: 0.75rem;
+  background: var(--badge-bg);
+  color: var(--badge-fg);
+  font-size: 0.8125rem;
   font-weight: 600;
+  line-height: 1.35;
   white-space: nowrap;
+  vertical-align: middle;
 }
 
-.badge--ok { background: var(--color-success-bg); color: var(--color-success); }
-.badge--off { background: #F1F5F9; color: var(--color-muted); }
-.badge--danger { background: var(--color-error-bg); color: var(--color-error); }
-.badge--owner { background: #FEF3C7; color: #92400E; }
-.badge--warn { background: #FFF7ED; color: #9A3412; }
+.badge::before {
+  content: "";
+  flex: none;
+  width: 1em;
+  height: 1em;
+  background: currentColor;
+  -webkit-mask: var(--badge-icon) center / contain no-repeat;
+  mask: var(--badge-icon) center / contain no-repeat;
+}
+
+.badge--plain { padding-left: 0.7rem; }
+.badge--plain::before { display: none; }
+
+.badge--success {
+  --badge-fg: #166534; --badge-bg: #DCFCE7; --badge-line: #86EFAC;
+  --badge-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E");
+}
+.badge--warning {
+  --badge-fg: #92400E; --badge-bg: #FEF3C7; --badge-line: #FCD34D;
+  --badge-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.6' stroke-linecap='round'%3E%3Cpath d='M12 4.5v9.5M12 19.4v.1'/%3E%3C/svg%3E");
+}
+.badge--info {
+  --badge-fg: #1E40AF; --badge-bg: #DBEAFE; --badge-line: #93C5FD;
+  --badge-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='6.5'/%3E%3C/svg%3E");
+}
+.badge--danger {
+  --badge-fg: #991B1B; --badge-bg: #FEE2E2; --badge-line: #FCA5A5;
+  --badge-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round'%3E%3Cpath d='M6.5 6.5l11 11M17.5 6.5l-11 11'/%3E%3C/svg%3E");
+}
+.badge--neutral { --badge-fg: #475569; --badge-bg: #F1F5F9; --badge-line: #CBD5E1; }
+/* A count of zero is not news: grey and lighter, whatever its status would be. */
+.badge--zero { font-weight: 500; --badge-bg: #F8FAFC; --badge-line: #E2E8F0; }
 
 .muted {
   color: var(--color-muted);
@@ -1502,13 +1542,6 @@ body.app-body {
 .btn--confirm { background: var(--color-success); border-color: var(--color-success); color: #FFFFFF; }
 .btn--confirm:hover { background: #166534; border-color: #166534; }
 
-.chip { display: inline-flex; align-items: center; gap: 0.25rem; padding: 3px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; border: 1px solid transparent; }
-.chip--needs_review { background: #FFF7ED; color: #9A3412; border-color: #FED7AA; }
-.chip--in_review { background: #EFF6FF; color: #1E40AF; border-color: #BFDBFE; }
-.chip--reviewed { background: var(--color-success-bg); color: var(--color-success); border-color: #BBF7D0; }
-.chip--failed, .chip--danger { background: var(--color-error-bg); color: var(--color-error); border-color: #FECACA; }
-.chip--reading, .chip--queued { background: #F1F5F9; color: var(--color-muted); border-color: var(--color-border); }
-.chip--doubt { background: #FEF9C3; color: #713F12; border-color: #FDE68A; }
 
 /* Photo left, table right, both the full height of the window; only the table scrolls. */
 .review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.75rem; flex: 1; min-height: 0; }

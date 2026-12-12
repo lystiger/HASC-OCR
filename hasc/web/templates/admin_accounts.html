@@ -5,6 +5,7 @@
 {% block title %}Quản lý tài khoản – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, count, badge %}
 <div id="accounts-content" class="page">
   <div class="page-header">
     <div>
@@ -38,7 +39,7 @@
   {% set reset_requests = accounts|selectattr("reset_requested")|list %}
   {% if reset_requests %}
   <div class="card reset-requests">
-    <h2 class="card__title">Yêu cầu đặt lại mật khẩu <span class="badge badge--warn">{{ reset_requests|length }}</span></h2>
+    <h2 class="card__title">Yêu cầu đặt lại mật khẩu {{ badge("warning", reset_requests|length) }}</h2>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Gửi lúc</th><th></th></tr></thead>

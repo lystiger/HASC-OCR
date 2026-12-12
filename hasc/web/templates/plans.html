@@ -5,6 +5,7 @@
 {% block title %}Kế hoạch – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, count, badge %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -64,17 +65,17 @@
             <td data-label="Nhận lúc" class="num">{{ f.received_at|vntime }}</td>
             <td data-label="Giờ kế hoạch">{% if f.plan_time %}<span class="num">{{ f.plan_time|vntime }}</span><div class="muted">{{ f.time_source_label }}</div>{% else %}—{% endif %}</td>
             <td data-label="Trạng thái">
-              <span class="badge badge--{{ f.status_badge }}">{{ f.status_label }}</span>
+              {{ status(f.status, f.status_label) }}
               {% if f.status == 'failed' and f.error %}<div class="muted">{{ f.error }}</div>{% endif %}
             </td>
             <td data-label="Số dòng">
               {% if f.lines_total is defined %}
               <div class="plan-counts">
                 <span class="num"><strong>{{ f.lines_total }}</strong> dòng</span>
-                <span class="badge badge--ok">ok <span class="num">{{ f.lines_ok }}</span></span>
-                <span class="badge {{ 'badge--warn' if f.open else 'badge--off' }}">cần xem lại <span class="num">{{ f.open }}</span></span>
-                <span class="badge badge--off">đã xử lý <span class="num">{{ f.handled }}</span></span>
-                <span class="badge badge--off">hàng bỏ qua <span class="num">{{ f.lines_skipped }}</span></span>
+                {{ count("ok", "ok", f.lines_ok) }}
+                {{ count("open", "cần xem lại", f.open) }}
+                {{ count("handled", "đã xử lý", f.handled) }}
+                {{ count("skipped", "hàng bỏ qua", f.lines_skipped) }}
               </div>
               {% else %}—{% endif %}
             </td>

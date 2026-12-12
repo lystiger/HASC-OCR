@@ -21,7 +21,6 @@ router = APIRouter()
 
 STATUS_LABELS = {"received": "Đã nhận", "importing": "Đang nhập", "imported": "Đã nhập", "failed": "Lỗi",
                  "withdrawn": "Đã gỡ"}
-STATUS_BADGES = {"received": "off", "importing": "off", "imported": "ok", "failed": "danger", "withdrawn": "off"}
 SOURCE_LABELS = {"web": "Tải lên từ web", "folder": "Thư mục kế hoạch"}
 TIME_SOURCES = {"saved": "giờ lưu trong tệp", "received": "theo giờ nhận"}
 
@@ -54,7 +53,6 @@ def _error_text(error):
 def _file_view(row):
     view = dict(row)
     view["status_label"] = STATUS_LABELS[view["status"]]
-    view["status_badge"] = STATUS_BADGES[view["status"]]
     view["source_label"] = SOURCE_LABELS[view["source"]]
     view["time_source_label"] = TIME_SOURCES.get(view["plan_time_source"])
     view["error"] = _error_text(view["error"])

@@ -1,3 +1,4 @@
+{% from "_badges.html" import status, badge %}
 {% if uploads %}
 <div class="table-wrap">
   <table class="table-stack">
@@ -19,9 +20,7 @@
           {{ u.uploaded_at|vntime }}
         </td>
         <td data-label="Trạng thái">
-          <span class="status-badge status-badge--{{ u.status }}">
-            {{ u.status_vi }}
-          </span>
+          {{ status(u.status, u.status_vi) }}
         </td>
         <td data-label="Kết quả kiểm tra">
           {% if u.problems %}
@@ -33,9 +32,9 @@
             {% endfor %}
           </ul>
           {% elif u.status in ('received', 'reading') %}
-          <span style="color: var(--color-muted);">Đang xử lý...</span>
+          {{ badge("info", "Đang xử lý") }}
           {% else %}
-          <span style="color: var(--color-success); font-weight: 500;">✓ Hợp lệ</span>
+          {{ status("valid", "Hợp lệ") }}
           {% endif %}
         </td>
       </tr>

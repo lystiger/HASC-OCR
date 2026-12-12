@@ -1,10 +1,11 @@
+{% from "_badges.html" import status, badge %}
 {% if not sheets %}
 <div class="alert" style="background: var(--color-surface); border: 1px dashed var(--color-border); color: var(--color-muted); text-align: center; padding: 2rem 1rem;">
   Không có biểu mẫu nào phù hợp điều kiện lọc.
 </div>
 {% else %}
 <div class="table-wrap">
-  <table>
+  <table class="sheet-table">
     <thead>
       <tr>
         <th>Máy</th>
@@ -19,27 +20,19 @@
     </thead>
     <tbody>
       {% for s in sheets %}
-      <tr class="{% if s.is_overdue %}row-overdue{% endif %}" {% if s.is_overdue %}style="background: #FEF2F2;"{% endif %}>
-        <td><strong class="num">{{ s.machine_label }}</strong></td>
-        <td class="num">{{ s.production_date|vndate }}</td>
-        <td>Ca {{ s.shift }}</td>
-        <td>Trang {{ s.page_no }}{% if s.resent %} <span class="badge badge--warn">gửi lại</span>{% endif %}{% if s.needs_check %} <span class="badge badge--warn">cần kiểm tra ngày/ca</span>{% endif %}</td>
-        <td>
-          <span class="badge badge--{{ s.status }}" style="font-weight: 500;">
-            {{ s.status_label }}
-          </span>
-          {% if s.is_overdue %}
-            <span class="badge badge--danger" style="background: #FEE2E2; color: #991B1B; padding: 2px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: bold; margin-left: 4px; border: 1px solid #FCA5A5;">
-              Quá hạn
-            </span>
-          {% endif %}
+      <tr class="{% if s.is_overdue %}row-overdue{% endif %}">
+        <td class="c-machine"><strong class="num">{{ s.machine_label }}</strong></td>
+        <td class="c-date num">{{ s.production_date|vndate }}</td>
+        <td class="c-shift">Ca {{ s.shift }}</td>
+        <td class="c-page">Trang {{ s.page_no }}{% if s.resent %} {{ badge("warning", "gửi lại") }}{% endif %}{% if s.needs_check %} {{ badge("warning", "cần kiểm tra ngày/ca") }}{% endif %}</td>
+        <td class="c-status">
+          {{ status(s.status, s.status_label) }}
+          {% if s.is_overdue %}{{ status("overdue", "Quá hạn") }}{% endif %}
         </td>
-        <td>{{ s.uploader_username or '-' }}</td>
-        <td class="num">{{ s.time_waited }}</td>
-        <td>
-          <a href="/office/sheets/{{ s.id }}" class="btn btn--secondary" style="padding: 0.25rem 0.6rem; min-height: unset; font-size: 0.85rem; font-weight: 600;">
-            Xem chi tiết
-          </a>
+        <td class="c-uploader" data-label="Trưởng ca">{{ s.uploader_username or '-' }}</td>
+        <td class="c-wait num" data-label="Chờ">{{ s.time_waited }}</td>
+        <td class="c-action">
+          <a href="/office/sheets/{{ s.id }}" class="btn btn--secondary btn--small">Xem chi tiết</a>
         </td>
       </tr>
       {% endfor %}
