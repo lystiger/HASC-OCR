@@ -1,5 +1,6 @@
-{# The one place that says which status gets which colour. Import with:
-   {% from "_badges.html" import status, count, badge with context %} #}
+{# The one place that says which status gets which colour, and whether it is loud.
+   A badge is only for what needs somebody to act: a key in ACTION below. Everything else is status text, a small dot in
+   the tone colour and plain words. Import with: {% from "_badges.html" import status, text, count, badge with context %} #}
 {% set TONES = {
   "received": "info", "reading": "info", "in_review": "info", "importing": "info",
   "needs_review": "warning",
@@ -8,18 +9,38 @@
   "interrupted": "warning", "open": "warning", "resent": "warning", "needs_check": "warning",
   "withdrawn": "neutral", "handled": "neutral", "skipped": "neutral", "inactive": "neutral", "offline": "neutral",
 } %}
+{# Needs action, so it gets a badge. "overdue" is not here: its row is already tinted, so the words are enough. #}
+{% set ACTION = ["needs_review", "failed", "invalid_reply", "transport_error", "timeout", "interrupted", "open",
+                 "needs_check"] %}
 
-{# A badge in a tone: success, warning, info, danger or neutral. icon=false for a plain tag that is not a status. #}
-{% macro badge(tone, label, icon=true) -%}
-<span class="badge badge--{{ tone }}{% if not icon %} badge--plain{% endif %}">{{ label }}</span>
+{# A badge in a tone: success, warning, info, danger or neutral. #}
+{% macro badge(tone, label) -%}
+<span class="badge badge--{{ tone }}">{{ label }}</span>
 {%- endmacro %}
 
-{# A status by its key ("needs_review", "imported", "online"...); the label is the one the page already has. #}
+{# Status text: a dot in the tone colour, then the words in the normal text colour. No background, no border. #}
+{% macro text(tone, label) -%}
+<span class="status-text status-text--{{ tone }}">{{ label }}</span>
+{%- endmacro %}
+
+{# A status by its key ("needs_review", "imported", "online"...); the label is the one the page already has.
+   An action state is a badge, any other state is status text. #}
 {% macro status(key, label) -%}
-{{ badge(TONES.get(key, "neutral"), label) }}
+{% if key in ACTION %}{{ badge(TONES.get(key, "neutral"), label) }}{% else %}{{ text(TONES.get(key, "neutral"), label) }}{% endif %}
 {%- endmacro %}
 
-{# A label with a number: in its tone when there is something to see, muted when the number is 0. #}
+{# A badge with a number, only when there is something to see: nothing at all for 0. #}
 {% macro count(key, label, n) -%}
-<span class="badge badge--{{ TONES.get(key, 'neutral') if n else 'neutral badge--zero' }}">{{ label }} <span class="num">{{ n }}</span></span>
+{% if n %}<span class="badge badge--{{ TONES.get(key, 'neutral') }}">{{ label }} <span class="num">{{ n }}</span></span>{% endif %}
+{%- endmacro %}
+
+{# "38 dòng · 28 ok · 2 đã xử lý · 2 bỏ qua" as one muted line (zero counts left out), then the "cần xem lại N" badge when N > 0. #}
+{% macro counts(total, ok, handled, skipped, open) -%}
+<span class="counts">
+  <span class="counts__line"><span class="counts__n">{{ total }}</span> dòng
+    {%- if ok %} · <span class="counts__n">{{ ok }}</span> ok{% endif %}
+    {%- if handled %} · <span class="counts__n">{{ handled }}</span> đã xử lý{% endif %}
+    {%- if skipped %} · <span class="counts__n">{{ skipped }}</span> bỏ qua{% endif %}</span>
+  {{ count("open", "cần xem lại", open) }}
+</span>
 {%- endmacro %}

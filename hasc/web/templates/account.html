@@ -5,7 +5,7 @@
 {% block title %}Tài khoản của tôi – HASC VN{% endblock %}
 
 {% block content %}
-{% from "_badges.html" import status, count, badge %}
+{% from "_badges.html" import status, text, badge %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -35,7 +35,7 @@
     <section class="card">
       <h2 class="card__title">Đặt lại mật khẩu</h2>
       {% if reset_pending %}
-      <p>{{ status("open", "Đang chờ") }} Bạn đã gửi yêu cầu lúc <span class="num">{{ reset_pending|vntime }}</span>. Quản trị viên sẽ đưa bạn mật khẩu tạm thời.</p>
+      <p>{{ text("warning", "Đang chờ") }} Bạn đã gửi yêu cầu lúc <span class="num">{{ reset_pending|vntime }}</span>. Quản trị viên sẽ đưa bạn mật khẩu tạm thời.</p>
       {% else %}
       <p class="muted">Không nhớ mật khẩu hiện tại? Gửi yêu cầu, quản trị viên sẽ đặt lại và đưa bạn mật khẩu tạm thời (dùng trong 72 giờ).</p>
       <form method="post" action="/account/reset-request">

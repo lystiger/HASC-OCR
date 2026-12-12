@@ -67,16 +67,16 @@ Trạng thái lấy từ các lượt đọc đã ghi, không gọi thử mô h�
   <h2 class="card__title">14 ngày gần đây</h2>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Ngày</th><th>Lượt đọc</th><th>Lỗi</th><th>Thời gian TB</th><th>Token</th><th>Chi phí</th></tr></thead>
+      <thead><tr><th>Ngày</th><th class="num-col">Lượt đọc</th><th class="num-col">Lỗi</th><th class="num-col">Thời gian TB</th><th class="num-col">Token</th><th class="num-col">Chi phí</th></tr></thead>
       <tbody>
         {% for d in ai.recent %}
         <tr>
           <td class="num"><time datetime="{{ d.day.isoformat() }}">{{ d.day.strftime('%d/%m') }}<span class="hide-phone">/{{ d.day.year }}</span></time></td>
-          <td class="num">{{ d.reads or 0 }}</td>
-          <td class="num">{{ d.failed or 0 }}</td>
-          <td class="num">{{ secs(d.read_s) }}</td>
-          <td class="num">{{ "{:,}".format(d.tokens).replace(",", ".") }}</td>
-          <td class="num">{{ d.cost_vnd|vnd }}</td>
+          <td class="num num-col">{{ d.reads or 0 }}</td>
+          <td class="num num-col">{{ d.failed or 0 }}</td>
+          <td class="num num-col">{{ secs(d.read_s) }}</td>
+          <td class="num num-col">{{ "{:,}".format(d.tokens).replace(",", ".") }}</td>
+          <td class="num num-col">{{ d.cost_vnd|vnd }}</td>
         </tr>
         {% endfor %}
       </tbody>

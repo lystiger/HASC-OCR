@@ -1,4 +1,4 @@
-{% from "_badges.html" import status, count, badge %}
+{% from "_badges.html" import status, text, badge %}
 <section class="card" id="ai-calls">
   <h2 class="card__title">Lượt gọi AI</h2>
   <form method="get" action="/ai#ai-calls" class="form-row">
@@ -23,17 +23,17 @@
   {% if calls.rows %}
   <div class="table-wrap">
     <table>
-      <thead><tr><th>Lúc</th><th>Loại</th><th>Mô hình</th><th>Lần</th><th>Kết quả</th><th>Thời gian</th><th>Token</th><th></th></tr></thead>
+      <thead><tr><th>Lúc</th><th>Loại</th><th>Mô hình</th><th class="num-col">Lần</th><th>Kết quả</th><th class="num-col">Thời gian</th><th class="num-col">Token</th><th></th></tr></thead>
       <tbody>
         {% for c in calls.rows %}
         <tr>
           <td class="num">{{ c.at|vntime }}</td>
           <td>{{ calls.kinds.get(c.kind, c.kind) }}</td>
           <td class="muted">{{ c.model or "—" }}</td>
-          <td class="num">{{ c.attempt }}</td>
+          <td class="num num-col">{{ c.attempt }}</td>
           <td>{{ status(c.outcome, calls.outcomes.get(c.outcome, c.outcome)) }}</td>
-          <td class="num">{{ (c.latency_ms / 1000)|round(1) ~ " s" if c.latency_ms is not none else "—" }}</td>
-          <td class="num">{{ (c.prompt_tokens or 0) + (c.completion_tokens or 0) if c.prompt_tokens is not none or c.completion_tokens is not none else "—" }}</td>
+          <td class="num num-col">{{ (c.latency_ms / 1000)|round(1) ~ " s" if c.latency_ms is not none else "—" }}</td>
+          <td class="num num-col">{{ (c.prompt_tokens or 0) + (c.completion_tokens or 0) if c.prompt_tokens is not none or c.completion_tokens is not none else "—" }}</td>
           <td><a href="/ai/calls/{{ c.id }}">Chi tiết</a></td>
         </tr>
         {% endfor %}

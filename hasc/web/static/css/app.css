@@ -446,13 +446,30 @@ table {
 th,
 td {
   text-align: left;
-  padding: 0.5rem 0.6rem;
+  padding: 0.65rem 0.75rem;
   border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
 }
 
+td {
+  font-variant-numeric: tabular-nums; /* dates and counts line up from row to row */
+}
+
+/* Quiet headers: smaller and muted, so the rows are what the eye lands on. */
 th {
-  color: var(--color-accent);
-  font-weight: 700;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* A numeric column (th and td) is right-aligned. Dates are not numbers: they stay left. */
+.num-col {
+  text-align: right;
+}
+
+.th-note {
+  display: block;
+  font-weight: 400;
 }
 
 .table-wrap {
@@ -1219,6 +1236,14 @@ body.app-body {
   font-size: 1.1rem;
 }
 
+.card--table {
+  padding: 0;
+}
+
+.card--table > .table-wrap {
+  border-radius: inherit;
+}
+
 .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -1310,9 +1335,6 @@ body.app-body {
   mask: var(--badge-icon) center / contain no-repeat;
 }
 
-.badge--plain { padding-left: 0.7rem; }
-.badge--plain::before { display: none; }
-
 .badge--success {
   --badge-fg: #166534; --badge-bg: #DCFCE7; --badge-line: #86EFAC;
   --badge-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7'/%3E%3C/svg%3E");
@@ -1330,8 +1352,90 @@ body.app-body {
   --badge-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round'%3E%3Cpath d='M6.5 6.5l11 11M17.5 6.5l-11 11'/%3E%3C/svg%3E");
 }
 .badge--neutral { --badge-fg: #475569; --badge-bg: #F1F5F9; --badge-line: #CBD5E1; }
-/* A count of zero is not news: grey and lighter, whatever its status would be. */
-.badge--zero { font-weight: 500; --badge-bg: #F8FAFC; --badge-line: #E2E8F0; }
+
+/* Status text, for every state that needs nobody to act: a dot in the tone colour, then plain words in the text colour. */
+.status-text {
+  --dot: #94A3B8;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.status-text::before {
+  content: "";
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--dot);
+}
+
+.status-text--success { --dot: #16A34A; }
+.status-text--warning { --dot: #D97706; }
+.status-text--info { --dot: #2563EB; }
+.status-text--danger { --dot: #DC2626; }
+
+/* "38 dòng · 28 ok · 2 đã xử lý" is one muted line; only "cần xem lại N" is a badge, beside it when it fits. */
+.counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.6rem;
+}
+
+.counts__line {
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.counts__n {
+  color: var(--color-text);
+  font-weight: 400;
+}
+
+/* A name in a table cell: one line, the full name in its title, the source a muted second line. */
+.cell-name {
+  width: 26%;
+  max-width: 0; /* lets the column shrink so the ellipsis shows instead of the table growing */
+}
+
+.cell-name__title,
+.cell-name__sub,
+.cell-note {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-name__title {
+  color: var(--color-text);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.cell-name__title:hover,
+.cell-name__title:focus-visible {
+  text-decoration: underline;
+}
+
+.cell-name__sub,
+.cell-note {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+
+.cell-note {
+  max-width: 12rem;
+}
+
+.event-label,
+.form-card__code {
+  font-weight: 500;
+}
 
 .muted {
   color: var(--color-muted);
@@ -1402,6 +1506,38 @@ body.app-body {
   padding-top: 0.3rem;
   padding-bottom: 0.3rem;
   font-size: 1rem;
+}
+
+/* The ⋯ version: a square button, and a panel as wide as its content that opens upward from the last row of a table. */
+.row-menu--dots > summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 36px;
+  padding: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.row-menu--dots .row-menu__panel {
+  position: absolute;
+  min-width: 9rem;
+}
+
+tbody tr:last-child .row-menu--dots .row-menu__panel {
+  top: auto;
+  bottom: 100%;
+  margin: 0 0 4px;
+}
+
+@media (min-width: 901px) {
+  tbody tr:last-child .row-menu__panel {
+    top: auto;
+    bottom: 100%;
+    margin: 0 0 4px;
+  }
 }
 
 .row-menu__sep {
@@ -1837,17 +1973,13 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 }
 
 /* Kế hoạch (KHSX imports) */
-.plan-row--withdrawn,
+/* A withdrawn import is muted evenly: every cell, and the buttons too. The menu panel is left out so it stays readable. */
+.plan-row--withdrawn td > :not(.plan-actions),
+.plan-row--withdrawn .plan-actions > a,
+.plan-row--withdrawn .plan-actions summary,
 .plan--withdrawn .card,
-.plan--withdrawn .page-header {
-  opacity: 0.65;
-}
-
-.plan-counts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem 0.5rem;
+.plan--withdrawn .page-header > div:first-child {
+  opacity: 0.6;
 }
 
 .plan-actions {
@@ -1984,6 +2116,16 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     border: 0;
   }
 
+  .plan-table td.cell-name {
+    width: auto;
+    max-width: none;
+  }
+
+  .plan-table .plan-actions {
+    justify-content: start;
+    padding-top: 0.25rem;
+  }
+
   .plan-table td[data-label]::before {
     content: attr(data-label);
     display: block;
@@ -2091,13 +2233,116 @@ body:has(.page--wide) .site-header__inner {
   }
 }
 
-/* Kế hoạch list: Xem, Thử lại and Gỡ share one line; only a phone lets them wrap. */
-@media (min-width: 601px) {
-  .plan-table .plan-actions {
-    flex-wrap: nowrap;
-  }
+/* Kế hoạch list: Xem, Thử lại (failed rows only) and the ⋯ menu sit in three fixed slots, so every button has the
+   same width and the same place on every row. */
+.plan-table .plan-actions {
+  display: grid;
+  grid-template-columns: 4rem 5rem 2.25rem;
+  justify-content: end;
+  gap: 0.4rem;
+}
 
+.plan-table th,
+.plan-table td {
+  padding: 0.6rem;
+  font-size: 0.9rem;
+}
+
+.plan-table th {
+  font-size: 0.8125rem;
+}
+
+.plan-table .cell-note {
+  max-width: 9rem;
+}
+
+.plan-table .plan-actions .btn {
+  width: 100%;
+  padding-left: 0.25rem;
+  padding-right: 0.25rem;
+  text-align: center;
+}
+
+.plan-table .plan-actions .row-menu {
+  grid-column: 3;
+}
+
+@media (min-width: 601px) {
   .plan-table td:last-child {
     white-space: nowrap;
+  }
+}
+
+/* Account rows are one height whether or not they have a menu. */
+@media (min-width: 601px) {
+  .accounts-table tbody tr {
+    height: 3.4rem;
+  }
+}
+
+.page-header__sub .status-text {
+  margin-right: 0.6rem;
+}
+
+.plan-reason .status-text {
+  margin-right: 0.5rem;
+}
+
+/* Phones: a table of accounts is one card per row (label on the left), so the status and the Thao tác menu are not
+   scrolled out of sight. */
+@media (max-width: 600px) {
+  .stack-phone thead {
+    position: absolute;
+    left: -9999px;
+  }
+
+  .stack-phone,
+  .stack-phone tbody,
+  .stack-phone tr,
+  .stack-phone td {
+    display: block;
+  }
+
+  .stack-phone tr {
+    padding: 0.6rem 0;
+    height: auto;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .stack-phone td {
+    position: relative;
+    padding: 0.2rem 0 0.2rem 6.5rem;
+    border: 0;
+    text-align: left;
+  }
+
+  .stack-phone td[data-label]::before {
+    content: attr(data-label);
+    position: absolute;
+    left: 0;
+    color: var(--color-muted);
+    font-size: 0.8125rem;
+  }
+
+  .stack-phone td.stack-phone__title,
+  .stack-phone td.col-actions {
+    padding-left: 0;
+  }
+
+  .stack-phone .row-menu__panel {
+    min-width: 0;
+  }
+
+  .plan-table .plan-actions {
+    display: flex;
+    justify-content: flex-start;
+  }
+
+  .plan-table .plan-actions .btn {
+    width: 5rem;
+  }
+
+  .plan-table .cell-note {
+    max-width: 100%;
   }
 }

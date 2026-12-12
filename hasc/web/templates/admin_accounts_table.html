@@ -1,4 +1,4 @@
-{% from "_badges.html" import status, count, badge %}
+{% from "_badges.html" import status, text, badge %}
 {% macro action_form(a, action, label, question, kind="btn--secondary") %}
 <form method="post" action="/admin/accounts" onsubmit="return confirm(this.querySelector('[data-confirm]').dataset.confirm);">
   <input type="hidden" name="action" value="{{ action }}" />
@@ -9,7 +9,7 @@
 </form>
 {% endmacro %}
 <div class="table-wrap">
-  <table class="accounts-table">
+  <table class="accounts-table stack-phone">
     <thead>
       <tr>
         <th>Tên đăng nhập</th>
@@ -24,22 +24,22 @@
     <tbody>
       {% for a in accounts %}
       <tr class="account-row {% if a.active == 0 %}row-deactivated{% endif %}" data-user-id="{{ a.id }}" data-username="{{ a.username }}">
-        <td>
+        <td class="stack-phone__title">
           <strong>{{ a.username }}</strong>
-          {% if a.is_owner %}{{ badge("neutral", "Chủ sở hữu", icon=false) }}{% endif %}
+          {% if a.is_owner %}<span class="muted">· Chủ sở hữu</span>{% endif %}
           {% if a.reset_requested %}{{ status("open", "Yêu cầu đặt lại MK") }}{% endif %}
         </td>
-        <td><span class="role-label role-label--{{ a.role }}">{{ a.role_label }}</span></td>
-        <td>
+        <td data-label="Vai trò"><span class="role-label role-label--{{ a.role }}">{{ a.role_label }}</span></td>
+        <td data-label="Trạng thái">
           {% if a.active == 1 %}{{ status("active", "Hoạt động") }}
           {% else %}{{ status("inactive", "Đã vô hiệu hóa") }}{% endif %}
         </td>
-        <td>
+        <td data-label="Trực tuyến">
           {% if a.online %}{{ status("online", "Trực tuyến") }}
           {% else %}{{ status("offline", "Ngoại tuyến") }}{% endif %}
         </td>
-        <td class="num muted">{% if a.last_seen_at %}{{ a.last_seen_at|vntime }}{% else %}-{% endif %}</td>
-        <td class="num muted">{% if a.created_at %}{{ a.created_at|vntime }}{% else %}-{% endif %}</td>
+        <td class="num muted" data-label="Lần cuối">{% if a.last_seen_at %}{{ a.last_seen_at|vntime }}{% else %}-{% endif %}</td>
+        <td class="num muted" data-label="Ngày tạo">{% if a.created_at %}{{ a.created_at|vntime }}{% else %}-{% endif %}</td>
         <td class="col-actions">
           {% if a.can_reset or (a.can_change_role and a.available_roles) or a.can_deactivate or a.can_reactivate or a.can_logout or a.can_delete %}
           <details class="row-menu">

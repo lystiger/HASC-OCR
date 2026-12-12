@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, ".")
-from hasc.db import create_photo, create_row, create_sheet, create_user, get_connection, upsert_cell
+from hasc.db import create_event, create_photo, create_row, create_sheet, create_user, get_connection, upsert_cell
 from hasc.web.security import hash_password
 from scripts import khsx_walkthrough as kw
 
@@ -49,4 +49,13 @@ for i, (machine, shift, status) in enumerate(specs):
                    "unreadable" if (pos == 4 and f == "thickness_mic" and status == "needs_review") else "none"
             upsert_cell(conn, rid, f, str(v) if flag != "unreadable" else None, source_photo_id=pid, flag=flag,
                         note="Số khó đọc" if flag != "none" else None)
+admin = conn.execute("SELECT id FROM users WHERE username = 'minh'").fetchone()[0]
+lan = conn.execute("SELECT id FROM users WHERE username = 'lan'").fetchone()[0]
+boss = conn.execute("SELECT id FROM users WHERE username = 'boss'").fetchone()[0]
+stamp = lambda minutes: (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+create_event(conn, admin, "account_add", field=f"user:{an}", new_value="operator", at=stamp(300))
+create_event(conn, admin, "account_add", field=f"user:{lan}", new_value="employee", at=stamp(290))
+create_event(conn, admin, "account_role", field=f"user:{lan}", old_value="employee", new_value="admin", at=stamp(200))
+create_event(conn, admin, "account_logout", field=f"user:{an}", at=stamp(120))
+create_event(conn, boss, "account_reset_request", field=f"user:{boss}", at=stamp(10))
 conn.close(); print("seeded", root)

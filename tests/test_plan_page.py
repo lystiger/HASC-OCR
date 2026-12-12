@@ -236,8 +236,10 @@ class UploadAndWorker(PlanPageCase):
         self.assertEqual((self.status(1), self.conn.execute("SELECT COUNT(*) FROM plan_lines").fetchone()[0]),
                          ("imported", 2))
         listing = self.clients["employee"].get("/office/plans").text
-        for text in ("KHSX 12.11.xlsx", "Đã nhập", "cần xem lại", "đã xử lý", "hàng bỏ qua"):
+        for text in ("KHSX 12.11.xlsx", "Đã nhập", "cần xem lại"):
             self.assertIn(text, listing)
+        for zero in ("đã xử lý", "bỏ qua", "ok 0"):
+            self.assertNotIn(zero, listing)
 
     def test_criterion_5_the_same_bytes_again_are_refused_with_the_link_whatever_the_status(self):
         data = self.book(standard())
@@ -293,7 +295,8 @@ class UploadAndWorker(PlanPageCase):
         page = self.clients["employee"].get("/office/plans").text
         self.assertLess(page.index("KHSX 02.12.xlsx"), page.index("KHSX 01.12.xlsx"))
         self.assertIn("Tải lên từ web", page)
-        self.assertIn("giờ lưu trong tệp", page)
+        self.assertIn("(trong tệp)", page)  # said once in the column header, not under every date
+        self.assertNotIn("giờ lưu trong tệp", page)
         self.assertIn("theo giờ nhận", page)
         self.assertIn("· boss", page)
         self.assertIn(f'href="/office/plans/{first}"', page)
@@ -625,7 +628,7 @@ class EndToEnd(PlanPageCase):
         with mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         listing = employee.get("/office/plans").text
-        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng ok 1 cần xem lại 3 đã xử lý 0 hàng bỏ qua 1")
+        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng · 1 ok · 1 bỏ qua cần xem lại 3")
         detail_url = "/office/plans/1"
         page = employee.get(detail_url).text
         self.assertIn("ASKME", page[page.index("Cần xem lại (3)"):])

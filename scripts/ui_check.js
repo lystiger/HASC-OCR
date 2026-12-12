@@ -11,7 +11,7 @@ const PAGES = {
   "": ["/login", "/forgot-password"],
 };
 
-// Runs inside the page. Returns the list of rule breaks found there.
+// Runs inside the page. Returns the rule breaks found there and how many badges the page has.
 function measure(width) {
   const out = [];
   const px = (v) => parseFloat(v) || 0;
@@ -34,6 +34,8 @@ function measure(width) {
     if (!el.closest(".file-pick")) out.push(`file input "${el.name}" is outside .file-pick`);
   });
 
+  const folded = [...document.querySelectorAll("details:not([open])")];
+  folded.forEach((d) => { d.open = true; }); // a select in a row menu is measured open, as a person sees it
   const canvas = document.createElement("canvas").getContext("2d");
   document.querySelectorAll("select").forEach((el) => {
     if (!visible(el)) return;
@@ -46,6 +48,8 @@ function measure(width) {
       if (need > room + 0.5) out.push(`select #${el.id || el.name}: "${o.textContent.trim()}" needs ${Math.ceil(need)}px, has ${Math.floor(room)}px`);
     });
   });
+
+  folded.forEach((d) => { d.open = false; });
 
   document.querySelectorAll('input[type="date"]').forEach((el) => {
     const box = el.closest(".date-field");
@@ -78,7 +82,40 @@ function measure(width) {
     const tops = [...el.children].map((c) => Math.round(c.getBoundingClientRect().top));
     if (width >= 601 && new Set(tops).size > 1) out.push(`plan actions are on ${new Set(tops).size} lines`);
   });
-  return out;
+
+  const badges = [...document.querySelectorAll(".badge")].filter(visible);
+  document.querySelectorAll("td").forEach((td) => {
+    const n = [...td.querySelectorAll(".badge")].filter(visible).length;
+    if (n > 1) out.push(`a table cell has ${n} badges: "${td.textContent.replace(/\s+/g, " ").trim().slice(0, 60)}"`);
+  });
+  badges.forEach((el) => {
+    const n = el.querySelector(".num");
+    if (n && n.textContent.trim() === "0") out.push(`badge "${el.textContent.replace(/\s+/g, " ").trim()}" shows a zero count`);
+  });
+  document.querySelectorAll("#plan-list tbody tr").forEach((tr) => {
+    const n = [...tr.querySelectorAll(".badge")].filter(visible).length;
+    if (n > 1) out.push(`Kế hoạch row has ${n} badges: "${tr.textContent.replace(/\s+/g, " ").trim().slice(0, 50)}"`);
+  });
+
+  document.querySelectorAll("td a, td a *").forEach((a) => {
+    if (!visible(a) || a.matches("a.btn, a.btn *")) return;
+    if (getComputedStyle(a).textDecorationLine.includes("underline")) out.push(`underlined link in a table cell: "${a.textContent.trim().slice(0, 40)}"`);
+  });
+
+  if (width >= 901) {
+    document.querySelectorAll("table").forEach((table) => {
+      if (!visible(table) || table.closest(".review-table-wrap, .review-table")) return;
+      const rows = [...table.querySelectorAll("tbody > tr")].filter(visible);
+      if (rows.length < 3) return;
+      const hs = rows.map((r) => r.getBoundingClientRect().height).sort((a, b) => a - b);
+      const median = hs[Math.floor(hs.length / 2)];
+      rows.forEach((r) => {
+        const h = r.getBoundingClientRect().height;
+        if (h > median * 1.6) out.push(`table row is ${Math.round(h)}px, median ${Math.round(median)}px: "${r.textContent.replace(/\s+/g, " ").trim().slice(0, 40)}"`);
+      });
+    });
+  }
+  return { out, badges: badges.length };
 }
 
 (async () => {
@@ -94,10 +131,10 @@ function measure(width) {
         await Promise.all([page.waitForNavigation(), page.click("form[action='/login'] button[type=submit]")]);
       }
       for (const p of paths) {
-        await page.goto(base + p); await page.waitForTimeout(500);
-        const found = await page.evaluate(measure, viewport.width);
+        await page.goto(base + p); await page.mouse.move(1, 1); await page.waitForTimeout(500); // nothing hovered: links are measured at rest
+        const { out: found, badges } = await page.evaluate(measure, viewport.width);
         pages++;
-        console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}`);
+        console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}  (${badges} badges)`);
         found.forEach((f) => { console.log(`       ${f}`); failures++; });
       }
       await context.close();

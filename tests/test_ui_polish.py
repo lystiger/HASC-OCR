@@ -1,5 +1,6 @@
-"""UI polish (A): one badge system. Every status and count on the site goes through templates/_badges.html, so the
-same meaning has the same tone on every page, and a count of 0 is grey."""
+"""UI polish (A, A2): one status system. Every status and count on the site goes through templates/_badges.html, so the
+same meaning has the same tone on every page. Only what needs action is a badge; every other state is status text (a dot
+and plain words), and a count of 0 is left out."""
 import gc
 import json
 import re
@@ -22,6 +23,7 @@ from tests.test_plan_page import RULE_LINES
 
 STATIC = Path(__file__).resolve().parent.parent / "hasc" / "web" / "static"
 BADGE = re.compile(r'<span class="badge badge--([a-z]+)([^"]*)">\s*([^<]*?)\s*(?:<span class="num">(\d+)</span>\s*)?</span>')
+STATUS_TEXT = re.compile(r'<span class="status-text status-text--([a-z]+)">\s*([^<]*?)\s*</span>')
 OLD = re.compile(r"badge--(ok|off|warn|owner)\b|status-badge|class=\"chip")
 TONES = ("success", "warning", "info", "danger", "neutral")
 
@@ -29,18 +31,43 @@ def badges(html):
     """[(tone, extra classes, label, number or None)] for every badge in the page."""
     return [(m[0], m[1].strip(), m[2], m[3] or None) for m in BADGE.findall(html)]
 
-def tone_of(html, label):
-    found = {tone for tone, _, text, _ in badges(html) if text == label}
-    assert len(found) == 1, (label, found)
-    return found.pop()
+def looks(html):
+    """{label: (kind, tone)} for every badge and every status text in the page."""
+    found = {text: ("badge", tone) for tone, _, text, _ in badges(html)}
+    found.update({m[1]: ("text", m[0]) for m in STATUS_TEXT.findall(html)})
+    return found
+
+def counts_of(html):
+    return {label: (tone, n) for tone, _, label, n in badges(html) if n is not None}
+
+def look_of(html, label):
+    """("badge" or "text", tone) of the one status that carries this label."""
+    kinds = {kind_tone for kind_tone in [looks(html).get(label)] if kind_tone}
+    assert len(kinds) == 1, (label, kinds)
+    return kinds.pop()
 
 class BadgeCss(unittest.TestCase):
     def test_every_tone_the_macros_can_emit_has_a_rule_and_the_old_classes_are_gone(self):
         css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
-        for tone in TONES + ("zero", "plain"):
+        for tone in TONES:
             self.assertIn(f".badge--{tone}", css)
+        for tone in ("success", "warning", "info", "danger"):
+            self.assertIn(f".status-text--{tone}", css)
+        self.assertNotIn("badge--zero", css)
+        self.assertNotIn("badge--plain", css)
         self.assertIsNone(OLD.search(css.replace("badge--warning", "")))
         self.assertNotIn(".chip", css)
+
+    def test_status_text_is_a_small_dot_with_no_background_or_border(self):
+        css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+        start = css.index(".status-text {")
+        block = css[start:css.index("}", start)]
+        dot = css[css.index(".status-text::before"):]
+        dot = dot[:dot.index("}")]
+        self.assertNotIn("background", block)
+        self.assertNotIn("border", block)
+        self.assertRegex(dot, r"width: 0\.5rem")
+        self.assertIn("border-radius: 50%", dot)
 
     def test_badge_text_is_readable_size_and_bold(self):
         css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
@@ -66,20 +93,38 @@ class Macros(unittest.TestCase):
         }
         for tone, keys in want.items():
             for key in keys:
-                self.assertIn(f'class="badge badge--{tone}"', str(self.m.status(key, "x")), key)
+                self.assertRegex(str(self.m.status(key, "x")), rf'class="(badge badge|status-text status-text)--{tone}"', key)
 
-    def test_a_count_is_in_its_tone_and_a_zero_is_grey_whatever_its_tone(self):
+    def test_a_state_that_needs_action_is_a_badge_and_every_other_state_is_status_text(self):
+        for key in ("needs_review", "failed", "open", "needs_check", "interrupted", "timeout", "invalid_reply", "transport_error"):
+            out = str(self.m.status(key, "x"))
+            self.assertIn('class="badge ', out, key)
+            self.assertNotIn("status-text", out, key)
+        normal = ("received", "reading", "in_review", "importing", "reviewed", "imported", "ok", "active", "online", "valid",
+                  "overdue", "resent", "withdrawn", "handled", "skipped", "inactive", "offline", "unknown-key")
+        for key in normal:
+            out = str(self.m.status(key, "x"))
+            self.assertIn('class="status-text ', out, key)
+            self.assertNotIn("badge", out, key)
+
+    def test_the_text_variant_is_a_dot_and_words_with_no_box(self):
+        self.assertEqual(str(self.m.text("success", "Đã nhập")), '<span class="status-text status-text--success">Đã nhập</span>')
+
+    def test_a_count_is_a_badge_in_its_tone_and_a_zero_is_left_out(self):
         self.assertIn("badge--success", str(self.m.count("ok", "ok", 3)))
         self.assertIn("badge--warning", str(self.m.count("open", "cần xem lại", 8)))
         for key in ("ok", "open", "failed"):
-            zero = str(self.m.count(key, "x", 0))
-            self.assertIn("badge--neutral badge--zero", zero)
-            self.assertNotIn("badge--success", zero)
-            self.assertNotIn("badge--warning", zero)
+            self.assertEqual(str(self.m.count(key, "x", 0)).strip(), "")
 
-    def test_a_plain_tag_has_no_icon(self):
-        self.assertIn("badge--plain", str(self.m.badge("neutral", "T1", icon=False)))
-        self.assertNotIn("badge--plain", str(self.m.badge("neutral", "T1")))
+    def test_the_counts_line_is_one_muted_line_with_zero_counts_omitted_and_a_badge_only_for_open_lines(self):
+        flat = lambda html: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(html))).replace(" · ", "·").strip()
+        full = self.m.counts(38, 28, 2, 2, 8)
+        self.assertEqual(flat(full), "38 dòng·28 ok·2 đã xử lý·2 bỏ qua cần xem lại 8")
+        self.assertEqual(str(full).count('class="badge '), 1)
+        quiet = self.m.counts(1, 0, 0, 0, 0)
+        self.assertEqual(flat(quiet), "1 dòng")
+        self.assertNotIn("badge", str(quiet))
+        self.assertNotIn(" 0", flat(self.m.counts(4, 0, 3, 0, 1)))
 
 class PagesCase(unittest.TestCase):
     def setUp(self):
@@ -110,45 +155,53 @@ class PagesCase(unittest.TestCase):
         self.assertIsNone(OLD.search(html))
 
 class Pages(PagesCase):
-    def test_sheet_list_shows_every_status_as_a_badge_with_the_same_tone_as_elsewhere(self):
+    def test_sheet_list_shows_action_states_as_badges_and_the_rest_as_status_text_with_the_same_tone_as_elsewhere(self):
         html = self.adm.get("/office?status=all").text
         self.assertNoOldBadges(html)
-        for label, tone in (("Đã nhận", "info"), ("Đang đọc", "info"), ("Cần kiểm tra", "warning"),
-                            ("Đang kiểm tra", "info"), ("Đã kiểm tra", "success"), ("Lỗi", "danger"),
-                            ("Quá hạn", "danger")):
-            self.assertEqual(tone_of(html, label), tone, label)
+        for label, look in (("Đã nhận", ("text", "info")), ("Đang đọc", ("text", "info")),
+                            ("Cần kiểm tra", ("badge", "warning")), ("Đang kiểm tra", ("text", "info")),
+                            ("Đã kiểm tra", ("text", "success")), ("Lỗi", ("badge", "danger")),
+                            ("Quá hạn", ("text", "danger"))):
+            self.assertEqual(look_of(html, label), look, label)
         self.assertNotIn('style="background: #FEE2E2', html)
 
-    def test_sheet_detail_header_uses_the_same_badges(self):
+    def test_sheet_list_has_at_most_one_badge_per_cell(self):
+        html = self.adm.get("/office?status=all").text
+        for cell in re.findall(r"<td.*?</td>", html, re.S):
+            self.assertLessEqual(cell.count('class="badge '), 1, cell)
+
+    def test_sheet_detail_header_uses_the_same_looks(self):
         html = self.adm.get(f"/office/sheets/{self.sheet_id}").text
         self.assertNoOldBadges(html)
-        self.assertEqual(tone_of(html, "Cần kiểm tra"), "warning")
-        self.assertEqual(tone_of(html, "Quá hạn"), "danger")
+        self.assertEqual(look_of(html, "Cần kiểm tra"), ("badge", "warning"))
+        self.assertEqual(look_of(html, "Quá hạn"), ("text", "danger"))
 
-    def test_operator_list_uses_badges_for_status_and_result(self):
+    def test_operator_list_uses_status_text_for_progress_and_result(self):
         html = self.op.get("/operator").text
         self.assertNoOldBadges(html)
         self.assertNotIn("✓", html)
-        self.assertEqual(tone_of(html, "Đã kiểm tra"), "success")
-        self.assertEqual(tone_of(html, "Đã nhận"), "info")
-        self.assertEqual(tone_of(html, "Hợp lệ"), "success")
-        self.assertEqual(tone_of(html, "Đang xử lý"), "info")
+        self.assertEqual(look_of(html, "Đã kiểm tra"), ("text", "success"))
+        self.assertEqual(look_of(html, "Đã nhận"), ("text", "info"))
+        self.assertEqual(look_of(html, "Hợp lệ"), ("text", "success"))
+        self.assertEqual(look_of(html, "Đang xử lý"), ("text", "info"))
 
-    def test_accounts_list_badges_for_status_and_online(self):
+    def test_accounts_list_is_status_text_for_status_and_online_and_the_row_menu_is_the_only_button(self):
         html = self.adm.get("/admin/accounts").text
         self.assertNoOldBadges(html)
-        self.assertEqual(tone_of(html, "Hoạt động"), "success")
-        self.assertEqual(tone_of(html, "Đã vô hiệu hóa"), "neutral")
-        self.assertEqual(tone_of(html, "Trực tuyến"), "success")
-        self.assertEqual(tone_of(html, "Ngoại tuyến"), "neutral")
+        self.assertEqual(look_of(html, "Hoạt động"), ("text", "success"))
+        self.assertEqual(look_of(html, "Đã vô hiệu hóa"), ("text", "neutral"))
+        self.assertEqual(look_of(html, "Trực tuyến"), ("text", "success"))
+        self.assertEqual(look_of(html, "Ngoại tuyến"), ("text", "neutral"))
         self.assertNotIn("●", html)
+        self.assertIn('class="row-menu"', html)
 
-    def test_ai_page_status_chips(self):
+    def test_ai_page_states_are_status_text(self):
         html = self.adm.get("/ai").text
         self.assertNoOldBadges(html)
-        self.assertEqual(tone_of(html, "Chưa chạy"), "neutral")
-        self.assertEqual(tone_of(html, "Chưa gửi"), "neutral")
-        self.assertEqual(tone_of(html, "Đang tắt"), "neutral")
+        self.assertEqual(look_of(html, "Chưa chạy"), ("text", "neutral"))
+        self.assertEqual(look_of(html, "Chưa gửi"), ("text", "neutral"))
+        self.assertEqual(look_of(html, "Đang tắt"), ("text", "neutral"))
+        self.assertEqual(look_of(html, "Chưa chứng minh"), ("badge", "warning"))
 
 class PlanBadges(plan_page.PlanPageCase):
     def test_plan_list_and_detail(self):
@@ -161,22 +214,51 @@ class PlanBadges(plan_page.PlanPageCase):
         self.conn.execute("UPDATE plan_files SET status = 'withdrawn' WHERE id = ?", (gone,))
         self.conn.commit()
         html = self.clients["admin"].get("/office/plans").text
-        self.assertEqual(tone_of(html, "Đã nhập"), "success")
-        self.assertEqual(tone_of(html, "Lỗi"), "danger")
-        self.assertEqual(tone_of(html, "Đã gỡ"), "neutral")
+        self.assertEqual(look_of(html, "Đã nhập"), ("text", "success"))
+        self.assertEqual(look_of(html, "Lỗi"), ("badge", "danger"))
+        self.assertEqual(look_of(html, "Đã gỡ"), ("text", "neutral"))
         self.assertIsNone(OLD.search(html))
-        counts = {label: (tone, n) for tone, extra, label, n in badges(html) if n is not None}
-        self.assertEqual(counts["ok"][0], "success")
+        counts = counts_of(html)
+        self.assertEqual(list(counts), ["cần xem lại"])
         self.assertEqual(counts["cần xem lại"][0], "warning")
-        zero = [b for b in badges(html) if b[3] == "0"]
-        self.assertTrue(zero)
-        for tone, extra, label, n in zero:
-            self.assertEqual((tone, extra), ("neutral", "badge--zero"), label)
+        self.assertFalse([b for b in badges(html) if b[3] == "0"])
+        for row in re.findall(r"<tr class=.*?</tr>", html, re.S):
+            self.assertLessEqual(row.count('class="badge '), 1, row)
+            self.assertNotIn(" 0 ", re.sub(r"<[^>]+>", " ", row.split('data-label="Số dòng"')[-1].split("</td>")[0]))
+        self.assertEqual(html.count("giờ lưu trong tệp"), 0)
+        self.assertIn("(trong tệp)", html)
+        self.assertIn("Giờ kế hoạch", html)
         detail = self.clients["admin"].get(f"/office/plans/{file_id}").text
-        self.assertEqual(tone_of(detail, "Đã nhập"), "success")
-        self.assertEqual(tone_of(detail, "cần xem lại"), "warning")
-        self.assertEqual(tone_of(detail, "ok"), "success")
+        self.assertEqual(look_of(detail, "Đã nhập"), ("text", "success"))
+        self.assertEqual(look_of(detail, "ok"), ("text", "success"))
+        self.assertEqual(counts_of(detail)["cần xem lại"][0], "warning")  # the one count badge, beside the muted counts line
+        self.assertIn('<span class="counts__line">', detail)
         self.assertEqual(self.clients["admin"].get(f"/office/plans/{failed}").status_code, 200)
+
+    def test_the_list_has_xem_always_thu_lai_only_on_failed_rows_and_go_or_restore_in_the_menu(self):
+        ok = self.imported(RULE_LINES[9], role="admin", name="ok.xlsx")
+        failed = self.conn.execute(
+            "INSERT INTO plan_files (sha256, content, display_name, source, received_at, status, error) "
+            "VALUES ('f', x'00', 'f.xlsx', 'folder', '2026-12-11T03:00:00+00:00', 'failed', 'x')").lastrowid
+        self.conn.commit()
+        gone = self.imported(RULE_LINES[9], role="admin", name="gone.xlsx")
+        self.conn.execute("UPDATE plan_files SET status = 'withdrawn' WHERE id = ?", (gone,))
+        self.conn.commit()
+        rows = {int(re.search(r'href="/office/plans/(\d+)"', row)[1]): row
+                for row in re.findall(r"<tr class=.*?</tr>", self.clients["admin"].get("/office/plans").text, re.S)}
+        self.assertEqual(set(rows), {ok, failed, gone})
+        for fid, row in rows.items():
+            self.assertIn(f'<a href="/office/plans/{fid}" class="btn btn--secondary btn--small">Xem</a>', row)
+        self.assertIn("Thử lại", rows[failed])
+        self.assertNotIn("Thử lại", rows[ok])
+        self.assertNotIn("Thử lại", rows[gone])
+        for fid in (ok, failed):
+            menu = rows[fid][rows[fid].index("row-menu"):]
+            self.assertIn(f"/office/plans/{fid}/withdraw", menu)
+            self.assertNotIn("btn btn--secondary btn--small\">Gỡ", rows[fid])
+        self.assertIn(f"/office/plans/{gone}/restore", rows[gone][rows[gone].index("row-menu"):])
+        employee_view = self.clients["employee"].get("/office/plans").text
+        self.assertNotIn("/restore", employee_view)
 
 class Controls(HTMLParser):
     """Every select, date, file, checkbox and radio input in a page, with the classes of the tags around it."""
@@ -305,11 +387,19 @@ class Layout(PagesCase):
         self.assertIn("grid-template-columns: minmax(0, 40rem) minmax(0, 1fr)", css)
         self.assertIn("@container (max-width: 40rem)", css)
 
-    def test_plan_actions_stay_on_one_line_except_on_phones(self):
+    def test_plan_actions_sit_in_three_fixed_slots_so_every_button_has_one_width(self):
         css = self.css()
-        rule = css[css.index("/* Kế hoạch list: Xem"):]
-        self.assertIn("@media (min-width: 601px)", rule)
-        self.assertIn("flex-wrap: nowrap", rule)
+        rule = css[css.index("/* Kế hoạch list: Xem, Thử lại"):]
+        self.assertIn("grid-template-columns: 4rem 5rem 2.25rem", rule)
+        self.assertIn("grid-column: 3", rule)
+
+    def test_a_withdrawn_import_is_muted_in_every_cell_without_dimming_the_open_menu(self):
+        css = self.css()
+        block = css[css.index("/* A withdrawn import is muted evenly"):]
+        block = block[:block.index("}")]
+        self.assertIn("plan-row--withdrawn td > :not(.plan-actions)", block)
+        self.assertIn("plan-row--withdrawn .plan-actions summary", block)
+        self.assertNotIn(".row-menu__panel", block)
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class DateParsing(unittest.TestCase):

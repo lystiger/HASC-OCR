@@ -1,4 +1,4 @@
-{% from "_badges.html" import status, badge %}
+{% from "_badges.html" import status, text %}
 {% if uploads %}
 <div class="table-wrap">
   <table class="table-stack">
@@ -32,7 +32,7 @@
             {% endfor %}
           </ul>
           {% elif u.status in ('received', 'reading') %}
-          {{ badge("info", "Đang xử lý") }}
+          {{ text("info", "Đang xử lý") }}
           {% else %}
           {{ status("valid", "Hợp lệ") }}
           {% endif %}

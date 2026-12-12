@@ -322,3 +322,75 @@ It checks, per page at 375 and 1440 px: page width, sidebar height against page 
 - Hồ sơ list below 640 px is one card per sheet (same cells, same link). The upload list switches to cards by container width (`@container`), so it also becomes cards in the narrow side column on a desktop. Accounts and AI tables still scroll inside their own box on a phone.
 
 **Seen but not changed.** On /operator a sheet with status Lỗi still shows "Hợp lệ" in "Kết quả kiểm tra" (the template shows it whenever there are no problems and the status is past reading). That is existing behaviour, not styling.
+
+## UI polish A2: restraint pass (branch `feat/ui-polish`, after Lystiger rejected round 1)
+
+**Goal.** Kế hoạch list was a mess (six pills per row, `ok 0` pills, normal states as loud as Lỗi, a repeated "giờ lưu trong tệp", underlined names, a stretched error row, Gỡ as a full button). Rules 1-8 of the brief now apply on every page. Style followed: Astryx Neutral (rank 1 for a review workspace in `taste.md`): quiet neutral surfaces, one type scale, medium radius, normal density. ui-ux-pro-max was not re-run; round 1's design record stands.
+
+**What changed.**
+
+- `_badges.html` keeps the one mapping and adds the `text` variant. `status()` returns a badge only for action states (`needs_review`, `failed`, `open`, `needs_check`, `interrupted`, `timeout`, `invalid_reply`, `transport_error`) and status text (an 8 px dot in the tone colour, plain words, no box) for everything else. `count()` prints nothing for 0. New `counts()` prints "**38** dòng · 28 ok · 2 đã xử lý · 2 bỏ qua" as one muted line, zero counts left out, then the `cần xem lại N` badge only when N > 0. The `icon=false` plain badge and `badge--zero` are deleted (no caller was left).
+- Kế hoạch list: name cell is weight 500, no underline (underline on hover/focus), one line with ellipsis, full name in `title`, source as a muted second line. The header says "Giờ kế hoạch (trong tệp)" once; only a row whose time is "theo giờ nhận" shows its source. Error text is one muted ellipsis line. Actions are three fixed slots (Xem, Thử lại on failed rows only, ⋯ menu), so every button has one width. Gỡ and Khôi phục live in the ⋯ menu (same `row-menu` as accounts). A withdrawn row is muted in every cell and button, not by dimming the whole row, so an open menu stays readable.
+- Tables everywhere: header text muted, 600, 13 px; equal cell padding and vertical centring; tabular figures; numeric columns (`num-col`) right-aligned on plan detail and the AI tables; account rows have one height with or without a menu; last-row menus open upward so they stay inside the page.
+- Per page: `ok`, `Đã nhận`, `Đã nhập`, `Hoạt động`, `Trực tuyến`, `Ngoại tuyến`, `Đang xử lý`, `Hợp lệ` and the like are status text. "Quá hạn" is status text too (its row is already tinted). Chủ sở hữu, a form code and an account-history action are plain text, not badges. A cell never holds two badges (Tổng KL lệch next to cần xem lại becomes text).
+- Phones: accounts, the reset-request table and the history table were scrolling sideways (round 1 and before); they are now one card per row (`stack-phone`), so Trạng thái and Thao tác are reachable.
+- `scripts/ui_seed.py` now writes a few account events and one pending reset request so the accounts and history pages can be looked at with data.
+
+**Proof.** `tests/test_ui_polish.py` (28 tests): the mapping returns `text` for normal states and `badge` for action states, `count(…, 0)` is empty, `counts()` omits zeros and has one badge only for open lines, one badge per cell on the sheet list and the plan list, Xem always / Thử lại only on failed rows / Gỡ and Khôi phục in the menu. Two older tests in `tests/test_plan_page.py` and one in `tests/test_account_pages.py` were changed for the new copy and class names ("bỏ qua" instead of "hàng bỏ qua", "(trong tệp)" once in the header, `event-label--`). `./scripts/check`: `Ran 1090 tests in 504.150s OK` (full suite), 22 scorer tests OK, `==> All checks passed successfully.` Sandbox: `~/.venv` did not exist, so I built it from `requirements.txt` with `uv`.
+
+`scripts/ui_check.js` now also reports the badge count per page, fails on a table cell with two badges, a badge with a 0 count, a Kế hoạch row with two badges, an underlined link in a table cell (measured with the mouse parked), a desktop table row taller than 1.6x its table's median, and measures selects inside row menus while open.
+
+```
+ok    375 /office  (3 badges)
+ok    375 /office/sheets/1  (0 badges)
+ok    375 /office/sheets/2  (2 badges)
+ok    375 /office/sheets/3  (1 badges)
+ok    375 /office/sheets/6  (1 badges)
+ok    375 /office/upload  (0 badges)
+ok    375 /office/forms  (0 badges)
+ok    375 /office/plans  (4 badges)
+ok    375 /office/plans/1  (11 badges)
+ok    375 /office/plans/3  (1 badges)
+ok    375 /ai  (1 badges)
+ok    375 /admin/accounts  (2 badges)
+ok    375 /admin/accounts/history  (0 badges)
+ok    375 /account  (0 badges)
+ok    375 /change-password  (0 badges)
+ok    375 /operator  (3 badges)
+ok    375 /login  (0 badges)
+ok    375 /forgot-password  (0 badges)
+ok   1440 /office  (3 badges)
+ok   1440 /office/sheets/1  (0 badges)
+ok   1440 /office/sheets/2  (2 badges)
+ok   1440 /office/sheets/3  (1 badges)
+ok   1440 /office/sheets/6  (1 badges)
+ok   1440 /office/upload  (0 badges)
+ok   1440 /office/forms  (0 badges)
+ok   1440 /office/plans  (4 badges)
+ok   1440 /office/plans/1  (11 badges)
+ok   1440 /office/plans/3  (1 badges)
+ok   1440 /ai  (1 badges)
+ok   1440 /admin/accounts  (2 badges)
+ok   1440 /admin/accounts/history  (0 badges)
+ok   1440 /account  (0 badges)
+ok   1440 /change-password  (0 badges)
+ok   1440 /operator  (3 badges)
+ok   1440 /login  (0 badges)
+ok   1440 /forgot-password  (0 badges)
+36 page checks, 0 problems
+```
+
+**Pages, each looked at in `evidence/ui-polish/<page>-375.png` and `-1440.png`.** (Page = rules 1-8 checked, then what I changed after looking.)
+
+- **Hồ sơ list** (`office`): status is text except the badges for Cần kiểm tra and Lỗi; rows equal height; 375 cards keep the one action. Nothing to change after looking.
+- **Hồ sơ detail** (`office_sheets_1, 2, 3, 6`): header shows the status as text with one badge for "ô cần kiểm tra" or "Lỗi"; "gửi lại" became text so the line holds at most the action badges. The review grid has its own header style and was left alone.
+- **Kế hoạch list** (`office_plans`): the first render at 1440 squeezed the file name to "KHS…" because dates, counts and three buttons took the width. I shrank the cell type to 14.4 px, the button slots to 64/80/36 px and the error note to 9 rem; names now show in full up to about 28 characters, then ellipsis. At 375 the ⋯ sat far from Xem; I made the phone actions a plain row. At 375 the first link looked underlined in the screenshot because the mouse was still over it after login, so `ui_shots.js` and `ui_check.js` now park the mouse.
+- **Kế hoạch detail** (`office_plans_1`): counts are one muted line with one badge; the page header said "Đã nhập Tải lên…" with no gap, fixed; the "cần xem lại" badge repeated on all 8 cards under a heading "Cần xem lại (8)", so the cards use status text and the badge stays in the all-lines table; header Gỡ moved into ⋯.
+- **Operator upload and "Biểu mẫu đã gửi"** (`operator`, `office_upload`): progress and result are text; "Đang xử lý" was a blue badge, now text; Cần kiểm tra and Lỗi stay badges; the red problem list is unchanged.
+- **Biểu mẫu in** (`office_forms`): the form code was a grey badge; it is now plain text in the meta line.
+- **AI** (`ai`): "Chưa chạy", "Chưa gửi", "Đang tắt", "Đang bật" are text; "Chưa chứng minh" stays a badge (a health alert). Number columns were left-aligned; right-aligned them. Reasons in the Zalo inbox table are one ellipsis line.
+- **Accounts list** (`admin_accounts`): status and online are text; the "Yêu cầu đặt lại MK" badge is the only badge in its cell; "Chủ sở hữu" is muted text. Row heights differed (a row with no menu was shorter) and the 375 table scrolled sideways with the menu out of reach; fixed both.
+- **Accounts history** (`admin_accounts_history`): the action label was a grey pill, now text. The seed had no events, so I added some; at 375 the table collapsed into tall narrow cells, so it is a card per event now.
+- **Account** (`account`): "Đang chờ" is status text; nothing else to change. **Login, forgot and change password** (`login`, `forgot-password`, `change-password`): no tables, badges or counts; nothing to change.
+
+**Seen, not changed.** The review grid in Hồ sơ detail and the long all-lines table in plan detail still scroll sideways inside their box on a phone, as designed before round 1. The 375 plan detail "Lưu số sửa" button wraps onto two lines.

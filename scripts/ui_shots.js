@@ -22,7 +22,7 @@ const PAGES = {
         await Promise.all([page.waitForNavigation(), page.click("form[action='/login'] button[type=submit]")]);
       }
       for (const p of paths) {
-        await page.goto(base + p); await page.waitForTimeout(600);
+        await page.goto(base + p); await page.mouse.move(1, 1); await page.waitForTimeout(600);
         const name = (p.replace(/\//g, "_").replace(/^_/, "") || "root") + `-${size}`;
         await page.screenshot({ path: `${out}/${name}.png`, fullPage: true });
         console.log(name);

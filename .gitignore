@@ -6,6 +6,7 @@ __pycache__/
 *.jpeg
 *.png
 !evidence/khsx-import/*.png
+!evidence/ui-polish/*.png
 known_names.json
 .venv/
 *.db
