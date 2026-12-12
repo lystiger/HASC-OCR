@@ -818,6 +818,19 @@ class CurrentLineCases(PlanDb):
                 found = self.current(thickness=70, width=1000)
                 self.assertEqual((found.file_id, found.target), (held, 64.4))
 
+    def test_r4_01_a_whole_row_or_whole_column_range_never_replaces_the_target_of_another_row(self):
+        held = self.import_plan(standard(numbers=numbers(thickness=70, width=1000, kl=Formula(KL_FORMULA, 64.4))),
+                                saved=vn("01/12/2026 08:00"))
+        formulas = ("=G12*0+65.1+0*SUM(10:10)", "=G12*0+65.1+0*SUM($10:$12)", "=G12*0+65.1+0*SUM(G:G)",
+                    "=G12*0+65.1+0*SUM(G10:G10)")
+        for number, formula in enumerate(formulas):
+            with self.subTest(formula):
+                self.import_plan(standard(), saved=vn(f"0{2 + number}/12/2026 08:00"), song_sao_lines=[
+                    song_sao(customer="ACME", numbers=(70, 800, 1, 1000, 2, Formula("=G12*I12*0.93*N12*0.000001", 52.08), 104.16)),
+                    song_sao(machine="T7", customer="ACME", numbers=(35, 1000, 1, 1000, 2, Formula(formula, 65.1), 130.2))])
+                found = self.current(thickness=70, width=1000)
+                self.assertEqual((found.file_id, found.target), (held, 64.4))
+
     def test_criterion_12_the_newest_plan_time_wins_per_key(self):
         self.import_plan(standard(numbers=GOOD), saved=vn("01/12/2026 08:00"))
         newer = self.import_plan(standard(numbers=numbers(kl=49.9, total_kl=499)),

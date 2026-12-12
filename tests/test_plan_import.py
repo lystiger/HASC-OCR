@@ -389,6 +389,24 @@ class MergedAndReferenced(unittest.TestCase):
                 lines = self.song(song_sao(machine="T7", numbers=(own, 1000, 1, 1000, 2, Formula(formula, 65.1), 130.2)))
                 self.assertEqual((lines[13].values["thickness"], check_line(lines[13]).rule), (own, 6))
 
+    def test_r4_01_a_range_with_no_column_bounds_covers_every_column_and_blocks_borrowing(self):
+        own = 35
+        for label, formula in (("whole row", "=G12*0+65.1+0*SUM(10:10)"),
+                               ("whole rows with dollars", "=G12*0+65.1+0*SUM($10:$12)"),
+                               ("multi-row", "=G12*0+65.1+0*SUM(10:12)"),
+                               ("whole column", "=G12*0+65.1+0*SUM(G:G)"),
+                               ("column span", "=G12*0+65.1+0*SUM(A:Z)"),
+                               ("bounded control", "=G12*0+65.1+0*SUM(G10:G10)")):
+            with self.subTest(label):
+                lines = self.song(song_sao(machine="T7", numbers=(own, 1000, 1, 1000, 2, Formula(formula, 65.1), 130.2)))
+                self.assertEqual((lines[13].values["thickness"], check_line(lines[13]).rule), (own, 6))
+
+    def test_r4_01_a_range_in_other_columns_still_lets_the_thickness_borrow(self):
+        columns = {"thickness": 6, "width": 8, "metres": 13}
+        self.assertEqual(plan_import._borrowed("=G12*0+65.1+0*SUM(A:A)", 13, columns), {"thickness": 12})
+        self.assertEqual(plan_import._borrowed("=G12*0+65.1+0*SUM(10:10)", 13, columns), {})
+        self.assertEqual(plan_import._borrowed("=G12*I13*N13+SUM($10:$12)", 13, columns), {})
+
     def test_r3_01_a_qualified_width_or_metres_reference_keeps_the_own_row_reading(self):
         blank = song_sao(machine="T7", numbers=(70, None, 1, None, 2, Formula("=G13*Thép!I12*0.93*N12*0.000001", 65.1), 130.2))
         blank[8] = None

@@ -613,21 +613,12 @@ th {
   padding: 0 0.25rem;
 }
 
-/* Phones: the sticky top bar (Menu) stays free, so messages come up from the bottom edge. */
+/* Phones: messages start under the top bar (Menu, or the logo and links), never over it and never over the
+   Gửi / Tải lên buttons at the foot of a page. */
 @media (max-width: 900px) {
   .toast-region {
-    top: auto;
-    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+    top: 4.5rem; /* clears the 56 px top bar and the 65 px site header */
   }
-
-  .toast {
-    animation-name: toast-up;
-  }
-}
-
-@keyframes toast-up {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
 }
 
 @keyframes toast-in {

@@ -48,6 +48,7 @@ MAIN_NAMESPACES = ("http://schemas.openxmlformats.org/spreadsheetml/2006/main", 
 MERGE_CELLS = tuple(f"{{{namespace}}}mergeCell" for namespace in MAIN_NAMESPACES)
 MODIFIED = "{http://purl.org/dc/terms/}modified"
 BORROWED = ("thickness", "width", "metres")  # the operands a KL formula may take from another row
+MAX_COLUMNS = 16384  # the last column of a worksheet, XFD
 
 
 @dataclass(frozen=True)
@@ -296,13 +297,14 @@ def _cell(rows, row, column):
 
 
 def _columns_of(operand):
-    """The 0-based columns that a reference token covers, empty for a defined name."""
+    """The 0-based columns that a reference token covers, empty for a defined name. A range with no column bounds
+    (a whole row, `10:10`) covers every column."""
     cell = operand.rpartition("!")[2]
     try:
         min_col, _, max_col, _ = range_boundaries(cell)
     except ValueError:
         return range(0)
-    return range(min_col - 1, max_col) if min_col else range(0)
+    return range(min_col - 1, max_col) if min_col else range(MAX_COLUMNS)
 
 
 def _is_plain(operand):
