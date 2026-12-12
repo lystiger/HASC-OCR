@@ -158,6 +158,16 @@ Round 1 verdict FAIL; F02, F05 and F07 are fixed above, with the two TEST r2 cor
 - `try_join` and `store_event` no longer take `call` and `token`: nothing sends from them.
 - The installer writes `HASC_BOT_REPLIES=staging` into a new `zalo.env`; an existing file is not touched (it stays at `0` until the line is added by hand).
 
+## Spike: Zalo file event shape (run B)
+
+On 2026-12-11 the office receiver logged `Ignored: message.file.received in PRIVATE chat …`. File messages arrive through `getUpdates`, but their fields are unknown, and run B (a KHSX `.xlsx` sent to the bot) needs them. `hasc/zalo/receiver.py` now logs what is needed to decide, and keeps nothing.
+
+- Every event that is not `message.image.received` or `message.text.received` prints `Shape: <event_name>: <key paths with types>` after its `Ignored:` line. Paths are sorted, lists show `[]` and the shape of their first item, values are never printed.
+- A `message.file.received` event from an allowed source tries one download of the first non-empty string under a key containing `url` inside `message`, and prints `Spike download: status=<ok|error type> bytes=<n> magic=<first 4 bytes hex> after=<seconds since the message date>`, or `Spike download: no url key`. The URL, file name and content are never printed, nothing goes to disk or the database, and an exception prints its type only.
+- File events still count in `ignored_events` and queue no reply.
+- Tests: `tests/test_zalo_file_spike.py` (12, made-up events and a fake fetch).
+- **UNPROVEN (live):** the real field names, whether the URL downloads, the size and type. Read them from the receiver log after one `.xlsx` is sent to the bot, then remove or keep the spike by decision.
+
 # PR: KHSX import (013 run A2, workbook)
 
 Branch `feat/khsx-import`, spec `khsx-import-spec.md` r4 (the "r4 changes" section supersedes r3: the source is the `.xlsx` workbook, not the PDF). Migration `hasc/db/migrations/014_plan_import.sql` (edited in place, never shipped: `sheet`, `row`, `kl_formula`, plan-time sources `saved` and `received`; the layouts `bag` and `unparsed`, the check status `none`, the columns `pages`, `raw_text`, `lines_bag`, `lines_unparsed`, `lines_none` and rule 3 are gone); `hasc/plan_import.py` (pure read and check with `openpyxl`, plus `python -m hasc.plan_import --report FILE.xlsx ...`), `hasc/plan_store.py` (store, import, `*.xlsx` back-fill that skips `~$` lock files, withdraw, restore, retry), `hasc/plan_targets.py` (Keep and correct, `current_plan_line`), `hasc/web/plans_page.py` with `plans.html` and `plan_detail.html`. `hasc/plans.py`, `hasc/zalo/`, `zalo_senders` and the outbox are untouched; `hasc/plans.py` still reads PDFs from `HASC_PLAN_DIR` for machine lookup.

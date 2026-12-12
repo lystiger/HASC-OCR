@@ -19,6 +19,7 @@ import hashlib
 import http.client
 import json
 import socket
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -109,7 +110,50 @@ def mask(value):
     return f"…{value[-5:]}" if value else "?"
 
 
-def store_event(conn, event, sources, show_ids=False, limiter=None, replies=None):
+def shape_of(value, path=""):
+    """Key paths and value types of an event, never a value: ['message.file.file_url:str', ...].
+    A list shows `[]` and the shape of its first item."""
+    if isinstance(value, dict) and value:
+        return [line for key, item in value.items() for line in shape_of(item, f"{path}.{key}" if path else str(key))]
+    if isinstance(value, list):
+        return shape_of(value[0], f"{path}[]") if value else [f"{path}[]:empty"]
+    return [f"{path}:{type(value).__name__}"]
+
+
+def _first_url(value):
+    """The first non-empty str under a key whose name contains `url`, searched through dicts and lists."""
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, item in items:
+        if isinstance(item, str) and item and "url" in str(key).lower():
+            return item
+        found = _first_url(item)
+        if found:
+            return found
+    return None
+
+
+def spike_download(message, fetch):
+    """Run B spike: one download of a file event's URL, to learn whether it works and what comes back.
+    Prints status, size, the first 4 bytes and the delay after the message date. Never the URL, name or content,
+    and nothing is kept."""
+    url = _first_url(message)
+    if url is None:
+        print("Spike download: no url key", flush=True)
+        return
+    started = time.time()
+    try:
+        after = f"{started - int(message.get('date')) / 1000:.1f}"
+    except (TypeError, ValueError, OverflowError):
+        after = "?"
+    try:
+        data = fetch(url)
+        status, size, magic = "ok", len(data), data[:4].hex()
+    except Exception as error:
+        status, size, magic = type(error).__name__, 0, "-"
+    print(f"Spike download: status={status} bytes={size} magic={magic} after={after}", flush=True)
+
+
+def store_event(conn, event, sources, show_ids=False, limiter=None, replies=None, fetch=fetch):
     """Keep an image event from an allowed source, or approve a private sender with the join code.
     A new private sender who writes or sends a photo gets the welcome queued, once (`replies`, spec R6).
 
@@ -143,8 +187,13 @@ def store_event(conn, event, sources, show_ids=False, limiter=None, replies=None
         where = f"group {shown}" if chat_type == "GROUP" else f"{chat_type} chat from sender {shown}"
         print(f"Ignored: {event.get('event_name')} in {where}, "
               f"{'not allowed' if staging is None else 'allowed'}", flush=True)
+        name = event.get("event_name")
+        if name not in ("message.image.received", "message.text.received"):
+            print(f"Shape: {name}: {', '.join(sorted(shape_of(event)))}", flush=True)
         with conn:
             conn.execute("UPDATE zalo_receiver SET ignored_events = ignored_events + 1 WHERE id = 1")
+        if name == "message.file.received" and staging is not None:
+            spike_download(message, fetch)
         return "ignored"
     sent_at = message.get("date")
     received_at = now_iso()
@@ -260,7 +309,7 @@ def poll_once(conn, token, sources, photos_dir, call=call, fetch=fetch, show_ids
     dropped = False
     for event in events_of(call(token, "getUpdates", {"timeout": str(POLL_TIMEOUT)})):
         try:
-            store_event(conn, event, sources, show_ids, limiter=limiter, replies=replies)
+            store_event(conn, event, sources, show_ids, limiter=limiter, replies=replies, fetch=fetch)
         except Exception as error:  # one odd event must not lose the rest of the batch
             dropped = True
             try:
