@@ -394,3 +394,17 @@ ok   1440 /forgot-password  (0 badges)
 - **Account** (`account`): "Đang chờ" is status text; nothing else to change. **Login, forgot and change password** (`login`, `forgot-password`, `change-password`): no tables, badges or counts; nothing to change.
 
 **Seen, not changed.** The review grid in Hồ sơ detail and the long all-lines table in plan detail still scroll sideways inside their box on a phone, as designed before round 1. The 375 plan detail "Lưu số sửa" button wraps onto two lines.
+
+## UI polish A3: compact phone cards, one row menu, no "Hợp lệ" on failed sheets (branch `feat/ui-polish`)
+
+Each line says what I saw in `evidence/ui-polish/<page>-375.png` / `-1440.png`, taken after the change.
+
+- **Kế hoạch list** (`office_plans`): at 375 every import is one card of 116-172 px (was about 400): name and status on line 1, muted "Nhận 11/12 11:09 · Kế hoạch 11/12 10:30" on line 2, counts and the `cần xem lại` badge on line 3, then Xem / Thử lại / ⋯. The failed import has no counts and no plan time, so it shows the error note in their place. On the first render line 2 read "11:07Kế hoạch" because the status column took width from it; line 2 now spans under the status, and `ui_check` fails if either time is cut off. The withdrawn row had its date dimmed but its time not; the time sits in an element now, so the whole row is evenly muted. At 1440 the table is unchanged, with the full dd/mm/yyyy dates. The source line ("Tải lên từ web · lan") is not shown on a phone card; it stays in the name's tooltip and on the desktop row.
+- **Operator "Biểu mẫu đã gửi"** (`operator`): at 375 and in the 1440 side column each upload is a card of 94-123 px with no label column: "T2 · Ca 3 · 10/12 · Tờ 1 · mặt trước" and the status on the right (the sheet text wraps to a second line beside a wide badge), the send time muted, then the check result. T3 with status Lỗi shows no result line; the three read sheets show "Hợp lệ", the two unread ones "Đang xử lý", and the flagged one its "Cuộn 4: Không đọc được".
+- **Accounts** (`admin_accounts`): the "Thao tác ▾" text button is now the same ⋯ button as Kế hoạch, in the same size. At 1440 it sits in the Thao tác column and its menu (role, reset, logout, disable) opens right-aligned under it; at 375 it sits left under the card and the menu opens inside the screen (x 33 to 303 of 375). Panels were opened and measured at both widths; no page scrolls sideways.
+- **Kế hoạch detail** (`office_plans_1`): the header ⋯ already was this button; it now has the aria-label "Thao tác" like the others. No visible change.
+- **Hồ sơ list** (`office`), sheet details, upload, forms, AI, account pages, login: no change in markup or style; the screenshots only differ by the seed's new timestamps. Hồ sơ cards at 375 are 170 px, inside the 200 px limit.
+
+`scripts/ui_check.js` now also fails when a list card (`.sheet-table`, `#plan-list`, `.table-stack` rows) is taller than 200 px at 375 px, or when a plan card's line 2 is cut off. Run against the seed: Hồ sơ 170 px, Kế hoạch 116-172 px, operator 94-123 px. With the limit at 120 px the same check reports 15 cards, so it does fail.
+
+**Seen, not changed.** A failed sheet that still has flagged cells from an earlier read shows no result line either (the brief says a failed sheet shows nothing). The row-menu panel at 601-900 px on the accounts page was not looked at.

@@ -42,7 +42,7 @@
     Chưa có tệp kế hoạch nào.
   </div>
   {% else %}
-  <div class="card card--table">
+  <div class="card card--table plan-list-card">
     <div class="table-wrap">
       <table id="plan-list" class="plan-table">
         <thead>
@@ -64,26 +64,26 @@
               <a href="/office/plans/{{ f.id }}" class="cell-name__title" title="{{ name }}">{{ name }}</a>
               <div class="cell-name__sub" title="{{ source }}">{{ source }}</div>
             </td>
-            <td data-label="Nhận lúc" class="num">{{ f.received_at|vntime }}</td>
-            <td data-label="Giờ kế hoạch">
-              {% if f.plan_time %}<span class="num">{{ f.plan_time|vntime }}</span>{% if f.plan_time_source != 'saved' and f.time_source_label %}<div class="cell-note">{{ f.time_source_label }}</div>{% endif %}{% else %}<span class="muted">—</span>{% endif %}
+            <td data-label="Nhận lúc" data-short="Nhận" class="c-recv"><span class="num">{{ f.received_at|vntime_short }}</span></td>
+            <td data-label="Giờ kế hoạch" data-short="Kế hoạch" class="c-plan{% if not f.plan_time %} is-empty{% endif %}">
+              {% if f.plan_time %}<span class="num">{{ f.plan_time|vntime_short }}</span>{% if f.plan_time_source != 'saved' and f.time_source_label %}<div class="cell-note">{{ f.time_source_label }}</div>{% endif %}{% else %}<span class="muted">—</span>{% endif %}
             </td>
-            <td data-label="Trạng thái">
+            <td data-label="Trạng thái" class="c-status">
               {{ status(f.status, f.status_label) }}
               {% if f.status == 'failed' and f.error %}<div class="cell-note" title="{{ f.error }}">{{ f.error }}</div>{% endif %}
             </td>
-            <td data-label="Số dòng">
+            <td data-label="Số dòng" class="c-counts{% if f.lines_total is not defined %} is-empty{% endif %}">
               {% if f.lines_total is defined %}{{ counts(f.lines_total, f.lines_ok, f.handled, f.lines_skipped, f.open) }}{% else %}<span class="muted">—</span>{% endif %}
             </td>
-            <td class="col-actions">
+            <td class="col-actions c-actions">
               <div class="plan-actions">
                 <a href="/office/plans/{{ f.id }}" class="btn btn--secondary btn--small">Xem</a>
                 {% if f.status == 'failed' %}
                 <form method="post" action="/office/plans/{{ f.id }}/retry"><input type="hidden" name="back" value="list" /><button type="submit" class="btn btn--small">Thử lại</button></form>
                 {% endif %}
                 {% if f.status != 'withdrawn' or user.role == 'admin' %}
-                <details class="row-menu row-menu--dots">
-                  <summary aria-label="Thao tác khác cho {{ name }}" title="Thao tác khác">⋯</summary>
+                <details class="row-menu">
+                  <summary aria-label="Thao tác" title="Thao tác cho {{ name }}">⋯</summary>
                   <div class="row-menu__panel">
                     {% if f.status == 'withdrawn' %}
                     <form method="post" action="/office/plans/{{ f.id }}/restore"><input type="hidden" name="back" value="list" /><button type="submit" class="btn btn--secondary">Khôi phục</button></form>

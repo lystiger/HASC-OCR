@@ -13,17 +13,20 @@
     <tbody>
       {% for u in uploads %}
       <tr>
-        <td data-label="Biểu mẫu">
-          <strong>{{ u.machine }}</strong> · Ca {{ u.shift }} · <span class="num">{{ u.production_date|vndate }}</span> · Tờ {{ (u.page_no + 1) // 2 }} · {{ 'mặt trước' if u.page_no % 2 else 'mặt sau' }}
+        <td data-label="Biểu mẫu" class="c-form">
+          <strong>{{ u.machine }}</strong> · Ca {{ u.shift }} · <span class="num">{{ u.production_date|vndate_short }}</span> · Tờ {{ (u.page_no + 1) // 2 }} · {{ 'mặt trước' if u.page_no % 2 else 'mặt sau' }}
         </td>
-        <td class="num" data-label="Thời gian gửi">
+        <td class="c-sent num" data-label="Thời gian gửi">
           {{ u.uploaded_at|vntime }}
         </td>
-        <td data-label="Trạng thái">
+        <td data-label="Trạng thái" class="c-status">
           {{ status(u.status, u.status_vi) }}
         </td>
-        <td data-label="Kết quả kiểm tra">
-          {% if u.problems %}
+        {# "Hợp lệ" says the sheet was read and nothing was wrong. A failed sheet was not read, so its result stays empty:
+           its status already says Lỗi. #}
+        {% set result = "none" if u.status == "failed" else "problems" if u.problems else "pending" if u.status in ("received", "reading") else "valid" %}
+        <td data-label="Kết quả kiểm tra" class="c-result{% if result == 'none' %} is-empty{% endif %}">
+          {% if result == "problems" %}
           <ul class="problem-list" style="margin: 0; padding-left: 1.2rem; color: var(--color-error);">
             {% for p in u.problems %}
             <li>
@@ -31,9 +34,9 @@
             </li>
             {% endfor %}
           </ul>
-          {% elif u.status in ('received', 'reading') %}
+          {% elif result == "pending" %}
           {{ text("info", "Đang xử lý") }}
-          {% else %}
+          {% elif result == "valid" %}
           {{ status("valid", "Hợp lệ") }}
           {% endif %}
         </td>

@@ -102,6 +102,19 @@ function measure(width) {
     if (getComputedStyle(a).textDecorationLine.includes("underline")) out.push(`underlined link in a table cell: "${a.textContent.trim().slice(0, 40)}"`);
   });
 
+  // A list card on a phone stays compact (Hồ sơ, Kế hoạch, Biểu mẫu đã gửi): at most 200px, and the muted "Nhận … ·
+  // Kế hoạch …" line must not spill into its neighbour.
+  if (width <= 400) {
+    document.querySelectorAll(".sheet-table tbody > tr, #plan-list tbody > tr, .table-stack tbody > tr").forEach((tr) => {
+      if (!visible(tr)) return;
+      const h = Math.round(tr.getBoundingClientRect().height);
+      if (h > 200) out.push(`list card is ${h}px tall (max 200): "${tr.textContent.replace(/\s+/g, " ").trim().slice(0, 40)}"`);
+    });
+    document.querySelectorAll(".plan-table .c-recv, .plan-table .c-plan").forEach((td) => {
+      if (visible(td) && td.scrollWidth > td.clientWidth + 1) out.push(`plan card line 2 is cut off: "${td.textContent.replace(/\s+/g, " ").trim()}"`);
+    });
+  }
+
   if (width >= 901) {
     document.querySelectorAll("table").forEach((table) => {
       if (!visible(table) || table.closest(".review-table-wrap, .review-table")) return;

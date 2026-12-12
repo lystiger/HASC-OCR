@@ -185,6 +185,44 @@ class Pages(PagesCase):
         self.assertEqual(look_of(html, "Hợp lệ"), ("text", "success"))
         self.assertEqual(look_of(html, "Đang xử lý"), ("text", "info"))
 
+    def test_a_failed_sheet_has_no_result_and_only_a_read_sheet_with_no_problem_is_valid(self):
+        html = self.op.get("/operator").text
+        flat = lambda cell: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", cell)).strip()
+        results = {}
+        for row in re.findall(r"<tr>.*?</tr>", html, re.S):
+            cells = re.findall(r"<td.*?</td>", row, re.S)
+            if cells:
+                results[flat(cells[2])] = cells[3]
+        self.assertEqual(flat(results["Lỗi"]), "")  # the status already says Lỗi
+        self.assertIn("is-empty", results["Lỗi"])
+        for unread in ("Đã nhận", "Đang đọc"):
+            self.assertEqual(flat(results[unread]), "Đang xử lý", unread)
+        for read in ("Cần kiểm tra", "Đang kiểm tra", "Đã kiểm tra"):
+            self.assertEqual(flat(results[read]), "Hợp lệ", read)
+        self.assertEqual(html.count("Hợp lệ"), 3)
+
+    def test_operator_cards_use_a_short_date_and_have_no_label_column(self):
+        html = self.op.get("/operator").text
+        self.assertIn('<span class="num">01/12<span class="yr">/2026</span></span>', html)
+        css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+        block = css[css.index("@container (max-width: 40rem) {\n  .table-stack thead"):]
+        block = block[:block.index("/* The site's own messages")]
+        self.assertNotIn("attr(data-label)", block)
+        self.assertNotIn("::before", block)
+
+    def test_every_row_menu_is_the_same_dots_button_named_thao_tac(self):
+        templates = STATIC.parent / "templates"
+        for name in ("admin_accounts_table", "plans", "plan_detail"):
+            source = (templates / f"{name}.html").read_text(encoding="utf-8")
+            self.assertNotIn("▾", source, name)
+            self.assertNotIn("row-menu--dots", source, name)
+            for summary in re.findall(r"<summary[^>]*>.*?</summary>", source, re.S):
+                self.assertIn('aria-label="Thao tác"', summary, name)
+                self.assertTrue(summary.endswith("⋯</summary>"), summary)
+        self.assertNotIn("row-menu--dots", (STATIC / "css" / "app.css").read_text(encoding="utf-8"))
+        accounts = self.adm.get("/admin/accounts").text
+        self.assertIn('<summary aria-label="Thao tác"', accounts)
+
     def test_accounts_list_is_status_text_for_status_and_online_and_the_row_menu_is_the_only_button(self):
         html = self.adm.get("/admin/accounts").text
         self.assertNoOldBadges(html)
@@ -257,6 +295,11 @@ class PlanBadges(plan_page.PlanPageCase):
             self.assertIn(f"/office/plans/{fid}/withdraw", menu)
             self.assertNotIn("btn btn--secondary btn--small\">Gỡ", rows[fid])
         self.assertIn(f"/office/plans/{gone}/restore", rows[gone][rows[gone].index("row-menu"):])
+        for fid, row in rows.items():  # the pieces the phone card lays out; a missing value is left out of it
+            self.assertIn('class="c-recv"><span class="num">', row)  # in an element, so a withdrawn row dims it with the rest
+            self.assertIn('<span class="yr">', row)
+        self.assertNotIn("is-empty", rows[ok].split('data-label="Giờ kế hoạch"')[1].split(">")[0])
+        self.assertIn("c-counts is-empty", rows[failed])
         employee_view = self.clients["employee"].get("/office/plans").text
         self.assertNotIn("/restore", employee_view)
 

@@ -132,7 +132,9 @@ class TestSelfAccount(unittest.TestCase):
     def test_account_actions_sit_in_one_menu_per_row(self):
         page = self._client("admin_user").get("/admin/accounts").text
         self.assertIn('class="row-menu"', page)
-        self.assertIn("Thao tác ▾", page)
+        self.assertIn('<summary aria-label="Thao tác"', page)
+        self.assertIn("⋯</summary>", page)
+        self.assertNotIn("Thao tác ▾", page)
         self.assertIn("[!document.querySelector('.row-menu[open]')]", page)  # polling waits while a menu is open
 
     def test_temporary_password_users_must_change_it_before_using_the_page(self):

@@ -43,7 +43,7 @@
         <td class="col-actions">
           {% if a.can_reset or (a.can_change_role and a.available_roles) or a.can_deactivate or a.can_reactivate or a.can_logout or a.can_delete %}
           <details class="row-menu">
-            <summary aria-label="Thao tác cho {{ a.username }}">Thao tác ▾</summary>
+            <summary aria-label="Thao tác" title="Thao tác cho {{ a.username }}">⋯</summary>
             <div class="row-menu__panel">
               {% if a.can_change_role and a.available_roles %}
               <form method="post" action="/admin/accounts" onsubmit="return confirm(this.querySelector('[data-confirm]').dataset.confirm);">

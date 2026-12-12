@@ -80,8 +80,8 @@
       <form method="post" action="/office/plans/{{ file.id }}/retry"><button type="submit" class="btn">Thử lại</button></form>
       {% endif %}
       {% if file.status != 'withdrawn' or user.role == 'admin' %}
-      <details class="row-menu row-menu--dots">
-        <summary aria-label="Thao tác khác" title="Thao tác khác">⋯</summary>
+      <details class="row-menu">
+        <summary aria-label="Thao tác" title="Thao tác">⋯</summary>
         <div class="row-menu__panel">
           {% if file.status == 'withdrawn' %}
           <form method="post" action="/office/plans/{{ file.id }}/restore"><button type="submit" class="btn btn--secondary">Khôi phục</button></form>
