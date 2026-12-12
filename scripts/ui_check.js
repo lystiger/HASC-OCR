@@ -1,0 +1,109 @@
+// Measures every page in Chromium at 375 and 1440 px against the UI rules. Needs `playwright` on NODE_PATH and the
+// site running on seeded data (scripts/ui_seed.py).  node scripts/ui_check.js <base url> [chromium path]
+const { chromium } = require("playwright");
+const [base, exe] = process.argv.slice(2);
+const SIZES = { 375: { width: 375, height: 812 }, 1440: { width: 1440, height: 900 } };
+const PAGES = {
+  minh: ["/office", "/office/sheets/1", "/office/sheets/2", "/office/sheets/3", "/office/sheets/6", "/office/upload",
+         "/office/forms", "/office/plans", "/office/plans/1", "/office/plans/3", "/ai", "/admin/accounts",
+         "/admin/accounts/history", "/account", "/change-password"],
+  an: ["/operator"],
+  "": ["/login", "/forgot-password"],
+};
+
+// Runs inside the page. Returns the list of rule breaks found there.
+function measure(width) {
+  const out = [];
+  const px = (v) => parseFloat(v) || 0;
+  const rgba = (c) => { const m = c.match(/[\d.]+/g).map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; };
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  const lum = (c) => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  const visible = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+  const doc = document.documentElement;
+
+  if (doc.scrollWidth > width) out.push(`page is ${doc.scrollWidth}px wide in a ${width}px window`);
+
+  const sidebar = document.querySelector(".office-sidebar");
+  if (sidebar && width >= 901) {
+    const h = sidebar.getBoundingClientRect().height, page = Math.max(doc.scrollHeight, document.body.scrollHeight);
+    if (h < page - 1) out.push(`sidebar is ${Math.round(h)}px tall, page ${page}px`);
+  }
+
+  document.querySelectorAll('input[type="file"]').forEach((el) => {
+    if (!el.closest(".file-pick")) out.push(`file input "${el.name}" is outside .file-pick`);
+  });
+
+  const canvas = document.createElement("canvas").getContext("2d");
+  document.querySelectorAll("select").forEach((el) => {
+    if (!visible(el)) return;
+    const s = getComputedStyle(el);
+    if (s.appearance !== "none") out.push(`select #${el.id || el.name} has appearance ${s.appearance}`);
+    canvas.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+    const room = el.clientWidth - px(s.paddingLeft) - px(s.paddingRight);
+    [...el.options].forEach((o) => {
+      const need = canvas.measureText(o.textContent.trim()).width;
+      if (need > room + 0.5) out.push(`select #${el.id || el.name}: "${o.textContent.trim()}" needs ${Math.ceil(need)}px, has ${Math.floor(room)}px`);
+    });
+  });
+
+  document.querySelectorAll('input[type="date"]').forEach((el) => {
+    const box = el.closest(".date-field");
+    const text = box && box.querySelector(".date-field__text");
+    if (!text) { out.push(`date input #${el.id} was not turned into a dd/mm/yyyy box`); return; }
+    const shown = text.value;
+    if (shown && !/^\d{2}\/\d{2}\/\d{4}$/.test(shown)) out.push(`date #${el.id} shows "${shown}"`);
+    if (el.value && !/^\d{4}-\d{2}-\d{2}$/.test(el.value)) out.push(`date #${el.id} would send "${el.value}"`);
+    if (!shown && text.placeholder !== "dd/mm/yyyy") out.push(`date #${el.id} has no dd/mm/yyyy hint`);
+  });
+
+  const heights = new Set();
+  document.querySelectorAll('select, input[type="text"], input[type="password"], input[type="number"]').forEach((el) => {
+    if (!visible(el) || el.closest(".plan-correct, .row-menu__panel, .review-table")) return;
+    heights.add(Math.round(el.getBoundingClientRect().height));
+  });
+  if (heights.size > 1) out.push(`one-line fields have different heights: ${[...heights].join(", ")}`);
+
+  document.querySelectorAll(".badge").forEach((el) => {
+    if (!visible(el)) return;
+    const s = getComputedStyle(el), fg = rgba(s.color), bg = rgba(s.backgroundColor);
+    const size = px(s.fontSize);
+    const cr = ratio(fg, bg);
+    if (cr < 4.5) out.push(`badge "${el.textContent.trim()}" contrast ${cr.toFixed(2)}`);
+    if (size < 12.5) out.push(`badge "${el.textContent.trim()}" is ${size}px`);
+  });
+
+  document.querySelectorAll(".plan-table .plan-actions").forEach((el) => {
+    if (!visible(el)) return;
+    const tops = [...el.children].map((c) => Math.round(c.getBoundingClientRect().top));
+    if (width >= 601 && new Set(tops).size > 1) out.push(`plan actions are on ${new Set(tops).size} lines`);
+  });
+  return out;
+}
+
+(async () => {
+  const browser = await chromium.launch(exe ? { executablePath: exe } : {});
+  let failures = 0, pages = 0;
+  for (const [size, viewport] of Object.entries(SIZES)) {
+    for (const [user, paths] of Object.entries(PAGES)) {
+      const context = await browser.newContext({ viewport, deviceScaleFactor: 1, locale: "en-US" });
+      const page = await context.newPage();
+      if (user) {
+        await page.goto(`${base}/login`);
+        await page.fill("#username", user); await page.fill("#password", "walkthrough");
+        await Promise.all([page.waitForNavigation(), page.click("form[action='/login'] button[type=submit]")]);
+      }
+      for (const p of paths) {
+        await page.goto(base + p); await page.waitForTimeout(500);
+        const found = await page.evaluate(measure, viewport.width);
+        pages++;
+        console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}`);
+        found.forEach((f) => { console.log(`       ${f}`); failures++; });
+      }
+      await context.close();
+    }
+  }
+  await browser.close();
+  console.log(`${pages} page checks, ${failures} problems`);
+  process.exit(failures ? 1 : 0);
+})();

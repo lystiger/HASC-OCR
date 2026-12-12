@@ -5,8 +5,9 @@
 {% block title %}Tải lên biểu mẫu sản xuất – HASC VN{% endblock %}
 
 {% block content %}
-<div class="page page--narrow">
-  <div class="card" style="margin-bottom: 1.5rem;">
+<div class="page page--wide">
+ <div class="upload-layout">
+  <div class="card upload-form-card">
     <div style="margin-bottom: 0.75rem;">
       <h1 style="margin: 0; font-size: 1.4rem;">Tải lên biểu mẫu sản xuất</h1>
       <span style="font-size: 0.85rem; color: var(--color-muted);">Biểu mẫu A (BMMT01-2022/HASC)</span>
@@ -43,7 +44,7 @@
     <form id="upload-form" method="post" action="/operator/upload" enctype="multipart/form-data" data-loading="Đang gửi ảnh, vui lòng chờ...">
       <input type="hidden" id="opened-at-input" name="opened_at" value="" />
 
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: 1rem;">
+      <div class="upload-fields">
         <div class="form-field">
           <label for="machine-select">Máy</label>
           <select id="machine-select" name="machine" required>
@@ -133,7 +134,7 @@
     </form>
   </div>
 
-  <div class="card">
+  <div class="card upload-list-card">
     <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 1rem;">
       <h2 style="margin: 0; font-size: 1.2rem;">Biểu mẫu đã gửi</h2>
       <a href="/" class="btn btn--secondary btn--small">Làm mới</a>
@@ -149,6 +150,7 @@
       {% include "operator_uploads_partial.html" %}
     </div>
   </div>
+ </div>
 </div>
 
 <script>

@@ -256,7 +256,7 @@ input[type="password"],
 input[type="number"],
 input[type="date"],
 select {
-  min-height: 2.75rem;
+  height: 2.75rem;
 }
 
 input[type="text"]:hover,
@@ -627,6 +627,15 @@ th {
   }
 }
 
+/* A phone: Máy and Ca side by side; the date and the status, whose text is longer, take a full line each. */
+@media (max-width: 600px) {
+  .filter-form .form-field:nth-child(1) { order: 1; }
+  .filter-form .form-field:nth-child(3) { order: 2; }
+  .filter-form .form-field:nth-child(2) { order: 3; grid-column: 1 / -1; }
+  .filter-form .form-field:nth-child(4) { order: 4; grid-column: 1 / -1; }
+  .filter-form__actions { order: 5; }
+}
+
 @media (max-width: 600px) {
   .btn {
     width: 100%;
@@ -644,8 +653,14 @@ th {
   .action-row > * {
     flex: 1 1 100%;
   }
+}
 
-  /* A table of uploads reads as one card per upload on a phone. */
+/* A table of uploads reads as one card per upload when its box is narrow: a phone, or the side column on a desktop. */
+.upload-list-card {
+  container-type: inline-size;
+}
+
+@container (max-width: 40rem) {
   .table-stack thead {
     display: none;
   }
@@ -934,6 +949,14 @@ body.app-body {
   display: none;
 }
 
+/* The sidebar's dark column runs the whole height of the page, however long; its contents stay in view. */
+.sidebar-sticky {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  overflow-x: hidden;
+}
+
 .app-main {
   margin-left: var(--sidebar-width);
   min-width: 0;
@@ -1073,6 +1096,25 @@ body.app-body {
 
 .app-main {
   transition: margin-left 0.2s ease;
+}
+
+@media (min-width: 901px) {
+  .app-shell {
+    position: relative;
+  }
+
+  .office-sidebar {
+    position: absolute;
+    overflow: visible;
+  }
+
+  .sidebar-sticky {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    min-height: 0;
+    overflow-y: auto;
+  }
 }
 
 @media (min-width: 901px) {
@@ -1356,7 +1398,7 @@ body.app-body {
 .row-menu__panel select {
   flex: 1;
   min-width: 0;
-  min-height: 2.25rem;
+  height: 2.25rem;
   padding-top: 0.3rem;
   padding-bottom: 0.3rem;
   font-size: 1rem;
@@ -1773,7 +1815,7 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 .zalo-join-form .form-field { flex: 1 1 280px; max-width: 440px; }
 .zalo-join-form .form-field label { font-size: 0.9rem; }
 .zalo-join-form .form-field label .muted { font-weight: 400; font-size: 0.8rem; }
-.zalo-code-input { font-family: var(--font-mono); font-weight: 600; letter-spacing: 0.04em; height: 42px; }
+.zalo-code-input { font-family: var(--font-mono); font-weight: 600; letter-spacing: 0.04em; }
 .zalo-join-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .zalo-join-actions .btn { height: 42px; min-height: 42px; display: inline-flex; align-items: center; justify-content: center; margin: 0; }
 .zalo-qr-setup { margin-top: 0.9rem; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-page); padding: 0.55rem 0.85rem; }
@@ -1828,7 +1870,7 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 
 .plan-correct input[type="text"] {
   width: 11rem;
-  min-height: 36px;
+  height: 36px;
   padding: 0.35rem 0.6rem;
 }
 
@@ -1947,5 +1989,115 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     display: block;
     font-size: 0.8rem;
     color: var(--color-muted);
+  }
+}
+
+/* Hồ sơ list: an overdue row is tinted. */
+.sheet-table tr.row-overdue {
+  background: var(--color-error-bg);
+}
+
+/* Phones: one card per sheet (machine and status on top, date · ca · trang, who and how long, then the action)
+   instead of a table that runs off the screen. Same data, same link. */
+@media (max-width: 640px) {
+  .sheet-table thead {
+    display: none;
+  }
+
+  .sheet-table,
+  .sheet-table tbody {
+    display: block;
+  }
+
+  .sheet-table tr {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    align-items: center;
+    gap: 0.4rem 0.5rem;
+    padding: 0.9rem 1rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .sheet-table td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+
+  .sheet-table .c-machine { grid-area: 1 / 1; font-size: 1.15rem; }
+  .sheet-table .c-status { grid-area: 1 / 2 / 2 / 4; display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: flex-end; }
+  .sheet-table .c-date { grid-area: 2 / 1; font-weight: 500; }
+  .sheet-table .c-shift { grid-area: 2 / 2; }
+  .sheet-table .c-page { grid-area: 2 / 3; }
+  .sheet-table .c-shift::before,
+  .sheet-table .c-page::before { content: "·"; margin-right: 0.5rem; color: var(--color-muted); }
+  .sheet-table .c-uploader { grid-area: 3 / 1 / 4 / 3; }
+  .sheet-table .c-wait { grid-area: 3 / 3; justify-self: end; }
+  .sheet-table .c-uploader,
+  .sheet-table .c-wait { color: var(--color-muted); font-size: 0.9rem; }
+  .sheet-table .c-uploader::before,
+  .sheet-table .c-wait::before { content: attr(data-label) ": "; }
+  .sheet-table .c-action { grid-area: 4 / 1 / 5 / 4; margin-top: 0.25rem; }
+  .sheet-table .c-action .btn { width: 100%; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+}
+
+/* Upload pages: a form of a sensible width with the list of sent forms beside it on a wide screen, under it on a
+   narrow one. */
+.page--wide {
+  max-width: 1280px;
+}
+
+.container:has(.page--wide),
+body:has(.page--wide) .site-header__inner {
+  max-width: 1280px;
+}
+
+.upload-layout {
+  display: grid;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.upload-layout > .card {
+  margin-bottom: 0;
+}
+
+.upload-form-card {
+  max-width: 46rem;
+}
+
+.upload-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: 1rem;
+}
+
+.upload-fields .form-field {
+  margin-bottom: 0;
+}
+
+.upload-form-card .upload-fields + small {
+  display: block;
+  margin-top: 0.5rem;
+}
+
+@media (min-width: 1100px) {
+  .upload-layout {
+    grid-template-columns: minmax(0, 40rem) minmax(0, 1fr);
+  }
+
+  .upload-form-card {
+    max-width: none;
+  }
+}
+
+/* Kế hoạch list: Xem, Thử lại and Gỡ share one line; only a phone lets them wrap. */
+@media (min-width: 601px) {
+  .plan-table .plan-actions {
+    flex-wrap: nowrap;
+  }
+
+  .plan-table td:last-child {
+    white-space: nowrap;
   }
 }

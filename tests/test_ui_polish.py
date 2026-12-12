@@ -25,17 +25,14 @@ BADGE = re.compile(r'<span class="badge badge--([a-z]+)([^"]*)">\s*([^<]*?)\s*(?
 OLD = re.compile(r"badge--(ok|off|warn|owner)\b|status-badge|class=\"chip")
 TONES = ("success", "warning", "info", "danger", "neutral")
 
-
 def badges(html):
     """[(tone, extra classes, label, number or None)] for every badge in the page."""
     return [(m[0], m[1].strip(), m[2], m[3] or None) for m in BADGE.findall(html)]
-
 
 def tone_of(html, label):
     found = {tone for tone, _, text, _ in badges(html) if text == label}
     assert len(found) == 1, (label, found)
     return found.pop()
-
 
 class BadgeCss(unittest.TestCase):
     def test_every_tone_the_macros_can_emit_has_a_rule_and_the_old_classes_are_gone(self):
@@ -50,7 +47,6 @@ class BadgeCss(unittest.TestCase):
         block = css[css.index(".badge {"):css.index("}", css.index(".badge {"))]
         self.assertRegex(block, r"font-size: 0\.8125rem")
         self.assertRegex(block, r"font-weight: 600")
-
 
 class Macros(unittest.TestCase):
     def setUp(self):
@@ -85,8 +81,7 @@ class Macros(unittest.TestCase):
         self.assertIn("badge--plain", str(self.m.badge("neutral", "T1", icon=False)))
         self.assertNotIn("badge--plain", str(self.m.badge("neutral", "T1")))
 
-
-class Pages(unittest.TestCase):
+class PagesCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -114,6 +109,7 @@ class Pages(unittest.TestCase):
     def assertNoOldBadges(self, html):
         self.assertIsNone(OLD.search(html))
 
+class Pages(PagesCase):
     def test_sheet_list_shows_every_status_as_a_badge_with_the_same_tone_as_elsewhere(self):
         html = self.adm.get("/office?status=all").text
         self.assertNoOldBadges(html)
@@ -154,7 +150,6 @@ class Pages(unittest.TestCase):
         self.assertEqual(tone_of(html, "Chưa gửi"), "neutral")
         self.assertEqual(tone_of(html, "Đang tắt"), "neutral")
 
-
 class PlanBadges(plan_page.PlanPageCase):
     def test_plan_list_and_detail(self):
         file_id = self.imported(RULE_LINES[9], standard(), role="admin", name="a.xlsx")
@@ -183,7 +178,6 @@ class PlanBadges(plan_page.PlanPageCase):
         self.assertEqual(tone_of(detail, "ok"), "success")
         self.assertEqual(self.clients["admin"].get(f"/office/plans/{failed}").status_code, 200)
 
-
 class Controls(HTMLParser):
     """Every select, date, file, checkbox and radio input in a page, with the classes of the tags around it."""
 
@@ -209,8 +203,7 @@ class Controls(HTMLParser):
                 del self.stack[i:]
                 break
 
-
-class NoBrowserDefaults(Pages):
+class NoBrowserDefaults(PagesCase):
     """UI polish (B): the site styles select, date and file controls itself; a page cannot ship one without."""
 
     def pages(self):
@@ -226,7 +219,7 @@ class NoBrowserDefaults(Pages):
         self.assertIn("appearance: none", select)
         self.assertIn("data:image/svg+xml", select)
         self.assertIn("padding-right: 2.5rem", select)
-        self.assertIn("min-height: 2.75rem", css[css.index("One height for every"):css.index("input[type=\"text\"]:hover")])
+        self.assertIn("height: 2.75rem", css[css.index("One height for every"):css.index("input[type=\"text\"]:hover")])
         self.assertNotIn("file-input", css)
         self.assertIn(".date-field__text", css)
         self.assertIn("scrollbar-width: thin", css)
@@ -270,6 +263,53 @@ class NoBrowserDefaults(Pages):
             for attrs, _ in Controls(client.get(path).text).checks:
                 self.assertEqual(attrs.get("id"), "menu-toggle", path)
 
+class Layout(PagesCase):
+    """UI polish (C): layout rules the stylesheet and the markup have to agree on."""
+
+    def css(self):
+        return (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+
+    def test_the_sheet_list_has_the_cells_the_phone_card_lays_out_with_the_same_link(self):
+        html = self.adm.get("/office?status=all").text
+        row = html[html.index('<tr class="row-overdue">'):]
+        row = row[:row.index("</tr>")]
+        for cell in ("c-machine", "c-date", "c-shift", "c-page", "c-status", "c-uploader", "c-wait", "c-action"):
+            self.assertIn(f'class="{cell}', row)
+        self.assertIn('data-label="Trưởng ca"', row)
+        self.assertIn('href="/office/sheets/3"', row)
+        css = self.css()
+        card = css[css.index("@media (max-width: 640px) {\n  .sheet-table thead"):]
+        card = card[:card.index("\n}\n")]
+        self.assertIn("display: none", card[:card.index("}")])
+        for cell in (".c-machine", ".c-status", ".c-date", ".c-action"):
+            self.assertIn(cell, card)
+
+    def test_the_sidebar_is_a_full_height_column_with_a_sticky_inner_box(self):
+        html = self.adm.get("/office").text
+        aside = html[html.index('<aside class="office-sidebar"'):html.index("</aside>")]
+        self.assertIn('<div class="sidebar-sticky">', aside)
+        self.assertLess(aside.index("sidebar-sticky"), aside.index("sidebar-head"))
+        css = self.css()
+        desktop = css[css.index("@media (min-width: 901px) {\n  .app-shell"):]
+        desktop = desktop[:desktop.index("\n}\n")]
+        self.assertIn("position: absolute", desktop)
+        self.assertIn("position: sticky", desktop)
+        self.assertIn("height: 100vh", desktop)
+
+    def test_the_upload_page_puts_the_form_and_the_sent_list_side_by_side_on_a_wide_screen(self):
+        html = self.op.get("/operator").text
+        for name in ("page--wide", "upload-layout", "upload-form-card", "upload-list-card", "upload-fields"):
+            self.assertIn(name, html)
+        self.assertLess(html.index("upload-form-card"), html.index("upload-list-card"))
+        css = self.css()
+        self.assertIn("grid-template-columns: minmax(0, 40rem) minmax(0, 1fr)", css)
+        self.assertIn("@container (max-width: 40rem)", css)
+
+    def test_plan_actions_stay_on_one_line_except_on_phones(self):
+        css = self.css()
+        rule = css[css.index("/* Kế hoạch list: Xem"):]
+        self.assertIn("@media (min-width: 601px)", rule)
+        self.assertIn("flex-wrap: nowrap", rule)
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class DateParsing(unittest.TestCase):
@@ -296,7 +336,6 @@ class DateParsing(unittest.TestCase):
     def test_iso_to_display(self):
         got = self.run_js('["2026-12-05", "", "2026-1-5", "x"].map(window.hascUI.isoToDisplay)')
         self.assertEqual(got, ["05/12/2026", "", "", ""])
-
 
 if __name__ == "__main__":
     unittest.main()

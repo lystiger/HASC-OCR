@@ -24,6 +24,7 @@
   <input type="checkbox" id="menu-toggle" class="menu-toggle" aria-label="Mở thực đơn" />
 
   <aside class="office-sidebar" aria-label="Thực đơn thanh bên">
+   <div class="sidebar-sticky">
     <div class="sidebar-head">
       <!-- Desktop only: fold the sidebar to an icon rail; ui.js unhides the button and remembers the choice. -->
       <button type="button" class="sidebar-collapse" data-sidebar-toggle hidden aria-label="Thu gọn hoặc mở thanh bên" title="Thu gọn / mở thanh bên">{{ icon('panel') }}</button>
@@ -56,6 +57,7 @@
       <p class="office-version">Phiên bản {{ app_version }}</p>
       {% endif %}
     </div>
+   </div>
   </aside>
   <label for="menu-toggle" class="sidebar-scrim" aria-hidden="true"></label>
 

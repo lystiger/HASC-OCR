@@ -296,3 +296,29 @@ Screenshots (made-up data, `scripts/upload_shots.py`), opened and checked: [Kế
 Known limit, kept: a toast (5 s, 8 s for an error) can sit over content that has scrolled up under it, as any fixed overlay does; it never covers the bar and never the foot of the page. R4-03 (the tabs need JavaScript) is not changed, by instruction.
 
 Sandbox: `~/.venv` does not exist in this sandbox, so `./scripts/check` ran with `PYTHON=/tmp/venv-hasc/bin/python` (a venv built from `requirements.txt`, openpyxl 3.1.5).
+
+## UI polish A+B+C (branch `feat/ui-polish`)
+
+**Design record.** ui-ux-pro-max (`search.py "factory production OCR review dashboard back-office data-dense forms Vietnamese" --design-system`) suggested Data-Dense Dashboard with a blue/amber palette. The brief overrides it ("keep the existing palette and tokens"), so the site keeps its own `--color-*` tokens and Inter. Only the five badge tones are new (green, amber, blue, red, slate, each with its own background and border). `~/Projects/agent-stack/LysOmarchy/design/taste.md` was read from the host's mounted copy: light mode, sans type and medium radius rank well in it, and the existing site already has all three, so nothing was restyled. The taste file says Data-Dense is Lystiger's weakest density; the changes therefore add room (13px badges, 44px fields) instead of density.
+
+**Proof.** Tests `tests/test_ui_polish.py` (22 tests: `BadgeCss`, `Macros`, `Pages`, `PlanBadges`, `NoBrowserDefaults`, `Layout`, `DateParsing`). `./scripts/check` result: `Ran 1084 tests in 857.328s OK`, `Ran 22 tests ... OK` (scorer), `All checks passed successfully.` Browser check `scripts/ui_check.js` on `scripts/ui_seed.py` data, last lines:
+
+```
+ok   1440 /operator
+ok   1440 /login
+ok   1440 /forgot-password
+36 page checks, 0 problems
+```
+
+It checks, per page at 375 and 1440 px: page width, sidebar height against page height (desktop), file inputs outside `.file-pick`, `appearance` of every select and whether its longest option fits, every date field is a dd/mm/yyyy box that sends ISO, one height for one-line fields, badge text contrast >= 4.5:1 and size >= 12.5px (computed from styles), and Kế hoạch actions on one line. Before the fixes it reported the cut options of the status select at 375 px and fields of 44 and 45 px; both are fixed. Screenshots: `evidence/ui-polish/` (same names as `runs/ui/before/`). Rebuild: `python scripts/ui_seed.py <empty dir>`, serve with `HASC_DB_PATH=<dir>/hasc.db`, then `node scripts/ui_shots.js <url> <out>` and `node scripts/ui_check.js <url>`.
+
+**Choices.**
+
+- One macro file `hasc/web/templates/_badges.html` owns the status-to-tone table (`status`, `count`, `badge`). `plans_page.STATUS_BADGES` is gone. Tone icons (check, !, ring, x, dash) are CSS masks, so colour is not the only signal.
+- "Đã xử lý" and "Đã giữ/Đã sửa" (a plan line someone resolved) are neutral, like "hàng bỏ qua". "Đã vô hiệu hóa" (account) is neutral like "Đã gỡ", not red. "Đang tải (n lần)" (Zalo) is info. "Đã lưu, chờ xử lý" (Zalo) is info. AI call outcomes: Tốt success, interrupted warning, other failures danger.
+- Dates: ui.js turns every `input[type=date]` into a text box (`dd/mm/yyyy`, typed with auto slashes) plus a calendar button that calls `showPicker()` on the hidden native input, which stays in the form with its name, so the server still receives `yyyy-mm-dd`. On a coarse pointer (phone) the box is read-only and a tap opens the native date wheel. Without JavaScript the native input shows. The calendar popup itself is the browser's own.
+- Selects: one global rule (not a class), so a new select cannot be forgotten. Fields are 44px high; `.plan-correct` and the row menu keep their smaller size on purpose.
+- Sidebar: the `<aside>` is now absolutely positioned at the full height of the page with a sticky 100vh inner box, so the dark column has the page's height and the menu stays in view.
+- Hồ sơ list below 640 px is one card per sheet (same cells, same link). The upload list switches to cards by container width (`@container`), so it also becomes cards in the narrow side column on a desktop. Accounts and AI tables still scroll inside their own box on a phone.
+
+**Seen but not changed.** On /operator a sheet with status Lỗi still shows "Hợp lệ" in "Kết quả kiểm tra" (the template shows it whenever there are no problems and the status is past reading). That is existing behaviour, not styling.
