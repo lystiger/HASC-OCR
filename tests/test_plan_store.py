@@ -23,7 +23,7 @@ from hasc.plans import load_plans, machine_for
 from hasc.web.security import hash_password
 from hasc.worker import config
 from hasc.worker.__main__ import Loop, main
-from tests.plan_kit import KL_FORMULA, Formula, numbers, plan_xlsx, song_sao, standard, workbook
+from tests.plan_kit import KL_FORMULA, Formula, numbers, plan_xlsx, rewrite, song_sao, standard, workbook
 from tests.test_plans import pdf_bytes
 
 UTC = timezone.utc
@@ -71,11 +71,11 @@ class PlanDb(unittest.TestCase):
     def add(self, content, name="KHSX.xlsx", source="web", now=T0):
         return plan_store.store_file(self.conn, content, name, source, self.user_id if source == "web" else None, now)[0]
 
-    def import_plan(self, *lines, name="KHSX.xlsx", saved=None, now=T0, song_sao_lines=None, merges=None):
-        """Store a plan and import it; returns the file id."""
+    def import_plan(self, *lines, name="KHSX.xlsx", saved=None, now=T0, song_sao_lines=None, merges=None, rewrite=None):
+        """Store a plan and import it; returns the file id. `rewrite` changes the workbook bytes before they are stored."""
         self.counter += 1
-        file_id = self.add(plan_book(*lines, saved=saved, tag=str(self.counter), song_sao_lines=song_sao_lines, merges=merges),
-                        name=name, now=now)
+        book = plan_book(*lines, saved=saved, tag=str(self.counter), song_sao_lines=song_sao_lines, merges=merges)
+        file_id = self.add(rewrite(book) if rewrite else book, name=name, now=now)
         self.assertTrue(plan_store.import_next(self.conn))
         return file_id
 
@@ -794,6 +794,29 @@ class CurrentLineCases(PlanDb):
             song_sao(machine="T7", customer=None, numbers=(None, 800, 1, 1000, 2, Formula("=G12*I13*0.93*N13*0.000001", 52.08), 104.16))])
         found = self.current(thickness=70, width=800)
         self.assertEqual((found.sheet, found.row, found.target), ("khsx song sao", 13, 52.08))
+
+    def test_r3_02_a_save_time_under_another_xml_prefix_still_orders_the_versions(self):
+        newer = self.import_plan(standard(numbers=numbers(kl=49.9, total_kl=499)), saved=vn("05/12/2026 08:00"))
+        older = self.import_plan(standard(numbers=GOOD), saved=vn("01/12/2026 08:00"), now=T0 + timedelta(hours=1),
+                                 rewrite=lambda book: rewrite(book, "docProps/core.xml",
+                                                              lambda xml: xml.replace("dcterms:", "d:").replace("xmlns:dcterms", "xmlns:d")))
+        self.assertEqual(self.conn.execute("SELECT plan_time_source FROM plan_files WHERE id = ?", (older,)).fetchone()[0],
+                         "saved")
+        found = self.current()
+        self.assertEqual((found.file_id, found.target), (newer, 49.9))
+
+    def test_r3_01_a_foreign_sheet_a_string_or_a_range_never_replaces_the_target_of_another_row(self):
+        held = self.import_plan(standard(numbers=numbers(thickness=70, width=1000, kl=Formula(KL_FORMULA, 64.4))),
+                                saved=vn("01/12/2026 08:00"))
+        formulas = ("=Đơ!G12*I13*0.93*N13*0.000001", '=LEN("G12")*I13*0.93*N13*0.000001',
+                    "=SUM(G12:G13)*I13*0.93*N13*0.000001")
+        for number, formula in enumerate(formulas):
+            with self.subTest(formula):
+                self.import_plan(standard(), saved=vn(f"0{2 + number}/12/2026 08:00"), song_sao_lines=[
+                    song_sao(customer="ACME", numbers=(70, 800, 1, 1000, 2, Formula("=G12*I12*0.93*N12*0.000001", 52.08), 104.16)),
+                    song_sao(machine="T7", customer="ACME", numbers=(35, 1000, 1, 1000, 2, Formula(formula, 65.1), 130.2))])
+                found = self.current(thickness=70, width=1000)
+                self.assertEqual((found.file_id, found.target), (held, 64.4))
 
     def test_criterion_12_the_newest_plan_time_wins_per_key(self):
         self.import_plan(standard(numbers=GOOD), saved=vn("01/12/2026 08:00"))

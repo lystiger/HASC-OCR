@@ -58,6 +58,13 @@ def big_plan():
     return lines
 
 
+def long_formula_plan():
+    """One off-weight line whose KL formula is too long for a phone: the page has to wrap it inside its box."""
+    terms = "+".join(f"0*A{n}" for n in range(1, 41))
+    return plan_xlsx(standard(customer=CUSTOMERS[0], numbers=numbers(45, 1200, 1005)[:6] + (
+        Formula(f"=SUM(G-1)*H*0.92*J*0.000001+SUM({terms})", 60.0), 600.0)), saved=datetime(2026, 12, 11, 3, 30, tzinfo=UTC), tag="long")
+
+
 def build(root):
     conn = get_connection(root / "hasc.db")
     users = {name: create_user(conn, name, hash_password("walkthrough"), role=role, active=1)
@@ -72,9 +79,10 @@ def build(root):
                                                       saved=saved - timedelta(days=45), tag="old"),
                                       "KHSX 27.10.xlsx", "folder", None, now - timedelta(days=45))
     plan_store.store_file(conn, b"PK\x03\x04 not a workbook", "loi.xlsx", "web", users["lan"], now + timedelta(minutes=5))
+    plan_store.store_file(conn, long_formula_plan(), "KHSX 14.12 công thức dài.xlsx", "web", users["lan"], now + timedelta(minutes=7))
     plan_store.store_file(conn, plan_xlsx(standard(customer="Chờ nhập"), tag="wait"), "KHSX 13.12.xlsx", "folder",
                           None, now + timedelta(minutes=9))
-    for _ in range(3):  # the oldest three: the big plan, the old plan and the broken file; the fourth stays received
+    for _ in range(4):  # the oldest four: the big plan, the old plan, the broken file and the long formula; the fifth stays received
         plan_store.import_next(conn)
     asks = conn.execute("SELECT * FROM plan_lines WHERE file_id = ? AND check_status = 'ask' ORDER BY id", (first,)).fetchall()
     plan_targets.keep_printed(conn, asks[0]["id"], asks[0]["version"], users["lan"], now + timedelta(hours=1))

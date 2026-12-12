@@ -131,7 +131,7 @@
             <td>{{ l.customer or "—" }}</td>
             <td class="num">{{ l.thickness_text or "—" }}</td>
             <td class="num">{{ l.width_text or "—" }}</td>
-            <td class="num">{{ l.kl_shown or l.kl_text or "—" }}{% if not l.kl_formula and l.kl_text %}{{ kl_source(l) }}{% endif %}</td>
+            <td class="num">{{ l.kl_shown or l.kl_text or "—" }}{{ kl_source(l) }}</td>
             <td>
               {% if l.check_status == 'ok' %}<span class="badge badge--ok">ok</span>
               {% elif l.open %}<span class="badge badge--warn">cần xem lại</span>

@@ -613,6 +613,23 @@ th {
   padding: 0 0.25rem;
 }
 
+/* Phones: the sticky top bar (Menu) stays free, so messages come up from the bottom edge. */
+@media (max-width: 900px) {
+  .toast-region {
+    top: auto;
+    bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .toast {
+    animation-name: toast-up;
+  }
+}
+
+@keyframes toast-up {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
@@ -1700,10 +1717,13 @@ input.file-input::file-selector-button:hover { border-color: var(--color-action)
 
 .plan-formula code {
   font-family: var(--font-mono);
+  white-space: normal; /* .num keeps a number on one line; a formula has to wrap inside its box */
+  overflow-wrap: anywhere;
 }
 
 .plan-item {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long formula wraps inside the card instead of widening the track */
   gap: 0.5rem;
   padding: 0.75rem 1rem;
   margin-bottom: 0.75rem;
@@ -1736,6 +1756,7 @@ input.file-input::file-selector-button:hover { border-color: var(--color-action)
 @media (max-width: 600px) {
   .plan-correct {
     flex: 1 1 100%;
+    min-width: 0; /* the input's own width must not keep the form wider than the card */
   }
 
   .plan-correct input[type="text"] {
@@ -1752,11 +1773,14 @@ input.file-input::file-selector-button:hover { border-color: var(--color-action)
 
 .plan-all .plan-formula {
   white-space: normal;
+  width: max-content; /* a short formula stays on one line; a long one stops at 24rem and wraps, and the table scrolls */
+  min-width: 16rem; /* never squeezed into a tall sliver */
+  max-width: 24rem;
 }
 
 .plan-formula {
   display: block;
-  max-width: 22rem;
+  max-width: min(22rem, 100%);
   font-size: 0.8rem;
   overflow-wrap: anywhere;
 }

@@ -473,7 +473,7 @@ class Pages(PlanPageCase):
         self.assertIn("KHSX 12.26 · dòng 13", open_part)
         self.assertEqual(self.clients["employee"].get(f"/office/plans/{file_id}?done=keep").text.count("Đã giữ số in."), 1)
 
-    def test_the_detail_shows_the_kl_formula_in_small_text_or_gõ_tay_when_typed(self):
+    def test_the_detail_shows_the_kl_formula_in_small_text_or_gõ_tay_when_typed_in_both_lists(self):
         file_id = self.imported(standard(customer="FORMULA", numbers=OFF_FORMULA), standard(customer="TYPED", numbers=OFF),
                                 standard(customer="NOTCALC", numbers=numbers(kl=Formula("=SUM(G-1)*H*0.92*J*0.000001"))),
                                 song_sao_lines=[song_sao(customer="SONG")])
@@ -490,8 +490,10 @@ class Pages(PlanPageCase):
         self.assertIn("công thức trong tệp", notcalc)
         all_part = page[page.index("Tất cả dòng"):]
         self.assertIn("khsx song sao · 12", all_part)
-        self.assertEqual(all_part.count("gõ tay"), 1)  # the table marks only a typed weight, the formula is the norm
-        self.assertNotIn("công thức trong tệp", all_part)
+        self.assertEqual(all_part.count("gõ tay"), 1)
+        self.assertEqual(all_part.count("công thức trong tệp"), 3)  # FORMULA, NOTCALC and the ok Song Sao line
+        song = all_part[all_part.index("khsx song sao · 12"):]
+        self.assertIn('công thức trong tệp: <code class="num">=G*I*0.93*N*0.000001</code>', song)
         self.assertNotIn("Trang ", open_part)
 
     def test_the_detail_page_shows_the_reason_for_an_unreadable_line_and_only_the_correct_form(self):

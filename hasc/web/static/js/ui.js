@@ -125,11 +125,10 @@
     return first;
   }
 
-  // Says why the form cannot be sent yet, at its first wrong field; false when it can be sent.
+  // Says why the form cannot be sent yet, in a note at its first wrong field (no pop-up as well: one message); false when it can be sent.
   function refuse(form) {
     var bad = check(form);
     if (!bad) return false;
-    toast(bad[1], "warning");
     // A group (the photo buttons) cannot take focus itself: focus its first control.
     var focusable = bad[0].matches("input, select, textarea, button") ? bad[0] : bad[0].querySelector("input, select, textarea, button");
     if (focusable) focusable.focus();

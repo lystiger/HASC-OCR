@@ -15,13 +15,15 @@ import re
 import sys
 import time
 import unicodedata
+import xml.etree.ElementTree as ElementTree
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 import openpyxl
-from openpyxl.utils.cell import column_index_from_string, range_boundaries
+from openpyxl.formula.tokenizer import Token, Tokenizer, TokenizerError
+from openpyxl.utils.cell import range_boundaries
 
 from hasc.plans import VN
 
@@ -42,11 +44,10 @@ DECIMAL = re.compile(r"[0-9]+,[0-9]+")
 # A whole number token before `kg`: a minus sign, letter, digit, dot or comma right before it makes it another token
 # ("X13,5 kg" is a code, not a weight).
 KG_IN_NOTE = re.compile(r"(?<![\w.,\-−–])([0-9]+(?:[.,][0-9]+)?)\s*kg", re.IGNORECASE)
-MERGE_CELL = re.compile(rb'<(?:\w+:)?mergeCell\s[^>]*?\bref="([^"]+)"')
-SHEET_REF = re.compile(r"(?:'[^']*'|[A-Za-z0-9_.]+)!\$?[A-Za-z]{1,3}\$?[0-9]+(?::\$?[A-Za-z]{1,3}\$?[0-9]+)?")
-CELL_REF = re.compile(r"(?<![A-Za-z0-9_.])\$?([A-Za-z]{1,3})\$?([0-9]+)(?![A-Za-z0-9_(])")
+MAIN_NAMESPACES = ("http://schemas.openxmlformats.org/spreadsheetml/2006/main", "http://purl.oclc.org/ooxml/spreadsheetml/main")
+MERGE_CELLS = tuple(f"{{{namespace}}}mergeCell" for namespace in MAIN_NAMESPACES)
+MODIFIED = "{http://purl.org/dc/terms/}modified"
 BORROWED = ("thickness", "width", "metres")  # the operands a KL formula may take from another row
-MODIFIED = re.compile(rb"<dcterms:modified[^>]*>\s*([^<]*?)\s*</dcterms:modified>")
 
 
 @dataclass(frozen=True)
@@ -264,9 +265,14 @@ def _columns(sheet, layout, header):
 
 def _merged(sheet):
     """The merged ranges of a read-only sheet as (min column, min row, max column, max row); openpyxl does not expose
-    them there, so they come from the sheet's own XML."""
+    them there, so they come from the sheet's own XML, streamed so that no more than one element is held at a time."""
+    merges = []
     with sheet._get_source() as source:
-        return [range_boundaries(ref.decode()) for ref in MERGE_CELL.findall(source.read())]
+        for _, element in ElementTree.iterparse(source):
+            if element.tag in MERGE_CELLS and element.get("ref"):
+                merges.append(range_boundaries(element.get("ref")))
+            element.clear()
+    return merges
 
 
 def _fill_merged(rows, merges):
@@ -289,18 +295,46 @@ def _cell(rows, row, column):
     return _at(rows[row - 1], column) if 1 <= row <= len(rows) else None
 
 
+def _columns_of(operand):
+    """The 0-based columns that a reference token covers, empty for a defined name."""
+    cell = operand.rpartition("!")[2]
+    try:
+        min_col, _, max_col, _ = range_boundaries(cell)
+    except ValueError:
+        return range(0)
+    return range(min_col - 1, max_col) if min_col else range(0)
+
+
+def _is_plain(operand):
+    """A single cell of the same sheet: no sheet qualifier and no range."""
+    if "!" in operand or ":" in operand:
+        return False
+    try:
+        return None not in range_boundaries(operand)
+    except ValueError:
+        return False
+
+
 def _borrowed(formula, number, columns):
     """name -> row for each of BORROWED that the KL formula takes from one other row of the same sheet, and from no
-    other row and not from its own."""
+    other row and not from its own. Only a plain reference lends an operand. A reference with a sheet qualifier or a range
+    that reaches the column of one blocks it, so that operand keeps the own-row reading."""
+    try:
+        items = Tokenizer(formula).items
+    except TokenizerError:
+        return {}
+    if any(item.type == Token.FUNC and ("!" in item.value or ":" in item.value) for item in items):
+        return {}  # `G12:INDEX(` is one token to the tokenizer and hides the cell it starts from
+    operands = [item.value for item in items if item.type == Token.OPERAND and item.subtype == Token.RANGE]
+    blocked = {name for operand in operands if not _is_plain(operand)
+               for name in BORROWED if columns.get(name) in _columns_of(operand)}
     rows = {}
-    for letters, digits in CELL_REF.findall(SHEET_REF.sub(" ", formula)):
-        try:
-            column = column_index_from_string(letters.upper()) - 1
-        except ValueError:
-            continue
-        for name in BORROWED:
-            if columns.get(name) == column:
-                rows.setdefault(name, set()).add(int(digits))
+    for operand in operands:
+        if _is_plain(operand):
+            column, row, _, _ = range_boundaries(operand)
+            for name in BORROWED:
+                if columns.get(name) == column - 1 and name not in blocked:
+                    rows.setdefault(name, set()).add(row)
     return {name: found.pop() for name, found in rows.items() if len(found) == 1 and number not in found}
 
 
@@ -363,14 +397,16 @@ def _month_sheet(names):
 
 
 def saved_time(data):
-    """docProps/core.xml dcterms:modified as an aware UTC time; None when absent or unreadable."""
+    """docProps/core.xml dcterms:modified, whatever prefix binds its namespace, as an aware UTC time; None when absent
+    or unreadable."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            found = MODIFIED.search(archive.read("docProps/core.xml"))
-        if found is None:
+            root = ElementTree.fromstring(archive.read("docProps/core.xml"))
+        found = root.find(MODIFIED)
+        if found is None or found.text is None:
             return None
-        moment = datetime.fromisoformat(found[1].decode())
-    except (KeyError, ValueError, zipfile.BadZipFile):
+        moment = datetime.fromisoformat(found.text.strip())
+    except (KeyError, ValueError, ElementTree.ParseError, zipfile.BadZipFile):
         return None
     return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 

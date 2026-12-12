@@ -12,7 +12,7 @@ from hasc import plan_import
 from hasc.plan_import import (LIMITS, PlanImportError, check_line, family, parse_number, parse_workbook, plan_time,
                               total_kl_off)
 from tests.plan_kit import (HEADER_ROW, KL_FORMULA, SAVED, SONG_SAO_HEADER, STANDARD_HEADER, Formula, month_rows,
-                            numbers, plan_xlsx, song_sao, standard, workbook)
+                            numbers, plan_xlsx, rewrite, song_sao, standard, workbook)
 
 UTC = timezone.utc
 
@@ -372,6 +372,61 @@ class MergedAndReferenced(unittest.TestCase):
                           song_sao(machine="T8", numbers=(None, 1000, 1, 1000, 2, Formula("='KHSX 12.26'!G12*I14*0.93*N14*0.000001", 65.1), 130.2)))
         self.assertEqual([(lines[row].values["thickness"], check_line(lines[row]).rule) for row in (13, 14)], [(None, 2)] * 2)
 
+    def test_r3_01_a_qualified_or_quoted_or_ranged_reference_to_the_thickness_lends_nothing(self):
+        own = 35  # an own-row thickness of 35 µm against a double-weight 65.1 kg is rule 6; a borrowed 70 would make it rule 5
+        for label, formula in (("unquoted unicode sheet", "=Đơ!G12*I13*0.93*N13*0.000001"),
+                               ("unquoted unicode sheet ending in ascii", "=Thép!G12*I13*0.93*N13*0.000001"),
+                               ("unquoted ascii sheet", "=Other!G12*I13*0.93*N13*0.000001"),
+                               ("quoted sheet", "='Thép mỏng'!G12*I13*0.93*N13*0.000001"),
+                               ("sheet range", "=SUM(Thép!G12:G13)*I13*0.93*N13*0.000001"),
+                               ("quoted string", '=LEN("G12")*I13*0.93*N13*0.000001'),
+                               ("range term", "=SUM(G12:G13)*I13*0.93*N13*0.000001"),
+                               ("range with a function end", "=SUM(G12:INDEX(G:G,13))*I13*0.93*N13*0.000001"),
+                               ("whole column", "=SUM(G:G)*I13*0.93*N13*0.000001"),
+                               ("plain next to a range", "=G12*SUM(G12:G13)*I13*0.93*N13*0.000001"),
+                               ("plain next to a qualified", "=G12*Thép!G12*I13*0.93*N13*0.000001")):
+            with self.subTest(label):
+                lines = self.song(song_sao(machine="T7", numbers=(own, 1000, 1, 1000, 2, Formula(formula, 65.1), 130.2)))
+                self.assertEqual((lines[13].values["thickness"], check_line(lines[13]).rule), (own, 6))
+
+    def test_r3_01_a_qualified_width_or_metres_reference_keeps_the_own_row_reading(self):
+        blank = song_sao(machine="T7", numbers=(70, None, 1, None, 2, Formula("=G13*Thép!I12*0.93*N12*0.000001", 65.1), 130.2))
+        blank[8] = None
+        lines = self.song(blank)
+        self.assertEqual((lines[13].values["width"], lines[13].values["metres"], check_line(lines[13]).rule), (None, 1000, 2))
+
+    def test_r3_01_an_unreadable_formula_borrows_nothing(self):
+        self.assertEqual(plan_import._borrowed("=G12#*I13", 13, {"thickness": 6, "width": 8, "metres": 13}), {})
+        self.assertEqual(plan_import._borrowed("=G12*I13", 13, {"thickness": 6, "width": 8, "metres": 13}), {"thickness": 12})
+
+    def test_r3_01_the_real_song_sao_formula_still_borrows_the_row_above(self):
+        base = song_sao(machine="T6", numbers=(70, 1000, 1, 1000, 2, Formula("=G16*I17*0.93*N17*0.000001", 65.1), 130.2))
+        parsed = parse_workbook(plan_xlsx(standard(), song_sao_lines=[
+            song_sao(machine="T5", customer="ACME", numbers=(70, 1000, 1, 1000, 2, Formula("=G12*I12*0.93*N12*0.000001", 65.1), 130.2)),
+            song_sao(machine="T6", customer="ACME", numbers=(None, 1000, 1, 1000, 2, Formula("=G12*I13*0.93*N13*0.000001", 65.1), 130.2))]))
+        lines = {line.row: line for line in parsed.lines if line.layout == "song_sao"}
+        self.assertEqual((lines[13].values["thickness"], check_line(lines[13]).rule), (70, 5))
+        self.assertEqual(plan_import._borrowed(base[15].text, 17, {"thickness": 6, "width": 8, "metres": 13}),
+                         {"thickness": 16})
+
+    def test_r3_03_merge_ranges_are_read_whatever_the_quote_style_or_prefix(self):
+        main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        rewrites = {
+            "single quotes": lambda xml: re.sub(r'<mergeCell ref="([^"]+)"', r"<mergeCell ref='\1'", xml),
+            "spaces around the equals sign": lambda xml: re.sub(r'<mergeCell ref="([^"]+)"', r'<mergeCell ref = "\1"', xml),
+            "a prefixed element": lambda xml: re.sub(
+                r"<mergeCell ", "<x:mergeCell ", xml.replace("<worksheet ", f'<worksheet xmlns:x="{main}" ', 1)),
+        }
+        for label, change in rewrites.items():
+            with self.subTest(label):
+                book = rewrite(plan_xlsx(standard(numbers=numbers(kl=Formula(KL_FORMULA, 49.7))),
+                                         standard(machine="T2", customer=None, numbers=numbers(kl=None)),
+                                         merges={"KHSX 12.26": ["B12:B13", "M12:M13"]}),
+                               "xl/worksheets/sheet2.xml", change)
+                second = parse_workbook(book).lines[1]
+                self.assertEqual((second.customer, second.values["kl"], second.kl_formula), ("ACME", 49.7, KL_FORMULA))
+                self.assertEqual(check_line(second), plan_import.Check("ok", 5))
+
     def test_criterion_2_a_typed_kl_and_an_operand_taken_from_its_own_row_keep_the_current_reading(self):
         lines = self.song(song_sao(machine="T7", numbers=(None, 1000, 1, 1000, 2, 65.1, 130.2)),
                           song_sao(machine="T8", numbers=(30, 1000, 1, 1000, 2, Formula("=G14*I14*0.93*N14*0.000001", 27.9), 55.8)),
@@ -407,6 +462,25 @@ class PlanTime(unittest.TestCase):
         self.assertEqual(self.when(SAVED), (SAVED, "saved"))
         self.assertEqual(self.when("2026-12-11T12:49:05+07:00"), (SAVED, "saved"))
         self.assertEqual(self.when("2026-12-11T05:49:05"), (SAVED, "saved"))
+
+    def test_r3_02_the_save_time_is_found_under_any_prefix_bound_to_the_dublin_core_terms_namespace(self):
+        core = lambda xml: xml.replace("dcterms:", "d:").replace("xmlns:dcterms", "xmlns:d")
+        default = lambda xml: re.sub(r"<dcterms:modified[^>]*>([^<]*)</dcterms:modified>",
+                                     r'<modified xmlns="http://purl.org/dc/terms/">\1</modified>', xml)
+        for label, change in (("renamed prefix", core), ("default namespace", default)):
+            with self.subTest(label):
+                book = rewrite(plan_xlsx(standard(), saved=SAVED), "docProps/core.xml", change)
+                self.assertEqual(parse_workbook(book).saved, SAVED)
+
+    def test_r3_02_a_modified_element_of_another_namespace_is_not_the_save_time(self):
+        book = rewrite(plan_xlsx(standard(), saved=SAVED), "docProps/core.xml",
+                       lambda xml: xml.replace("xmlns:dcterms=\"http://purl.org/dc/terms/\"", "xmlns:dcterms=\"urn:other\""))
+        self.assertIsNone(plan_import.saved_time(book))
+
+    def test_r3_02_a_broken_core_part_has_no_save_time(self):
+        for xml in ("<cp:coreProperties", "", "<root/>"):
+            with self.subTest(xml):
+                self.assertIsNone(plan_import.saved_time(rewrite(plan_xlsx(standard()), "docProps/core.xml", lambda _: xml)))
 
     def test_an_absent_or_unparsable_time_uses_the_time_received(self):
         for saved in (None, "garbage", "", "2026-13-45T99:99:99Z"):

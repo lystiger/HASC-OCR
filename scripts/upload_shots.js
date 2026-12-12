@@ -32,6 +32,13 @@ const shot = (page, name) => page.screenshot({ path: `${out}/upload-${name}.png`
     await page.click("form[action='/office/plans/upload'] button[type=submit]");
     await page.waitForSelector(".field-error");
     await shot(page, `plans-missing-${size}`);
+    await page.goto(`${base}/office/plans`);
+    await page.evaluate(() => { window.hascUI.toast("Đã giữ số in.", "success"); window.hascUI.toast("Mất kết nối tới máy chủ. Chưa lưu được.", "error"); });
+    await page.waitForTimeout(400);
+    const bar = await page.evaluate(() => { const t = document.querySelector(".toast-region").getBoundingClientRect(), m = document.querySelector(".menu-toggle-btn"); const b = m && m.getBoundingClientRect(); return { top: Math.round(t.top), bottom: Math.round(t.bottom), menuBottom: b ? Math.round(b.bottom) : null }; });
+    console.log(`toasts at ${size}: ${JSON.stringify(bar)}`);
+    if (bar.menuBottom && bar.top < bar.menuBottom + 4 && bar.menuBottom < 100) throw new Error("a toast covers the top bar");
+    await page.screenshot({ path: `${out}/upload-plans-toasts-${size}.png` });
     await page.goto(`${base}/office/sheets/${sheetId}`);
     await page.click("#tab-info");
     await page.locator("#correction-file").scrollIntoViewIfNeeded();

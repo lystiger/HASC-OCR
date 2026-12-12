@@ -128,6 +128,19 @@ def workbook(sheets, saved=SAVED, protected=(), merges=None):
     return result.getvalue()
 
 
+def rewrite(data, member, change):
+    """The workbook bytes with the text of one archive member (a name, or a regex for sheet files) passed through
+    `change`; for XML that openpyxl never writes, such as another prefix or quote style."""
+    result = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            content = source.read(item.filename)
+            if re.fullmatch(member, item.filename):
+                content = change(content.decode()).encode()
+            target.writestr(item, content)
+    return result.getvalue()
+
+
 def month_rows(*lines, header=STANDARD_HEADER, title=True, first=FIRST_LINE_ROW):
     """The rows of a month sheet: title rows, the header on row 11 and the lines from row 12 on."""
     rows = dict(TITLE_ROWS) if title else {}
