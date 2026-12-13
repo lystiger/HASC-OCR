@@ -1,4 +1,5 @@
 {% from "_badges.html" import status, text, badge %}
+{% from "_buttons.html" import button %}
 <section class="card" id="ai-calls">
   <h2 class="card__title">Lượt gọi AI</h2>
   <form method="get" action="/ai#ai-calls" class="form-row">
@@ -17,7 +18,7 @@
       </select>
     </div>
     {% if calls.sheet %}<input type="hidden" name="sheet" value="{{ calls.sheet }}" />{% endif %}
-    <button type="submit" class="btn btn--secondary">Lọc</button>
+    {{ button("Lọc", variant="tertiary", size="md", type="submit") }}
   </form>
   {% if calls.sheet %}<p class="muted">Chỉ các lượt của biểu mẫu <span class="num">#{{ calls.sheet }}</span>. <a href="/ai#ai-calls">Bỏ lọc</a></p>{% endif %}
   {% if calls.rows %}

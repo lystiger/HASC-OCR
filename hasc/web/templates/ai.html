@@ -6,7 +6,8 @@
 
 {% block content %}
 {% from "_badges.html" import status, text, badge %}
-{% from "_buttons.html" import file_uploader %}
+{% from "_icons.html" import icon %}
+{% from "_buttons.html" import button, file_uploader %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -38,7 +39,7 @@
           <label for="usd-rate">Tỷ giá (₫ cho 1 USD)</label>
           <input type="number" id="usd-rate" name="rate" min="1000" max="1000000" step="1" value="{{ settings.rate }}" required />
         </div>
-        <button type="submit" class="btn">Lưu ngân sách</button>
+        {{ button("Lưu ngân sách", variant="primary", size="md", type="submit") }}
       </div>
       <p class="muted">Cảnh báo hiện cho quản trị viên và ban giám đốc khi chi phí đạt 80% và 100% ngân sách. AI không tự dừng, để không mất biểu mẫu nào.</p>
     </form>
@@ -63,14 +64,7 @@
         {{ status("inactive", "Đang tắt") }}
         {% endif %}
       </div>
-      <a href="/ai/zalo/qr-poster" target="_blank" rel="noopener" class="btn btn--secondary btn--small zalo-print-btn">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="6 9 6 2 18 2 18 9"></polyline>
-          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-          <rect x="6" y="14" width="12" height="8"></rect>
-        </svg>
-        In mã QR
-      </a>
+      <a href="/ai/zalo/qr-poster" target="_blank" rel="noopener" class="cds-link cds-link--sm">In mã QR {{ icon("printer", 16) }}</a>
     </div>
 
     <p class="muted zalo-card-sub">
@@ -83,9 +77,9 @@
         <input type="text" id="zalo-join-code" class="zalo-code-input" name="join_code" value="{{ zalo_admin.join_code }}" placeholder="VD: HASC2026" maxlength="32" autocomplete="off" />
       </div>
       <div class="zalo-join-actions">
-        <button type="submit" name="action" value="save" class="btn">Lưu mã</button>
+        {{ button("Lưu mã", variant="primary", size="md", type="submit", name="action", value="save") }}
         {% if zalo_admin.join_code %}
-        <button type="submit" name="action" value="clear" class="btn btn--secondary">Tắt mã</button>
+        {{ button("Tắt mã", variant="secondary", size="md", type="submit", name="action", value="clear") }}
         {% endif %}
       </div>
     </form>
@@ -144,11 +138,11 @@
               <td class="zalo-senders-list__action">
                 {% if s.active %}
                 <form method="post" action="/ai/zalo/senders/{{ s.id }}/revoke" data-loading="Đang gỡ quyền...">
-                  <button type="submit" class="btn btn--small btn--secondary">Gỡ quyền</button>
+                  {{ button("Gỡ quyền", variant="danger-ghost", size="sm", type="submit") }}
                 </form>
                 {% else %}
                 <form method="post" action="/ai/zalo/senders/{{ s.id }}/restore" data-loading="Đang khôi phục...">
-                  <button type="submit" class="btn btn--small">Khôi phục</button>
+                  {{ button("Khôi phục", variant="ghost", size="sm", type="submit") }}
                 </form>
                 {% endif %}
               </td>

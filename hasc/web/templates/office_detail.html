@@ -6,7 +6,7 @@
 
 {% block content %}
 {% from "_badges.html" import status, text, count, badge %}
-{% from "_buttons.html" import file_uploader %}
+{% from "_buttons.html" import button, link_button, file_uploader %}
 {# Review screen (P154): photo on the left, the page's table on the right. #}
 {% set editable = can_review and sheet.status in ('needs_review', 'in_review', 'reviewed') and table.rows %}
 <div class="page page--review">
@@ -54,24 +54,24 @@
         {% if not sheet.picked_up_by %}
         <form method="post" action="/office/sheets/{{ sheet.id }}/pickup" data-loading="Đang nhận kiểm tra...">
           <input type="hidden" name="takeover" value="false" />
-          <button type="submit" class="btn btn--secondary">Nhận kiểm tra</button>
+          {{ button("Nhận kiểm tra", variant="tertiary", size="md", type="submit") }}
         </form>
         {% elif sheet.picked_up_by != user.id %}
         <form method="post" action="/office/sheets/{{ sheet.id }}/pickup" data-loading="Đang nhận kiểm tra...">
           <input type="hidden" name="takeover" value="true" />
-          <button type="submit" class="btn btn--secondary" title="Đang được kiểm tra bởi {{ picked_up_by_username }}">Tiếp quản kiểm tra</button>
+          {{ button("Tiếp quản kiểm tra", variant="tertiary", size="md", type="submit", attrs='title="Đang được kiểm tra bởi ' ~ picked_up_by_username ~ '"') }}
         </form>
         {% endif %}
       {% endif %}
-      <a href="/office/sheets/{{ sheet.id }}/excel" class="btn btn--secondary" download>Tải tệp Excel</a>
+      {{ link_button("Tải tệp Excel", "/office/sheets/" ~ sheet.id ~ "/excel", variant="tertiary", size="md", icon_name="download", download=True) }}
       {% if editable %}
-      <button type="button" class="btn btn--secondary" data-review-save>Lưu</button>
+      {{ button("Lưu", variant="tertiary", size="md", attrs="data-review-save") }}
       {% endif %}
       {% if sheet.status in ('needs_review', 'in_review') %}
       {# review.js sends this through the save-and-confirm; without script it is the plain confirm of this version. #}
       <form method="post" action="/office/sheets/{{ sheet.id }}/confirm" data-review-confirm-form data-loading="Đang xác nhận...">
         <input type="hidden" name="version" value="{{ sheet.version }}" />
-        <button type="submit" class="btn btn--confirm" data-review-confirm>Xác nhận</button>
+        {{ button("Xác nhận", variant="primary", size="md", type="submit", attrs="data-review-confirm") }}
       </form>
       {% endif %}
     </div>
@@ -90,11 +90,11 @@
           {% endfor %}
         </div>
         {% endif %}
-        <button type="button" class="viewer__btn" data-zoom="out" aria-label="Thu nhỏ">&minus;</button>
+        <button type="button" class="viewer__btn" data-zoom="out" aria-label="Thu nhỏ" data-tooltip="Thu nhỏ" data-tooltip-pos="bottom">&minus;</button>
         <span class="viewer__zoom num" data-zoom-label aria-live="polite">100%</span>
-        <button type="button" class="viewer__btn" data-zoom="in" aria-label="Phóng to">+</button>
+        <button type="button" class="viewer__btn" data-zoom="in" aria-label="Phóng to" data-tooltip="Phóng to" data-tooltip-pos="bottom">+</button>
         <button type="button" class="viewer__btn" data-zoom="fit">Vừa khung</button>
-        <button type="button" class="viewer__btn" data-rotate aria-label="Xoay 90 độ">Xoay</button>
+        <button type="button" class="viewer__btn" data-rotate aria-label="Xoay 90 độ" data-tooltip="Xoay 90 độ" data-tooltip-pos="bottom">Xoay</button>
       </div>
       <div class="viewer__stage" data-stage tabindex="0" aria-label="Ảnh: kéo để di chuyển, cuộn chuột để phóng to">
         <img src="/api/photos/{{ photos[0].id }}/display" alt="Ảnh biểu mẫu Máy {{ machine_label }}, trang {{ sheet.page_no }}" data-photo draggable="false" />
@@ -122,7 +122,7 @@
         </ul>
         {% if table.flagged and sheet.status != 'reviewed' %}
         <div class="review-tools__next">
-          <button type="button" class="btn btn--small btn--secondary" data-next-flag title="Enter: xuống dòng dưới · Tab: sang ô bên phải · F8: ô cần kiểm tra tiếp. Mỗi giá trị đã sửa được ghi lại: ai sửa, lúc nào, cũ và mới.">Ô cần kiểm tra tiếp <span class="num muted" data-flag-count aria-live="polite" aria-label="Còn {{ table.flagged }} trên {{ table.flagged }} ô cần kiểm tra">{{ table.flagged }}/{{ table.flagged }}</span> <kbd>F8</kbd></button>
+          <button type="button" class="btn btn--ghost btn--sm" data-next-flag title="Enter: xuống dòng dưới · Tab: sang ô bên phải · F8: ô cần kiểm tra tiếp. Mỗi giá trị đã sửa được ghi lại: ai sửa, lúc nào, cũ và mới.">Ô cần kiểm tra tiếp <span class="num muted" data-flag-count aria-live="polite" aria-label="Còn {{ table.flagged }} trên {{ table.flagged }} ô cần kiểm tra">{{ table.flagged }}/{{ table.flagged }}</span> <kbd>F8</kbd></button>
         </div>
         {% endif %}
       </div>
@@ -220,7 +220,7 @@
               <label for="move-page">Trang</label>
               <input type="number" id="move-page" name="page_no" min="1" step="1" value="{{ mf.page_no or sheet.page_no }}" required />
             </div>
-            <button type="submit" class="btn btn--secondary">Lưu ngày / ca / tờ</button>
+            {{ button("Lưu ngày / ca / tờ", variant="tertiary", size="md", type="submit") }}
           </div>
         </form>
         {% endif %}

@@ -3,6 +3,7 @@
 {% block title %}Đăng nhập – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_buttons.html" import button %}
 <div style="max-width: 420px; margin: 3rem auto;">
   <div class="card">
     <h1 style="margin-bottom: 1.5rem; text-align: center; font-size: 1.25rem;">Đăng nhập hệ thống</h1>
@@ -30,7 +31,7 @@
         <input type="password" id="password" name="password" required autocomplete="current-password" />
       </div>
 
-      <button type="submit" class="btn" style="width: 100%; margin-top: 0.5rem;">Đăng nhập</button>
+      {{ button("Đăng nhập", variant="primary", size="lg", type="submit", full=True, attrs='style="margin-top: 0.5rem;"') }}
     </form>
     <p class="link-row" style="text-align: center; margin: 0.5rem 0 0;"><a href="/forgot-password">Quên mật khẩu?</a></p>
   </div>

@@ -1,3 +1,4 @@
+{% from "_buttons.html" import button %}
 <!doctype html>
 <html lang="vi">
 <head>
@@ -27,30 +28,10 @@
       border-bottom: 1px solid var(--color-border);
       box-shadow: var(--shadow-light);
     }
-    .poster-bar__back {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.35rem;
-      color: var(--color-accent);
-      font-weight: 500;
-      text-decoration: none;
-      padding: 0.35rem 0.5rem;
-      border-radius: var(--radius-md);
-    }
-    .poster-bar__back:hover {
-      background: var(--color-page);
-      text-decoration: underline;
-    }
     .poster-bar__actions {
       display: flex;
       align-items: center;
       gap: 0.6rem;
-    }
-    .poster-bar__btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.45rem;
-      min-height: 40px;
     }
     .poster-wrap {
       padding: 10mm 8mm 14mm;
@@ -255,16 +236,9 @@
 </head>
 <body>
   <header class="poster-bar">
-    <a href="/ai#zalo-senders" class="poster-bar__back">← Quay lại trang AI</a>
+    <a href="/ai#zalo-senders" class="cds-link cds-link--md">← Quay lại trang AI</a>
     <div class="poster-bar__actions">
-      <button type="button" class="btn poster-bar__btn" onclick="window.print()">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="6 9 6 2 18 2 18 9"></polyline>
-          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-          <rect x="6" y="14" width="12" height="8"></rect>
-        </svg>
-        In mã QR (A4)
-      </button>
+      {{ button("In mã QR (A4)", variant="primary", size="md", icon_name="printer", attrs='onclick="window.print()"') }}
     </div>
   </header>
 

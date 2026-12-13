@@ -666,8 +666,7 @@ input[type="checkbox"]:checked {
   padding-right: 0.9375rem; /* 16 px right when trailing 16 px icon is present */
 }
 
-.btn--sm,
-.btn--small {
+.btn--sm {
   min-height: var(--btn-height-sm);
   padding-top: 0.3125rem;
   padding-bottom: 0.3125rem;
@@ -1452,7 +1451,7 @@ th {
 }
 
 @media (max-width: 600px) {
-  .btn:not(.btn--sm):not(.btn--small):not(.btn--ghost):not(.btn--danger-ghost) {
+  .btn:not(.btn--sm):not(.btn--ghost):not(.btn--danger-ghost) {
     max-width: 100%;
   }
 

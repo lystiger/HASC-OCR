@@ -230,7 +230,9 @@
       rows.push(row);
     });
     var buttons = document.querySelectorAll("[data-review-save], [data-review-confirm]");
+    var activeBtn = document.querySelector(confirm ? "[data-review-confirm]" : "[data-review-save]");
     buttons.forEach(function (b) { b.disabled = true; });
+    if (activeBtn) { activeBtn.classList.add("is-loading"); activeBtn.setAttribute("aria-busy", "true"); }
     ui.showLoading(confirm ? "Đang xác nhận..." : "Đang lưu...");
     fetch("/api/sheets/" + root.getAttribute("data-sheet-id") + "/review", {
       method: "POST",
@@ -246,7 +248,7 @@
         return;
       }
       ui.hideLoading();
-      buttons.forEach(function (b) { b.disabled = false; });
+      buttons.forEach(function (b) { b.disabled = false; b.classList.remove("is-loading"); b.removeAttribute("aria-busy"); });
       var message = (result.body.error && result.body.error.message) || result.body.message || result.body.detail || "Không lưu được. Hãy thử lại.";
       if (result.status === 409 && /thay đổi/.test(message)) {
         message = "Biểu mẫu đã được người khác hoặc AI thay đổi từ lúc bạn mở trang. Hãy tải lại trang (các ô bạn vừa sửa sẽ mất).";
@@ -255,7 +257,7 @@
       if (result.status === 422) focusProblem(message);
     }).catch(function () {
       ui.hideLoading();
-      buttons.forEach(function (b) { b.disabled = false; });
+      buttons.forEach(function (b) { b.disabled = false; b.classList.remove("is-loading"); b.removeAttribute("aria-busy"); });
       ui.toast("Mất kết nối tới máy chủ. Chưa lưu được; các ô đã sửa vẫn còn trên trang.", "error");
     });
   }

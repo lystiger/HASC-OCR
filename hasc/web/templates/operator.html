@@ -5,6 +5,7 @@
 {% block title %}Tải lên biểu mẫu sản xuất – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_buttons.html" import button %}
 <div class="page page--wide">
  <div class="upload-layout">
   <div class="card upload-form-card">
@@ -133,9 +134,7 @@
       <small style="color: var(--color-muted);">"Chụp ảnh" mở máy ảnh; "Chọn ảnh có sẵn" lấy ảnh đã chụp trong máy (JPEG, HEIC, dưới 20 MB).</small>
 
       <div style="margin-top: 1.25rem;">
-        <button type="submit" id="submit-btn" class="btn" style="width: 100%; font-size: 1.05rem;">
-          {{ button_label }}
-        </button>
+        {{ button(button_label, variant="primary", size="lg", type="submit", id="submit-btn", full=True) }}
       </div>
     </form>
   </div>
@@ -143,7 +142,7 @@
   <div class="card upload-list-card">
     <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-bottom: 1rem;">
       <h2 style="margin: 0; font-size: 1.2rem;">Biểu mẫu đã gửi</h2>
-      <a href="/" class="btn btn--secondary btn--small">Làm mới</a>
+      <a href="/" class="cds-link cds-link--sm">Làm mới</a>
     </div>
 
     <!-- Polling container via htmx every 5s; falls back to pre-rendered content -->
