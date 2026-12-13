@@ -131,9 +131,9 @@ class TestSelfAccount(unittest.TestCase):
 
     def test_account_actions_sit_in_one_menu_per_row(self):
         page = self._client("admin_user").get("/admin/accounts").text
-        self.assertIn('class="row-menu"', page)
-        self.assertIn('<summary aria-label="Thao tác"', page)
-        self.assertIn("⋯</summary>", page)
+        self.assertIn("row-menu cds-menu cds-menu--overflow", page)
+        self.assertIn('aria-label="Thao tác"', page)
+        self.assertIn("icon--dots", page)
         self.assertNotIn("Thao tác ▾", page)
         self.assertIn("[!document.querySelector('.row-menu[open]')]", page)  # polling waits while a menu is open
 
