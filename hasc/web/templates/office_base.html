@@ -3,6 +3,7 @@
 {% block body_class %}app-body{% endblock %}
 
 {% block body %}
+{% from "_buttons.html" import icon_button %}
 {# Line icons for the sidebar, so the collapsed rail still shows each item. #}
 {% macro icon(name) -%}
 <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -38,7 +39,7 @@
     {# Planned header actions, shown but locked until Lystiger decides what they do (2026-12-13). #}
     <div class="topbar-actions" aria-label="Chức năng sắp có">
       {% for name, label in [("search", "Tìm kiếm"), ("bell", "Thông báo"), ("help", "Trợ giúp"), ("apps", "Ứng dụng")] %}
-      <button type="button" class="topbar-action" aria-disabled="true" title="{{ label }} · sắp có" aria-label="{{ label }} (sắp có)">{{ icon(name) }}</button>
+      {{ icon_button(name, label ~ " (sắp có)", tooltip=label ~ " · sắp có", size="lg", tone="dark", icon_size=20, aria_disabled=True, tooltip_pos="bottom", tooltip_align="end", classes="topbar-action") }}
       {% endfor %}
     </div>
     <span class="user-name">{{ user.username }}</span>
@@ -65,7 +66,7 @@
 
     <div class="sidebar-foot">
       <!-- Desktop only: fold the sidebar to an icon rail; ui.js unhides the button and remembers the choice. -->
-      <button type="button" class="sidebar-collapse" data-sidebar-toggle hidden aria-label="Thu gọn hoặc mở thanh bên" data-tooltip="Mở rộng thanh bên" title="Thu gọn / mở thanh bên">{{ icon('panel') }}<span class="nav-label">Thu gọn</span></button>
+      <button type="button" class="sidebar-collapse" data-sidebar-toggle hidden aria-label="Thu gọn thanh bên" aria-expanded="true" data-tooltip="Thu gọn thanh bên">{{ icon('panel') }}<span class="nav-label">Thu gọn</span></button>
       <details class="user-menu">
         <summary data-tooltip="{{ user.username }}" title="{{ user.username }}">
           <span class="avatar" aria-hidden="true">{{ user.username[:1]|upper }}</span>

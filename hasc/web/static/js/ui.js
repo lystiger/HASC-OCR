@@ -551,10 +551,18 @@
 
   // Desktop sidebar: collapse and expand, remembered across pages (the head of base.html applies it early).
   var sidebarToggles = document.querySelectorAll("[data-sidebar-toggle]");
+  function syncSidebarToggle(btn, collapsed) {
+    var label = collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên";
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    btn.setAttribute("data-tooltip", label);
+  }
   for (var i = 0; i < sidebarToggles.length; i++) {
     sidebarToggles[i].hidden = false;
+    syncSidebarToggle(sidebarToggles[i], document.documentElement.classList.contains("sidebar-collapsed"));
     sidebarToggles[i].addEventListener("click", function () {
       var collapsed = document.documentElement.classList.toggle("sidebar-collapsed");
+      for (var j = 0; j < sidebarToggles.length; j++) syncSidebarToggle(sidebarToggles[j], collapsed);
       try { localStorage.setItem("hasc.sidebar", collapsed ? "collapsed" : "open"); } catch (e) {}
     });
   }
