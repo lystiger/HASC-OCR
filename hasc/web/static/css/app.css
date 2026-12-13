@@ -1166,6 +1166,9 @@ body.app-body {
 
 .nav-icon {
   flex: none;
+  width: 20px;
+  height: 20px;
+  display: block;
 }
 
 .office-sidebar :focus-visible {
@@ -1199,7 +1202,8 @@ body.app-body {
   display: none;
 }
 
-.sidebar-collapse:hover {
+.sidebar-collapse:hover,
+.sidebar-collapse:focus-visible {
   background: var(--sidebar-bg-hover);
   color: var(--color-on-dark);
 }
@@ -1221,6 +1225,7 @@ body.app-body {
 }
 
 .user-menu > summary:hover,
+.user-menu > summary:focus-visible,
 .user-menu[open] > summary {
   background: var(--sidebar-bg-hover);
 }
@@ -1278,14 +1283,10 @@ body.app-body {
   text-decoration: none;
 }
 
-.user-menu__panel a:hover {
+.user-menu__panel a:hover,
+.user-menu__panel a:focus-visible {
   background: var(--sidebar-bg-hover);
   color: var(--color-on-dark);
-}
-
-.btn-logout .nav-icon {
-  width: 18px;
-  height: 18px;
 }
 
 .user-menu__panel .office-version {
@@ -1385,14 +1386,50 @@ body.app-body {
 
   html.sidebar-collapsed .office-nav {
     padding-top: 1rem;
+    overflow: visible;
   }
 
   html.sidebar-collapsed .office-nav__item,
   html.sidebar-collapsed .sidebar-collapse,
   html.sidebar-collapsed .user-menu > summary {
+    position: relative;
     justify-content: center;
     padding-left: 0;
     padding-right: 0;
+  }
+
+  html.sidebar-collapsed .office-sidebar [data-tooltip]::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    left: calc(100% + var(--space-3));
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 90;
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--chrome-bg);
+    color: var(--color-on-dark);
+    border: 1px solid var(--sidebar-line);
+    box-shadow: var(--shadow-popover-dark);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.3;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.12s ease;
+  }
+
+  html.sidebar-collapsed .office-sidebar [data-tooltip]:hover::after,
+  html.sidebar-collapsed .office-sidebar [data-tooltip]:focus-visible::after {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  html.sidebar-collapsed .user-menu[open] > summary::after {
+    opacity: 0;
+    visibility: hidden;
   }
 
   html.sidebar-collapsed .office-nav__item.is-active {
