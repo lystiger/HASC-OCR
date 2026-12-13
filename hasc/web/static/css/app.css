@@ -679,8 +679,10 @@ th {
   border-bottom: 1px solid var(--color-border);
 }
 
-tbody tr {
-  height: var(--row-height);
+@media (min-width: 641px) {
+  tbody tr {
+    height: var(--row-height);
+  }
 }
 
 /* A numeric column (th and td) is right-aligned. Dates are not numbers: they stay left. */
@@ -909,10 +911,11 @@ tbody tr {
   }
 
   /* Line 1: which sheet, and its status on the right. Line 2: when it was sent. Line 3: the check result. */
-  .table-stack tr {
+  .table-stack tbody tr {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
+    height: auto;
     gap: 0.15rem 0.75rem;
     padding: 0.7rem 0;
     border-bottom: 1px solid var(--color-border);
@@ -2459,9 +2462,14 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 }
 
 .sheet-table tbody tr {
-  height: var(--row-height);
   cursor: pointer;
   transition: background-color 0.12s ease;
+}
+
+@media (min-width: 641px) {
+  .sheet-table tbody tr {
+    height: var(--row-height);
+  }
 }
 
 .sheet-table tbody tr:hover {
@@ -2526,7 +2534,7 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     display: block;
   }
 
-  .sheet-table tr {
+  .sheet-table tbody tr {
     display: grid;
     grid-template-columns: auto auto 1fr;
     align-items: center;
@@ -2721,7 +2729,7 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     display: block;
   }
 
-  .stack-phone tr {
+  .stack-phone tbody tr {
     padding: 0.6rem 0;
     height: auto;
     border-bottom: 1px solid var(--color-border);
@@ -2783,10 +2791,11 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     display: block;
   }
 
-  .plan-table tr {
+  .plan-table tbody tr {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
+    height: auto;
     gap: 0.3rem 0;
     padding: 0.75rem 1rem;
     border-bottom: 1px solid var(--color-border);
@@ -3296,13 +3305,18 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 }
 
 .plan-lines {
-  min-width: 38rem;
+  min-width: 0;
 }
 
 /* Dày and Khổ are in the panel too: when the table is squeezed beside it they give way first. */
 @container (max-width: 50rem) {
   .plan-lines .c-dim {
     display: none;
+  }
+
+  .plan-lines th,
+  .plan-lines td {
+    padding: 0.65rem 0.375rem;
   }
 }
 
@@ -3343,7 +3357,7 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 }
 
 .plan-lines .c-customer {
-  min-width: 9rem;
+  min-width: 7rem;
 }
 
 .plan-lines .is-warn {
@@ -3883,6 +3897,7 @@ html.js .choice__submit {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    height: auto;
     gap: 0.2rem 0.75rem;
     padding: 0.75rem 1rem;
     margin: 0 -1rem;

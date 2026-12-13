@@ -7,6 +7,7 @@ __pycache__/
 *.png
 !evidence/khsx-import/*.png
 !evidence/ui-polish/*.png
+!evidence/ui-carbon-r2/*.png
 known_names.json
 .venv/
 *.db

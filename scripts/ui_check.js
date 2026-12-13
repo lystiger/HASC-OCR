@@ -3,6 +3,10 @@
 const { chromium } = require("playwright");
 const [base, exe] = process.argv.slice(2);
 const SIZES = { 375: { width: 375, height: 812 }, 1440: { width: 1440, height: 900 } };
+const EXTRA_SIZES = {
+  1280: { width: 1280, height: 720, user: "minh", paths: ["/office", "/office/plans/4#line-41"] },
+  1920: { width: 1920, height: 1080, user: "minh", paths: ["/office", "/office/plans/4#line-41"] },
+};
 const PAGES = {
   minh: ["/office", "/office/sheets/1", "/office/sheets/2", "/office/sheets/3", "/office/sheets/6", "/office/upload",
          "/office/forms", "/office/plans", "/office/plans/1", "/office/plans/3", "/office/plans/4#line-41", "/ai", "/admin/accounts",
@@ -61,7 +65,17 @@ function measure(width) {
       const save = panel.querySelector("[data-save]");
       const sr = save && save.getBoundingClientRect();
       if (!sr || sr.bottom > window.innerHeight + 1 || sr.top < 0) out.push("the panel's Lưu xác nhận button is not on screen");
+      if (save && !save.disabled) out.push("Lưu xác nhận is enabled on first open");
+      if (panel.querySelector(".choice__radio:checked")) out.push("a confirmation radio is pre-selected on first open");
       const pr = panel.getBoundingClientRect();
+      const closeBtn = panel.querySelector(".line-panel__close");
+      if (!closeBtn || !visible(closeBtn)) out.push("panel × close button is missing");
+      else {
+        const cr = closeBtn.getBoundingClientRect();
+        if (cr.top < pr.top - 1 || cr.bottom > pr.top + 65 || cr.right > pr.right + 1 || cr.left < pr.right - 65) {
+          out.push(`panel × is outside top-right 64x64px (rel left=${Math.round(cr.left - pr.left)}, top=${Math.round(cr.top - pr.top)}, rightGap=${Math.round(pr.right - cr.right)})`);
+        }
+      }
       if (width <= 900 && (pr.width < width - 1 || pr.height < window.innerHeight - 1)) out.push(`the phone sheet is ${Math.round(pr.width)}x${Math.round(pr.height)}, not full screen`);
       if (!document.querySelector("tr.plan-line.is-selected")) out.push("no row is marked selected");
     }
@@ -107,11 +121,26 @@ function measure(width) {
 
   document.querySelectorAll(".badge").forEach((el) => {
     if (!visible(el)) return;
+    if (!el.querySelector("svg")) out.push(`badge "${el.textContent.trim()}" has no svg icon`);
     const s = getComputedStyle(el), fg = rgba(s.color), bg = rgba(s.backgroundColor);
     const size = px(s.fontSize);
     const cr = ratio(fg, bg);
     if (cr < 4.5) out.push(`badge "${el.textContent.trim()}" contrast ${cr.toFixed(2)}`);
     if (size < 12.5) out.push(`badge "${el.textContent.trim()}" is ${size}px`);
+  });
+
+  document.querySelectorAll(".status-text").forEach((el) => {
+    if (!visible(el)) return;
+    if (!el.querySelector("svg")) out.push(`status text "${el.textContent.trim()}" has no svg icon`);
+  });
+
+  // Warning yellow #f1c21b (rgb(241, 194, 27)) may never be used as text colour.
+  document.querySelectorAll("*").forEach((el) => {
+    if (!visible(el)) return;
+    const hasText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (!hasText) return;
+    const c = rgba(getComputedStyle(el).color);
+    if (c.r === 241 && c.g === 194 && c.b === 27) out.push(`element uses #f1c21b as text colour: "${el.textContent.trim().slice(0, 40)}"`);
   });
 
   document.querySelectorAll(".plan-table .plan-actions").forEach((el) => {
@@ -137,6 +166,22 @@ function measure(width) {
   document.querySelectorAll("td a, td a *").forEach((a) => {
     if (!visible(a) || a.matches("a.btn, a.btn *")) return;
     if (getComputedStyle(a).textDecorationLine.includes("underline")) out.push(`underlined link in a table cell: "${a.textContent.trim().slice(0, 40)}"`);
+  });
+
+  // Table rows / phone cards must never clip or overlap vertically.
+  document.querySelectorAll("tbody").forEach((tbody) => {
+    const rows = [...tbody.querySelectorAll(":scope > tr")].filter(visible);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (getComputedStyle(r).display !== "table-row" && r.scrollHeight > r.clientHeight + 2) {
+        out.push(`card row clips content (${r.scrollHeight}px > ${r.clientHeight}px): "${r.textContent.replace(/\s+/g, " ").trim().slice(0, 40)}"`);
+        break;
+      }
+      if (i > 0 && r.getBoundingClientRect().top < rows[i - 1].getBoundingClientRect().bottom - 1) {
+        out.push(`table rows overlap vertically: "${r.textContent.replace(/\s+/g, " ").trim().slice(0, 40)}"`);
+        break;
+      }
+    }
   });
 
   // A list card on a phone stays compact (Hồ sơ, Kế hoạch, Biểu mẫu đã gửi): at most 200px, and the muted "Nhận … ·
@@ -189,6 +234,21 @@ function measure(width) {
       }
       await context.close();
     }
+  }
+  for (const [size, cfg] of Object.entries(EXTRA_SIZES)) {
+    const context = await browser.newContext({ viewport: { width: cfg.width, height: cfg.height }, deviceScaleFactor: 1, locale: "en-US" });
+    const page = await context.newPage();
+    await page.goto(`${base}/login`);
+    await page.fill("#username", cfg.user); await page.fill("#password", "walkthrough");
+    await Promise.all([page.waitForNavigation(), page.click("form[action='/login'] button[type=submit]")]);
+    for (const p of cfg.paths) {
+      await page.goto(base + p); await page.mouse.move(1, 1); await page.waitForTimeout(500);
+      const { out: found, badges } = await page.evaluate(measure, cfg.width);
+      pages++;
+      console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}  (${badges} badges)`);
+      found.forEach((f) => { console.log(`       ${f}`); failures++; });
+    }
+    await context.close();
   }
   await browser.close();
   console.log(`${pages} page checks, ${failures} problems`);
