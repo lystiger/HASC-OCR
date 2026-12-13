@@ -22,10 +22,10 @@ from tests.plan_kit import standard
 from tests.test_plan_page import RULE_LINES
 
 STATIC = Path(__file__).resolve().parent.parent / "hasc" / "web" / "static"
-BADGE = re.compile(r'<span class="badge badge--([a-z]+)([^"]*)">\s*([^<]*?)\s*(?:<span class="num">(\d+)</span>\s*)?</span>')
-STATUS_TEXT = re.compile(r'<span class="status-text status-text--([a-z]+)">\s*([^<]*?)\s*</span>')
+BADGE = re.compile(r'<span class="badge badge--([a-z]+)([^"]*)">\s*(?:<svg[^>]*>.*?</svg>\s*)?([^<]*?)\s*(?:<span class="num">(\d+)</span>\s*)?</span>', re.S)
+STATUS_TEXT = re.compile(r'<span class="status-text status-text--([a-z]+)">\s*(?:<svg[^>]*>.*?</svg>\s*)?([^<]*?)\s*</span>', re.S)
 OLD = re.compile(r"badge--(ok|off|warn|owner)\b|status-badge|class=\"chip")
-TONES = ("success", "warning", "info", "danger", "neutral")
+TONES = ("success", "warning", "amber", "info", "danger", "neutral")
 
 def badges(html):
     """[(tone, extra classes, label, number or None)] for every badge in the page."""
@@ -58,16 +58,16 @@ class BadgeCss(unittest.TestCase):
         self.assertIsNone(OLD.search(css.replace("badge--warning", "")))
         self.assertNotIn(".chip", css)
 
-    def test_status_text_is_a_small_dot_with_no_background_or_border(self):
+    def test_status_text_is_a_progress_icon_with_no_background_or_border(self):
         css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
         start = css.index(".status-text {")
         block = css[start:css.index("}", start)]
-        dot = css[css.index(".status-text::before"):]
-        dot = dot[:dot.index("}")]
+        icon_block = css[css.index(".status-icon {"):]
+        icon_block = icon_block[:icon_block.index("}")]
         self.assertNotIn("background", block)
         self.assertNotIn("border", block)
-        self.assertRegex(dot, r"width: 0\.5rem")
-        self.assertIn("border-radius: 50%", dot)
+        self.assertIn("width: 16px", icon_block)
+        self.assertIn("height: 16px", icon_block)
 
     def test_badge_text_is_readable_size_and_bold(self):
         css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
@@ -85,30 +85,50 @@ class Macros(unittest.TestCase):
 
     def test_each_status_has_its_tone(self):
         want = {
-            "success": ("reviewed", "imported", "ok", "active", "online", "valid"),
+            "success": ("reviewed", "imported", "handled", "ok", "active", "online", "valid"),
             "warning": ("needs_review", "open", "resent", "needs_check", "interrupted"),
-            "info": ("received", "reading", "in_review", "importing"),
-            "danger": ("failed", "overdue", "timeout"),
-            "neutral": ("withdrawn", "handled", "skipped", "inactive", "offline", "unknown-key"),
+            "amber": ("reading", "processing", "importing"),
+            "info": ("in_review",),
+            "danger": ("failed", "unreadable", "overdue", "timeout"),
+            "neutral": ("received", "withdrawn", "skipped", "inactive", "offline", "unknown-key"),
         }
         for tone, keys in want.items():
             for key in keys:
                 self.assertRegex(str(self.m.status(key, "x")), rf'class="(badge badge|status-text status-text)--{tone}"', key)
 
+    def test_each_status_maps_to_the_right_progress_circle_icon(self):
+        want = {
+            "empty": ("received", "unknown-key"),
+            "quarter": ("reading", "processing", "importing"),
+            "half": ("needs_review", "open", "needs_check", "interrupted", "resent"),
+            "three-quarter": ("in_review",),
+            "check": ("reviewed", "valid", "imported", "handled", "ok", "active", "online"),
+            "x": ("failed", "unreadable", "overdue", "invalid_reply", "transport_error", "timeout"),
+            "dashed": ("withdrawn", "skipped", "inactive", "offline"),
+        }
+        for icon, keys in want.items():
+            for key in keys:
+                out = str(self.m.status(key, "x"))
+                self.assertIn(f'class="status-icon status-icon--{icon}"', out, (key, icon))
+                self.assertIn('width="16" height="16"', out, key)
+                self.assertIn('stroke-width="1.5"', out, key)
+
     def test_a_state_that_needs_action_is_a_badge_and_every_other_state_is_status_text(self):
-        for key in ("needs_review", "failed", "open", "needs_check", "interrupted", "timeout", "invalid_reply", "transport_error"):
+        for key in ("needs_review", "failed", "unreadable", "open", "needs_check", "interrupted", "timeout", "invalid_reply", "transport_error"):
             out = str(self.m.status(key, "x"))
             self.assertIn('class="badge ', out, key)
             self.assertNotIn("status-text", out, key)
-        normal = ("received", "reading", "in_review", "importing", "reviewed", "imported", "ok", "active", "online", "valid",
+        normal = ("received", "reading", "processing", "in_review", "importing", "reviewed", "imported", "ok", "active", "online", "valid",
                   "overdue", "resent", "withdrawn", "handled", "skipped", "inactive", "offline", "unknown-key")
         for key in normal:
             out = str(self.m.status(key, "x"))
             self.assertIn('class="status-text ', out, key)
             self.assertNotIn("badge", out, key)
 
-    def test_the_text_variant_is_a_dot_and_words_with_no_box(self):
-        self.assertEqual(str(self.m.text("success", "Đã nhập")), '<span class="status-text status-text--success">Đã nhập</span>')
+    def test_the_text_variant_is_a_progress_icon_and_words_with_no_box(self):
+        out = str(self.m.text("success", "Đã nhập"))
+        self.assertTrue(out.startswith('<span class="status-text status-text--success"><svg class="status-icon status-icon--check"'))
+        self.assertTrue(out.endswith('</svg>Đã nhập</span>'))
 
     def test_a_count_is_a_badge_in_its_tone_and_a_zero_is_left_out(self):
         self.assertIn("badge--success", str(self.m.count("ok", "ok", 3)))
@@ -158,7 +178,7 @@ class Pages(PagesCase):
     def test_sheet_list_shows_action_states_as_badges_and_the_rest_as_status_text_with_the_same_tone_as_elsewhere(self):
         html = self.adm.get("/office?status=all").text
         self.assertNoOldBadges(html)
-        for label, look in (("Đã nhận", ("text", "info")), ("Đang đọc", ("text", "info")),
+        for label, look in (("Đã nhận", ("text", "neutral")), ("Đang đọc", ("text", "amber")),
                             ("Cần kiểm tra", ("badge", "warning")), ("Đang kiểm tra", ("text", "info")),
                             ("Đã kiểm tra", ("text", "success")), ("Lỗi", ("badge", "danger")),
                             ("Quá hạn", ("text", "danger"))):
@@ -181,9 +201,9 @@ class Pages(PagesCase):
         self.assertNoOldBadges(html)
         self.assertNotIn("✓", html)
         self.assertEqual(look_of(html, "Đã kiểm tra"), ("text", "success"))
-        self.assertEqual(look_of(html, "Đã nhận"), ("text", "info"))
+        self.assertEqual(look_of(html, "Đã nhận"), ("text", "neutral"))
         self.assertEqual(look_of(html, "Hợp lệ"), ("text", "success"))
-        self.assertEqual(look_of(html, "Đang xử lý"), ("text", "info"))
+        self.assertEqual(look_of(html, "Đang xử lý"), ("text", "amber"))
 
     def test_a_failed_sheet_has_no_result_and_only_a_read_sheet_with_no_problem_is_valid(self):
         html = self.op.get("/operator").text

@@ -35,7 +35,7 @@
             {% endfor %}
           </ul>
           {% elif result == "pending" %}
-          {{ text("info", "Đang xử lý") }}
+          {{ status("processing", "Đang xử lý") }}
           {% elif result == "valid" %}
           {{ status("valid", "Hợp lệ") }}
           {% endif %}
