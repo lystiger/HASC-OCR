@@ -28,6 +28,14 @@ function measure(width) {
 
   if (doc.scrollWidth > width) out.push(`page is ${doc.scrollWidth}px wide in a ${width}px window`);
 
+  // Users read Vietnamese: no internal status keys or English state words in the text, hidden panels included.
+  const body = document.body.cloneNode(true);
+  body.querySelectorAll("script, style, code, pre, .formula, details.formula-details").forEach((e) => e.remove());
+  const words = (body.textContent + " " + [...document.querySelectorAll("[title], [placeholder], [aria-label]")]
+    .map((e) => [e.title, e.getAttribute("placeholder"), e.getAttribute("aria-label")].join(" ")).join(" "));
+  const raw = words.match(/(?<![\p{L}_])(ok|OK|done|pending|failed|error|true|false|null|None|undefined|NaN|needs_review|in_review)(?![\p{L}_])/gu);
+  if (raw) out.push(`internal or English words shown: ${[...new Set(raw)].join(", ")}`);
+
   const sidebar = document.querySelector(".office-sidebar");
   const bar = document.querySelector(".app-topbar, .site-header");
   const barBottom = bar ? bar.getBoundingClientRect().bottom : 0;

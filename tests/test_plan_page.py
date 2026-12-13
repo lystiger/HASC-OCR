@@ -821,7 +821,7 @@ class EndToEnd(PlanPageCase):
         with mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         listing = employee.get("/office/plans").text
-        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng · 1 ok · 1 bỏ qua cần xem lại 3")
+        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng · 1 khớp · 1 bỏ qua cần xem lại 3")
         detail_url = "/office/plans/1"
         page = employee.get(detail_url).text
         self.assertEqual(tiles(page)["Cần xem lại"][0], "3")

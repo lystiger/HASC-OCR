@@ -27,7 +27,7 @@
 {% macro line_state(l) %}
 {% if l.open %}{{ status("open", "Cần xem lại") }}
 {% elif l.handled %}{{ status("handled", l.handled_text) }}
-{% else %}{{ status("ok", "ok") }}{% endif %}
+{% else %}{{ status("ok", "Khớp") }}{% endif %}
 {% endmacro %}
 
 {% macro panel(l) %}
@@ -101,7 +101,7 @@
     {% elif l.open %}
     <p class="line-panel__handled muted">{{ frozen_text }}</p>
     {% elif not l.handled %}
-    <p class="line-panel__handled">{{ status("ok", "ok") }} Dòng này không cần xem lại.</p>
+    <p class="line-panel__handled">{{ status("ok", "Khớp công thức") }}<span class="muted"> · không cần xem lại</span></p>
     {% endif %}
   </div>
 
@@ -218,7 +218,7 @@
                 <button type="button" role="option" class="dd__option is-selected" aria-selected="true" data-value="all">Tất cả</button>
                 <button type="button" role="option" class="dd__option" aria-selected="false" data-value="open">Cần xem lại</button>
                 <button type="button" role="option" class="dd__option" aria-selected="false" data-value="handled">Đã xử lý</button>
-                <button type="button" role="option" class="dd__option" aria-selected="false" data-value="ok">ok</button>
+                <button type="button" role="option" class="dd__option" aria-selected="false" data-value="ok">Khớp</button>
               </div>
             </details>
           </div>

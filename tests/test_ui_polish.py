@@ -139,7 +139,7 @@ class Macros(unittest.TestCase):
     def test_the_counts_line_is_one_muted_line_with_zero_counts_omitted_and_a_badge_only_for_open_lines(self):
         flat = lambda html: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(html))).replace(" · ", "·").strip()
         full = self.m.counts(38, 28, 2, 2, 8)
-        self.assertEqual(flat(full), "38 dòng·28 ok·2 đã xử lý·2 bỏ qua cần xem lại 8")
+        self.assertEqual(flat(full), "38 dòng·28 khớp·2 đã xử lý·2 bỏ qua cần xem lại 8")
         self.assertEqual(str(full).count('class="badge '), 1)
         quiet = self.m.counts(1, 0, 0, 0, 0)
         self.assertEqual(flat(quiet), "1 dòng")
@@ -323,7 +323,7 @@ class PlanBadges(plan_page.PlanPageCase):
         self.assertIn("Giờ kế hoạch", html)
         detail = self.clients["admin"].get(f"/office/plans/{file_id}").text
         self.assertRegex(detail, r'<span class="file-state file-state--success">.*?Đã nhập</span>')  # the header: icon and bold words
-        self.assertEqual(look_of(detail, "ok"), ("text", "success"))
+        self.assertEqual(look_of(detail, "Khớp"), ("text", "success"))
         self.assertEqual(counts_of(detail)["cần xem lại"][0], "warning")  # the one count badge, beside the muted counts line
         self.assertIn('<span class="counts__line">', detail)
         self.assertEqual(self.clients["admin"].get(f"/office/plans/{failed}").status_code, 200)

@@ -71,11 +71,11 @@
 {% if n %}{% set tone = TONES.get(key, "neutral") %}{% set icon_name = ICONS.get(key, TONE_ICONS.get(tone, "empty")) %}<span class="badge badge--{{ tone }}">{{ status_icon(icon_name) }}{{ label }} <span class="num">{{ n }}</span></span>{% endif %}
 {%- endmacro %}
 
-{# "38 dòng · 28 ok · 2 đã xử lý · 2 bỏ qua" as one muted line (zero counts left out), then the "cần xem lại N" badge when N > 0. #}
+{# "38 dòng · 28 khớp · 2 đã xử lý · 2 bỏ qua" as one muted line (zero counts left out), then the "cần xem lại N" badge when N > 0. #}
 {% macro counts(total, ok, handled, skipped, open) -%}
 <span class="counts">
   <span class="counts__line"><span class="counts__n">{{ total }}</span> dòng
-    {%- if ok %} · <span class="counts__n">{{ ok }}</span> ok{% endif %}
+    {%- if ok %} · <span class="counts__n">{{ ok }}</span> khớp{% endif %}
     {%- if handled %} · <span class="counts__n">{{ handled }}</span> đã xử lý{% endif %}
     {%- if skipped %} · <span class="counts__n">{{ skipped }}</span> bỏ qua{% endif %}</span>
   {{ count("open", "cần xem lại", open) }}
