@@ -102,7 +102,7 @@ def _line_view(row, file_withdrawn):
     if row["last_action"] == "keep":
         view["handled_text"] = "Đã giữ"
     elif row["last_action"] == "correct":
-        view["handled_text"] = f"Đã sửa: {plan_import.kg_text(row['last_value'])}"
+        view["handled_text"] = f"Đã sửa: {plan_import.kg_text(row['last_value'])} kg"
     return view
 
 

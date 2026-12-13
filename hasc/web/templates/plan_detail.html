@@ -12,7 +12,15 @@
 {# One line's panel. Without a script it shows under the table for the line named in the URL (:target); with ui.js it is the
    side panel (a full-screen sheet on a phone). Its ids match the old "#line-ID" redirects. #}
 {% macro kl_source(l) %}
-{% if l.kl_formula %}<small class="muted plan-formula">công thức trong tệp: <code class="num">{{ l.kl_formula }}</code></small>
+{% if l.kl_formula %}
+  {% if l.kl_formula|length > 42 or '\n' in l.kl_formula %}
+  <details class="formula-details">
+    <summary>Chi tiết công thức</summary>
+    <div class="plan-formula"><code class="num">{{ l.kl_formula }}</code></div>
+  </details>
+  {% else %}
+  <small class="muted plan-formula">công thức trong tệp: <code class="num">{{ l.kl_formula }}</code></small>
+  {% endif %}
 {% elif l.kl_text %}<small class="muted plan-formula">gõ tay</small>{% endif %}
 {% endmacro %}
 
@@ -68,11 +76,10 @@
     {% if l.editable %}
     <div class="confirm" aria-labelledby="confirm-title-{{ l.id }}">
       <h3 class="line-panel__h" id="confirm-title-{{ l.id }}">Xác nhận khối lượng/cuộn</h3>
-      {% set first = "keep" if l.can_keep else ("calc" if l.formula_text else "custom") %}
       {% if l.can_keep %}
       <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/keep" class="choice-form" data-choice="keep" data-loading="Đang lưu...">
         <input type="hidden" name="version" value="{{ l.version }}" />
-        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="keep" class="choice__radio" {% if first == "keep" %}checked{% endif %} /><span class="choice__text">Giữ giá trị trong tệp — <strong class="num">{{ l.kl_shown }} kg</strong></span></label>
+        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="keep" class="choice__radio" /><span class="choice__text">Giữ giá trị trong tệp — <strong class="num">{{ l.kl_shown }} kg</strong></span></label>
         <button type="submit" class="btn btn--small btn--secondary choice__submit">Giữ số in</button>
       </form>
       {% endif %}
@@ -80,13 +87,13 @@
       <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/correct" class="choice-form" data-choice="calc" data-loading="Đang lưu...">
         <input type="hidden" name="version" value="{{ l.version }}" />
         <input type="hidden" name="value" value="{{ l.formula_text }}" />
-        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="calc" class="choice__radio" {% if first == "calc" %}checked{% endif %} /><span class="choice__text">Sử dụng giá trị tính toán — <span class="num">{{ l.formula_text }} kg</span></span></label>
+        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="calc" class="choice__radio" /><span class="choice__text">Sử dụng giá trị tính toán — <span class="num">{{ l.formula_text }} kg</span></span></label>
         <button type="submit" class="btn btn--small btn--secondary choice__submit">Dùng số tính</button>
       </form>
       {% endif %}
       <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/correct" class="choice-form plan-correct" data-choice="custom" data-loading="Đang lưu...">
         <input type="hidden" name="version" value="{{ l.version }}" />
-        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="custom" class="choice__radio" {% if first == "custom" %}checked{% endif %} /><span class="choice__text">Nhập giá trị khác</span></label>
+        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="custom" class="choice__radio" /><span class="choice__text">Nhập giá trị khác</span></label>
         <input type="text" inputmode="decimal" name="value" autocomplete="off" required placeholder="Khối lượng/cuộn (kg)" aria-label="KL/cuộn đúng (kg) của dòng {{ l.row }}, trang tính {{ l.sheet }}" />
         <button type="submit" class="btn btn--small btn--secondary choice__submit">Lưu số sửa</button>
       </form>
@@ -101,7 +108,7 @@
   {% if l.editable %}
   <footer class="line-panel__foot" hidden>
     <button type="button" class="btn btn--secondary" data-close>Hủy</button>
-    <button type="button" class="btn" data-save>Lưu xác nhận</button>
+    <button type="button" class="btn" data-save disabled>Lưu xác nhận</button>
   </footer>
   {% endif %}
 </section>

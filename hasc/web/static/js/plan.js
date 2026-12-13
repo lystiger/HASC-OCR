@@ -143,6 +143,20 @@
   tabs.forEach(function (tab) { tab.addEventListener("click", function () { showTab(tab.getAttribute("data-tab")); }); });
 
   // --- the line panel
+  function syncSave(panel) {
+    var save = panel.querySelector("[data-save]");
+    if (!save) return;
+    var chosen = panel.querySelector(".choice__radio:checked");
+    if (!chosen) { save.disabled = true; return; }
+    if (chosen.value === "custom") {
+      var typed = panel.querySelector('[data-choice="custom"] input[type="text"]');
+      var raw = typed ? typed.value.trim() : "";
+      save.disabled = !/^\d+([.,]\d+)?$/.test(raw);
+      return;
+    }
+    save.disabled = false;
+  }
+
   function showPane(panel, name) {
     [].forEach.call(panel.querySelectorAll(".line-panel__tabs [data-pane]"), function (tab) {
       var on = tab.getAttribute("data-pane") === name;
@@ -184,6 +198,7 @@
       if (row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
     }
     showPane(panel, "info");
+    syncSave(panel);
     panel.classList.add("is-open");
     root.classList.add("has-panel");
     document.documentElement.classList.add("panel-open");
@@ -234,14 +249,19 @@
       var radio = event.target;
       if (!radio.classList || !radio.classList.contains("choice__radio")) return;
       [].forEach.call(panel.querySelectorAll(".choice__radio"), function (other) { other.checked = other === radio; });
+      syncSave(panel);
     });
     var typed = panel.querySelector('[data-choice="custom"] input[type="text"]');
     if (typed) {
-      typed.addEventListener("focus", function () {
+      var selectCustom = function () {
         var radio = panel.querySelector('[data-choice="custom"] .choice__radio');
         if (radio && !radio.checked) { radio.checked = true; radio.dispatchEvent(new Event("change", { bubbles: true })); }
-      });
+        else { syncSave(panel); }
+      };
+      typed.addEventListener("focus", selectCustom);
+      typed.addEventListener("input", selectCustom);
     }
+    syncSave(panel);
   });
 
   // Capture phase: ui.js closes an open menu on the same key afterwards, and Escape then belongs to the menu, not the panel.

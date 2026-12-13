@@ -3460,16 +3460,12 @@ html.js .line-panel.is-open {
   font-weight: 600;
 }
 
-.line-panel__close {
-  margin-left: auto;
-}
-
 .icon-btn {
   display: inline-grid;
   place-items: center;
+  flex: none;
   width: 2.5rem;
   height: 2.5rem;
-  margin: -0.5rem -0.5rem 0 0;
   border-radius: var(--radius-md);
   color: var(--color-text);
   text-decoration: none;
@@ -3477,6 +3473,10 @@ html.js .line-panel.is-open {
 
 .icon-btn:hover {
   background: var(--color-layer);
+}
+
+.line-panel__close {
+  margin: -0.5rem -0.5rem 0 auto;
 }
 
 .line-panel__sub {
@@ -3544,6 +3544,44 @@ html.js .line-panel.is-open {
   max-width: none;
 }
 
+.formula-details {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-layer);
+  padding: var(--space-3) var(--space-4);
+}
+
+.formula-details > summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-action);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.formula-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.formula-details > summary::before {
+  content: "▸";
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.formula-details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.formula-details .plan-formula {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
 .confirm {
   margin-top: 1rem;
   padding-top: 1rem;
@@ -3609,6 +3647,12 @@ html.js .choice__submit {
 
 /* Between a phone and a wide screen the panel floats over the right edge instead of narrowing the table. */
 @media (min-width: 1200px) {
+  html.js .plan-workspace.has-panel {
+    grid-template-columns: minmax(0, 1fr) 24rem;
+  }
+}
+
+@media (min-width: 1400px) {
   html.js .plan-workspace.has-panel {
     grid-template-columns: minmax(0, 1fr) 26rem;
   }

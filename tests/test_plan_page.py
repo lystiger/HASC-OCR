@@ -776,6 +776,40 @@ class Carbon(PlanPageCase):
         self.assertIn(f'id="line-{line["id"]}"', page)  # the id the redirect's #line-ID names, for the script and for :target
         self.assertIn(f'href="#line-{line["id"]}"', page)  # a row opens its panel with no script too
 
+    def test_no_radio_is_preselected_save_starts_disabled_and_corrected_kg_shows_unit(self):
+        file_id = self.imported(standard(customer="OPEN", numbers=OFF), standard(customer="FIXED", numbers=OFF))
+        by = {l["customer"]: l for l in self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ?", (file_id,))}
+        self.correct("employee", file_id, by["FIXED"], "48,8")
+        page = self.page(file_id)
+        radios = re.findall(r'<input type="radio"[^>]*>', page)
+        self.assertGreaterEqual(len(radios), 6)
+        self.assertTrue(all("checked" not in r for r in radios), radios)
+        saves = re.findall(r'<button[^>]*data-save[^>]*>', page)
+        self.assertEqual(len(saves), 2)
+        self.assertTrue(all("disabled" in b for b in saves), saves)
+        # "Đã sửa: 48,8 kg" in both table and panel, plus handled note above confirm
+        table_html = page[page.index('<table class="plan-lines">'):page.index('</table>')]
+        self.assertIn("Đã sửa: 48,8 kg", table_html)
+        fixed_panel = panels(page)[str(by["FIXED"]["id"])]
+        self.assertIn("Đã sửa: 48,8 kg", fixed_panel)
+        self.assertLess(fixed_panel.index("line-panel__handled"), fixed_panel.index('class="confirm"'))
+
+    def test_long_formula_is_collapsed_in_formula_tab_and_never_in_table(self):
+        long_formula = "=SUM(G-1)*H*0.92*J*0.000001+SUM(" + "+".join(f"0*A{n}" for n in range(1, 20)) + ")"
+        row_values = numbers(kl=60.0)
+        row_values = row_values[:6] + (Formula(long_formula, 60.0), row_values[7])
+        file_id = self.imported(standard(customer="LONGF", numbers=row_values))
+        page = self.page(file_id)
+        table_html = page[page.index('<table class="plan-lines">'):page.index('</table>')]
+        self.assertNotIn(long_formula, table_html)
+        self.assertNotIn("Chi tiết công thức", table_html)
+        panel_html = panels(page)[str(self.line(file_id)["id"])]
+        formula_pane = panel_html[panel_html.index('data-pane-body="formula"'):]
+        self.assertIn('<details class="formula-details">', formula_pane)
+        self.assertNotIn('<details class="formula-details" open', formula_pane)
+        self.assertIn("<summary>Chi tiết công thức</summary>", formula_pane)
+        self.assertIn(long_formula, formula_pane)
+
 
 class EndToEnd(PlanPageCase):
     def test_slice_3_an_office_account_uploads_the_worker_imports_and_the_page_clears_what_needs_a_look(self):
