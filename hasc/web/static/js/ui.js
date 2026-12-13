@@ -363,6 +363,20 @@
         submitBtn.disabled = submitting || !picked || !!err;
       }
       group.hascFileError = err;
+      // Auto uploader (Carbon default): a valid pick is sent at once, once; the item shows it is sending.
+      if (picked && !err && form && uploader && uploader.hasAttribute("data-auto-submit") && form.dataset.submitting !== "1") {
+        var item = list && list.querySelector(".cds-file-item");
+        if (item) {
+          item.classList.add("cds-file-item--loading");
+          var sending = document.createElement("div");
+          sending.className = "cds-file-item__note";
+          sending.textContent = "Đang tải lên...";
+          item.appendChild(sending);
+          var x = item.querySelector(".cds-file-item__remove");
+          if (x) x.disabled = true;
+        }
+        if (typeof form.requestSubmit === "function") form.requestSubmit(); else form.submit();
+      }
     }
 
     inputs.forEach(function (input) {

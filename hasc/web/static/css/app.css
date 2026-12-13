@@ -4519,3 +4519,10 @@ html.js .choice__submit {
     display: none;
   }
 }
+
+/* Auto uploader: the picked file's item says it is being sent. */
+.cds-file-item__note {
+  padding: 0 var(--space-4) var(--space-2);
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}

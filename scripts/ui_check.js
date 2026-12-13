@@ -321,7 +321,8 @@ function measure(width) {
     await context.close();
   }
 
-  // Interactive KHSX uploader check: disabled on load, rejects non-.xlsx, enables on valid .xlsx, prevents duplicate submit.
+  // Interactive KHSX uploader check (auto upload, Lystiger 2026-12-13): no Tải lên button; a wrong file shows an inline
+  // error and sends nothing; × removes it; a valid .xlsx is sent at once, exactly once, while its item says it is sending.
   {
     const context = await browser.newContext({ viewport: SIZES[1440], deviceScaleFactor: 1, locale: "en-US" });
     const page = await context.newPage();
@@ -331,65 +332,32 @@ function measure(width) {
     await page.goto(`${base}/office/plans`);
     await page.waitForTimeout(300);
     const upProblems = [];
-    const submitSel = "form.plan-upload button[type=submit]";
     const inputSel = "#plan-file";
-    if (!(await page.isDisabled(submitSel))) upProblems.push("KHSX 'Tải lên' is NOT disabled on initial load");
+    let postCount = 0;
+    await page.route("**/office/plans/upload", async (route) => {
+      postCount++;
+      await new Promise((r) => setTimeout(r, 400));
+      await route.fulfill({ status: 303, headers: { Location: "/office/plans?uploaded=1" } });
+    });
+    if (await page.locator("form.plan-upload button[type=submit]:visible").count()) upProblems.push("KHSX uploader shows a submit button");
 
-    // Wrong file type stays disabled and shows inline error.
     await page.setInputFiles(inputSel, { name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from("not xlsx") });
-    await page.waitForTimeout(100);
-    if (!(await page.isDisabled(submitSel))) upProblems.push("KHSX 'Tải lên' enabled for invalid .txt file");
-    const errVisible = await page.isVisible(".cds-file-item__error");
-    if (!errVisible) upProblems.push("KHSX invalid file did not show inline .cds-file-item__error");
-
-    // Remove × clears file and returns focus.
+    await page.waitForTimeout(150);
+    if (!(await page.isVisible(".cds-file-item__error"))) upProblems.push("KHSX invalid file did not show inline .cds-file-item__error");
+    if (postCount) upProblems.push("KHSX invalid file was sent");
     await page.click(".cds-file-item__remove");
     await page.waitForTimeout(100);
     if (await page.locator(".cds-file-item").count() !== 0) upProblems.push("clicking × did not remove file item");
 
-    // Valid .xlsx enables submit.
-    await page.setInputFiles(inputSel, {
+    // A valid file goes once: ui.js marks the form as submitting, so a second pick or click is refused.
+    await Promise.all([page.waitForNavigation(), page.setInputFiles(inputSel, {
       name: "KHSX_test_fixture.xlsx",
       mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       buffer: Buffer.from("PK\x03\x04fake-xlsx-content"),
-    });
-    await page.waitForTimeout(100);
-    if (await page.isDisabled(submitSel)) upProblems.push("KHSX 'Tải lên' stayed disabled after valid .xlsx selected");
-
-    // Second click while submitting must not send a second POST request.
-    let postCount = 0;
-    await page.route("**/office/plans/upload", async (route) => {
-      postCount++;
-      await new Promise((r) => setTimeout(r, 250));
-      await route.fulfill({ status: 303, headers: { Location: "/office/plans?uploaded=1" } });
-    });
-    let submitObs = null;
-    await page.exposeFunction("__recordSubmitObs", (obs) => { submitObs = obs; });
-    await page.evaluate(() => {
-      let recorded = false;
-      const form = document.querySelector("form.plan-upload");
-      form.addEventListener("submit", () => {
-        if (recorded) return;
-        recorded = true;
-        const b = form.querySelector("[data-uploader-submit]");
-        const dup = new Event("submit", { cancelable: true, bubbles: true });
-        form.dispatchEvent(dup);
-        const obs = {
-          disabled: b.disabled,
-          loading: b.classList.contains("is-loading"),
-          busy: b.getAttribute("aria-busy") === "true",
-          secondBlocked: dup.defaultPrevented,
-        };
-        b.click();
-        window.__recordSubmitObs(obs);
-      });
-    });
-    await Promise.all([page.waitForNavigation(), page.click(submitSel)]);
+    })]);
     await page.waitForTimeout(200);
-    if (!submitObs || !submitObs.disabled) upProblems.push("KHSX 'Tải lên' was not disabled while submitting");
-    if (!submitObs || !submitObs.loading) upProblems.push("KHSX 'Tải lên' did not show inline .is-loading state while submitting");
-    if (!submitObs || !submitObs.secondBlocked) upProblems.push("second submit while in flight was not prevented");
-    if (postCount !== 1) upProblems.push(`duplicate submit sent ${postCount} POST requests (expected 1)`);
+    if (postCount !== 1) upProblems.push(`a valid file sent ${postCount} POST requests (expected 1)`);
+    if (!page.url().includes("uploaded=1")) upProblems.push(`no redirect after upload (${page.url()})`);
 
     pages++;
     console.log(`${upProblems.length ? "FAIL" : "ok  "} 1440 /office/plans [uploader interaction: ${postCount} POST]`);

@@ -74,6 +74,20 @@ class TestCarbonButtonMacros(unittest.TestCase):
         self.assertIn("data-uploader-list", html)
         self.assertRegex(html, r'class="btn btn--primary btn--md cds-uploader__submit" disabled data-uploader-submit>Tải lên</button>')
 
+    def test_auto_uploader_has_no_waiting_button_and_keeps_a_no_script_one(self):
+        # Lystiger 2026-12-13: the KHSX file is sent when picked; no grey "Tải lên" waits under the drop zone.
+        html = str(self.m.file_uploader(
+            id="plan-file", name="file", heading="Tệp KHSX", description="Một tệp .xlsx, tối đa 20 MB",
+            accept=".xlsx", submit_label="Tải lên", max_mb=20, extensions=".xlsx", dropzone=True, auto_submit=True,
+        ))
+        self.assertIn("data-auto-submit", html)
+        self.assertNotIn("data-uploader-submit", html)
+        self.assertNotIn("btn--tertiary", html)  # one picker: the drop zone's link, not a second button
+        self.assertIn("data-uploader-trigger", html)
+        outside = html.split("<noscript>")[0] + html.split("</noscript>")[-1]
+        self.assertNotIn('type="submit"', outside)
+        self.assertIn('type="submit"', html.split("<noscript>")[1])
+
 
 class TestCarbonTokensCss(unittest.TestCase):
     def test_chip_recipe_removed_and_carbon_white_tokens_present(self):

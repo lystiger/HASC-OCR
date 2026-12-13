@@ -129,12 +129,7 @@
 {% block content %}
 <div class="plan-page {% if file.status == 'withdrawn' %}plan--withdrawn{% endif %}">
   <div class="plan-head">
-    <nav class="breadcrumb" aria-label="Đường dẫn">
-      <a href="/" class="breadcrumb__home" aria-label="Trang chủ">{{ icon("home", 18) }}</a>
-      <a href="/office/plans">Kế hoạch</a>
-      <span class="breadcrumb__sep">{{ icon("chevron-right", 14) }}</span>
-      <span class="breadcrumb__here" title="{{ file.display_name }}" aria-current="page">{{ file.display_name|replace(".xlsx", "") }}</span>
-    </nav>
+    <a href="/office/plans" class="back-link">&larr; Quay lại danh sách kế hoạch</a>
 
     {% if done %}
     <div class="alert alert--success" role="status" data-toast="success" data-toast-only>{{ "Đã giữ số in." if done == "keep" else "Đã lưu số đã sửa." }}</div>

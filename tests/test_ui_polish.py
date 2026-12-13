@@ -321,6 +321,7 @@ class PlanBadges(plan_page.PlanPageCase):
         self.assertIn("Giờ kế hoạch", html)
         self.assertIn(">Dòng</th>", html)
         detail = self.clients["admin"].get(f"/office/plans/{file_id}").text
+        self.assertIn('<a href="/office/plans" class="back-link">&larr; Quay lại danh sách kế hoạch</a>', detail)  # same back link as Hồ sơ
         self.assertRegex(detail, r'<span class="file-state file-state--success">.*?Đã nhập</span>')  # the header: icon and bold words
         self.assertEqual(look_of(detail, "Khớp"), ("text", "success"))
         self.assertEqual(counts_of(detail)["cần xem lại"][0], "warning")  # the one count badge, beside the muted counts line
