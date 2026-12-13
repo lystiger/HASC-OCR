@@ -5,7 +5,7 @@ const [base, exe] = process.argv.slice(2);
 const SIZES = { 375: { width: 375, height: 812 }, 1440: { width: 1440, height: 900 } };
 const PAGES = {
   minh: ["/office", "/office/sheets/1", "/office/sheets/2", "/office/sheets/3", "/office/sheets/6", "/office/upload",
-         "/office/forms", "/office/plans", "/office/plans/1", "/office/plans/3", "/ai", "/admin/accounts",
+         "/office/forms", "/office/plans", "/office/plans/1", "/office/plans/3", "/office/plans/4#line-41", "/ai", "/admin/accounts",
          "/admin/accounts/history", "/account", "/change-password"],
   an: ["/operator"],
   "": ["/login", "/forgot-password"],
@@ -25,9 +25,46 @@ function measure(width) {
   if (doc.scrollWidth > width) out.push(`page is ${doc.scrollWidth}px wide in a ${width}px window`);
 
   const sidebar = document.querySelector(".office-sidebar");
+  const bar = document.querySelector(".app-topbar, .site-header");
+  const barBottom = bar ? bar.getBoundingClientRect().bottom : 0;
   if (sidebar && width >= 901) {
-    const h = sidebar.getBoundingClientRect().height, page = Math.max(doc.scrollHeight, document.body.scrollHeight);
-    if (h < page - 1) out.push(`sidebar is ${Math.round(h)}px tall, page ${page}px`);
+    const r = sidebar.getBoundingClientRect();
+    if (Math.abs(r.top - barBottom) > 1 || Math.abs(r.bottom - window.innerHeight) > 1) out.push(`sidebar spans ${Math.round(r.top)}-${Math.round(r.bottom)}px, window is ${barBottom}-${window.innerHeight}px`);
+  }
+
+  // Nothing but the bar itself may draw text over the top bar (the page starts under it, a fixed sheet may cover it).
+  if (bar && !document.querySelector(".line-panel.is-open") ) { // an open phone sheet covers the page and the bar
+    const rect = bar.getBoundingClientRect();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode());) {
+      const el = node.parentElement;
+      if (!node.textContent.trim() || el.closest(".app-topbar, .site-header, .toast-region, .line-panel, script, style, [hidden]")) continue;
+      const range = document.createRange(); range.selectNodeContents(node);
+      const r = range.getBoundingClientRect();
+      if (r.width && r.height && visible(el) && r.top < rect.bottom - 1 && r.bottom > rect.top + 1) { out.push(`text "${node.textContent.trim().slice(0, 30)}" is under the top bar`); break; }
+    }
+  }
+
+  // Radios and checkboxes are the site's own drawings, never the browser's.
+  document.querySelectorAll('input[type="radio"], input[type="checkbox"]').forEach((el) => {
+    if (el.matches(".menu-toggle")) return;
+    const s = getComputedStyle(el);
+    if (s.appearance !== "none" && s.display !== "none") out.push(`${el.type} ${el.name || el.id} has appearance ${s.appearance}`);
+  });
+
+  // The #line-ID of a redirect opens that line's panel, with its buttons on screen.
+  const hashMatch = /^#line-(\d+)$/.exec(location.hash);
+  if (hashMatch) {
+    const panel = document.getElementById("line-" + hashMatch[1]);
+    if (!panel || !panel.classList.contains("is-open") || !visible(panel)) out.push(`#${panel ? panel.id : "line-" + hashMatch[1]} did not open its panel`);
+    else {
+      const save = panel.querySelector("[data-save]");
+      const sr = save && save.getBoundingClientRect();
+      if (!sr || sr.bottom > window.innerHeight + 1 || sr.top < 0) out.push("the panel's Lưu xác nhận button is not on screen");
+      const pr = panel.getBoundingClientRect();
+      if (width <= 900 && (pr.width < width - 1 || pr.height < window.innerHeight - 1)) out.push(`the phone sheet is ${Math.round(pr.width)}x${Math.round(pr.height)}, not full screen`);
+      if (!document.querySelector("tr.plan-line.is-selected")) out.push("no row is marked selected");
+    }
   }
 
   document.querySelectorAll('input[type="file"]').forEach((el) => {

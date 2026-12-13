@@ -69,12 +69,30 @@ def _get_file(conn, file_id):
     return _file_view(row)
 
 
+def _signed(value, unit):
+    """+11,2 or -3: the sign always shown, none for zero."""
+    text = plan_import.kg_text(abs(value))
+    return f"{text}{unit}" if value == 0 else f"{'+' if value > 0 else '-'}{text}{unit}"
+
+
+def _difference(printed, calculated):
+    """(kg text, percent text) of the printed KL/cuộn against the calculated one, or (None, None) when either is
+    missing. Both use the calculated value as shown (one decimal) and the percent is of the printed value."""
+    if printed is None or calculated is None or printed <= 0:
+        return None, None
+    kg = round(printed - calculated, 2)
+    return _signed(kg, " kg"), (_signed(round(kg / printed * 100, 2), "%") if kg else None)
+
+
 def _line_view(row, file_withdrawn):
     view = dict(row)
     values = {name: row[name] for name in plan_import.NUMBERS}
     formula = plan_import.formula_value(plan_import.Line(row["sheet"], row["row"], row["layout"], row["machine"],
                                                          values=values))
     view["formula_text"] = None if formula is None else plan_import.one_decimal(formula)
+    view["formula_kg"] = None if formula is None else round(formula, 1)
+    view["diff_kg"], view["diff_pct"] = _difference(row["kl"], view["formula_kg"])
+    view["diff_off"] = view["diff_kg"] is not None and row["kl"] != view["formula_kg"]
     view["kl_shown"] = plan_import.kg_text(row["kl"])
     view["target_text"] = plan_import.kg_text(row["target"])
     view["can_keep"] = row["check_rule"] in plan_targets.KEEP_RULES
@@ -86,6 +104,27 @@ def _line_view(row, file_withdrawn):
     elif row["last_action"] == "correct":
         view["handled_text"] = f"Đã sửa: {plan_import.kg_text(row['last_value'])}"
     return view
+
+
+def _kg_total(values):
+    """1234.5 as 1.234,5; whole numbers without a decimal. None when there is nothing to add."""
+    if not values:
+        return None
+    total = round(sum(values), 1)
+    text = f"{total:,.1f}".replace(",", "\x00").replace(".", ",").replace("\x00", ".")
+    return text[:-2] if text.endswith(",0") else text
+
+
+def summary(file, lines):
+    """The tiles above the table, from the lines the page already has. A KL total is the sum over the lines that have
+    the value; with none it is None (shown as a dash), and `*_of` names the lines it covers when that is not all."""
+    printed = [l["kl"] for l in lines if l["kl"] is not None]
+    calculated = [l["formula_kg"] for l in lines if l["formula_kg"] is not None]
+    return {
+        "total": len(lines), "open": file["open"], "confirmed": file["handled"],
+        "kl_file": _kg_total(printed), "kl_file_of": len(printed) if len(printed) != len(lines) else None,
+        "kl_calc": _kg_total(calculated), "kl_calc_of": len(calculated) if len(calculated) != len(lines) else None,
+    }
 
 
 def _lines(conn, file_id, file_withdrawn):
@@ -112,9 +151,10 @@ def render_list(request, user, conn, status_code=200, error=None, duplicate_id=N
 def render_detail(request, user, conn, file_id, status_code=200, error=None, done=None):
     file = _get_file(conn, file_id)
     lines = _lines(conn, file_id, file["status"] == "withdrawn")
-    return _render(request, user, "plan_detail.html", status_code, file=file, lines=lines,
-                   open_lines=[l for l in lines if l["open"]], handled_lines=[l for l in lines if l["handled"]],
-                   error=error, done=done)
+    shown = sorted(lines, key=lambda l: not l["open"])  # lines that need a look first, each group in file order
+    tiles = summary(file, lines) if "lines_total" in file else None
+    return _render(request, user, "plan_detail.html", status_code, file=file, lines=shown, tiles=tiles,
+                   frozen_text=plan_targets.FROZEN, error=error, done=done)
 
 
 def _display_name(filename):

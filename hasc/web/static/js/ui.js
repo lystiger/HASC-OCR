@@ -378,6 +378,20 @@
     if (box) box.scrollIntoView({ block: "start" });
   });
 
+  // A menu (row menu, filter, account menu) closes on a click outside it and on Escape, so only one is open at a time.
+  var MENUS = "details.row-menu[open], details.dd[open], details.user-menu[open]";
+  document.addEventListener("click", function (event) {
+    document.querySelectorAll(MENUS).forEach(function (menu) { if (!menu.contains(event.target)) menu.open = false; });
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    document.querySelectorAll(MENUS).forEach(function (menu) {
+      menu.open = false;
+      var summary = menu.querySelector("summary");
+      if (summary) summary.focus();
+    });
+  });
+
   // Desktop sidebar: collapse and expand, remembered across pages (the head of base.html applies it early).
   var sidebarToggles = document.querySelectorAll("[data-sidebar-toggle]");
   for (var i = 0; i < sidebarToggles.length; i++) {

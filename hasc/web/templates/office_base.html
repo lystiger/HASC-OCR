@@ -5,7 +5,7 @@
 {% block body %}
 {# Line icons for the sidebar, so the collapsed rail still shows each item. #}
 {% macro icon(name) -%}
-<svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+<svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 {%- if name == 'panel' %}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>
 {%- elif name == 'folder' %}<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
 {%- elif name == 'upload' %}<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>
@@ -14,6 +14,8 @@
 {%- elif name == 'cpu' %}<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M19 9h3M19 15h3M2 9h3M2 15h3"/>
 {%- elif name == 'users' %}<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
 {%- elif name == 'user' %}<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+{%- elif name == 'menu' %}<path d="M3 6h18M3 12h18M3 18h18"/>
+{%- elif name == 'chevron' %}<path d="M6 9l6 6 6-6"/>
 {%- elif name == 'logout' %}<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>
 {%- endif %}</svg>
 {%- endmacro %}
@@ -23,16 +25,16 @@
   <!-- Phones fold the sidebar away; the checkbox opens it with no script (P124). -->
   <input type="checkbox" id="menu-toggle" class="menu-toggle" aria-label="Mở thực đơn" />
 
+  <header class="app-topbar">
+    <label for="menu-toggle" class="menu-toggle-btn" aria-label="Thực đơn">{{ icon('menu') }}<span>Menu</span></label>
+    <a class="brand" href="/" aria-label="Trang chủ">
+      <img src="/static/img/logo.webp" alt="HASC" width="240" height="119" />
+    </a>
+    <span class="user-name">{{ user.username }}</span>
+  </header>
+
   <aside class="office-sidebar" aria-label="Thực đơn thanh bên">
    <div class="sidebar-sticky">
-    <div class="sidebar-head">
-      <!-- Desktop only: fold the sidebar to an icon rail; ui.js unhides the button and remembers the choice. -->
-      <button type="button" class="sidebar-collapse" data-sidebar-toggle hidden aria-label="Thu gọn hoặc mở thanh bên" title="Thu gọn / mở thanh bên">{{ icon('panel') }}</button>
-      <a class="sidebar-brand" href="/" aria-label="HASC VN – Trang chủ">
-        <img src="/static/img/logo.webp" alt="HASC VN" width="240" height="119" />
-      </a>
-    </div>
-
     <nav class="office-nav" aria-label="Thực đơn chức năng">
       <p class="office-nav__group">Công việc</p>
       <a href="/office" class="office-nav__item {% block nav_office_active %}{% endblock %}" title="Hồ sơ">{{ icon('folder') }}<span class="nav-label">Hồ sơ</span></a>
@@ -51,22 +53,28 @@
     </nav>
 
     <div class="sidebar-foot">
-      <span class="sidebar-user">{{ user.username }}</span>
-      <a href="/logout" class="btn-logout" title="Đăng xuất">{{ icon('logout') }}<span class="nav-label">Đăng xuất</span></a>
-      {% if user.role == 'admin' and app_version %}
-      <p class="office-version">Phiên bản {{ app_version }}</p>
-      {% endif %}
+      <!-- Desktop only: fold the sidebar to an icon rail; ui.js unhides the button and remembers the choice. -->
+      <button type="button" class="sidebar-collapse" data-sidebar-toggle hidden aria-label="Thu gọn hoặc mở thanh bên" title="Thu gọn / mở thanh bên">{{ icon('panel') }}<span class="nav-label">Thu gọn</span></button>
+      <details class="user-menu">
+        <summary title="{{ user.username }}">
+          <span class="avatar" aria-hidden="true">{{ user.username[:1]|upper }}</span>
+          <span class="user-menu__name nav-label">{{ user.username }}</span>
+          <span class="user-menu__chevron nav-label">{{ icon('chevron') }}</span>
+        </summary>
+        <div class="user-menu__panel">
+          <a href="/account">{{ icon('user') }}<span>Tài khoản của tôi</span></a>
+          <a href="/logout" class="btn-logout" title="Đăng xuất">{{ icon('logout') }}<span>Đăng xuất</span></a>
+          {% if user.role == 'admin' and app_version %}
+          <p class="office-version">Phiên bản {{ app_version }}</p>
+          {% endif %}
+        </div>
+      </details>
     </div>
    </div>
   </aside>
   <label for="menu-toggle" class="sidebar-scrim" aria-hidden="true"></label>
 
   <div class="app-main">
-    <header class="app-topbar">
-      <label for="menu-toggle" class="menu-toggle-btn" aria-label="Thực đơn">☰ Menu</label>
-      <span class="user-name">{{ user.username }}</span>
-    </header>
-
     <main class="office-content" id="main" tabindex="-1">
       {% if user.role == 'admin' %}{% set upd = update_status() %}{% if upd %}
       {% if upd.available %}

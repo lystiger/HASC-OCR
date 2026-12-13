@@ -132,7 +132,7 @@ class PagesCase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.addCleanup(gc.collect)
         db = Path(tmp.name) / "t.db"
-        app = create_app(db_path=db, photos_dir=Path(tmp.name) / "p")
+        app = self.app = create_app(db_path=db, photos_dir=Path(tmp.name) / "p")
         conn = get_connection(db)
         self.addCleanup(conn.close)
         pw = hash_password("pass")
@@ -212,7 +212,7 @@ class Pages(PagesCase):
 
     def test_every_row_menu_is_the_same_dots_button_named_thao_tac(self):
         templates = STATIC.parent / "templates"
-        for name in ("admin_accounts_table", "plans", "plan_detail"):
+        for name in ("admin_accounts_table", "plans"):  # the plan page has its own pair: a ghost "⋯" and the primary "Tác vụ"
             source = (templates / f"{name}.html").read_text(encoding="utf-8")
             self.assertNotIn("▾", source, name)
             self.assertNotIn("row-menu--dots", source, name)
@@ -267,7 +267,7 @@ class PlanBadges(plan_page.PlanPageCase):
         self.assertIn("(trong tệp)", html)
         self.assertIn("Giờ kế hoạch", html)
         detail = self.clients["admin"].get(f"/office/plans/{file_id}").text
-        self.assertEqual(look_of(detail, "Đã nhập"), ("text", "success"))
+        self.assertRegex(detail, r'<span class="file-state file-state--success">.*?Đã nhập</span>')  # the header: icon and bold words
         self.assertEqual(look_of(detail, "ok"), ("text", "success"))
         self.assertEqual(counts_of(detail)["cần xem lại"][0], "warning")  # the one count badge, beside the muted counts line
         self.assertIn('<span class="counts__line">', detail)
@@ -344,11 +344,14 @@ class NoBrowserDefaults(PagesCase):
         self.assertIn("appearance: none", select)
         self.assertIn("data:image/svg+xml", select)
         self.assertIn("padding-right: 2.5rem", select)
-        self.assertIn("height: 2.75rem", css[css.index("One height for every"):css.index("input[type=\"text\"]:hover")])
+        self.assertIn("height: 2.5rem", css[css.index("One height for every"):css.index("input[type=\"text\"]:hover")])
         self.assertNotIn("file-input", css)
         self.assertIn(".date-field__text", css)
         self.assertIn("scrollbar-width: thin", css)
-        self.assertIn("accent-color", css)
+        self.assertNotIn("accent-color", css)  # radios and checkboxes are drawn by the site: appearance none, own check mark
+        for kind in ("radio", "checkbox"):
+            rule = css[css.index(f'input[type="{kind}"]'):]
+            self.assertIn("appearance: none", rule[:rule.index("}")], kind)
 
     def test_selects_carry_no_inline_style_that_would_undo_the_site_look(self):
         seen = 0
@@ -409,17 +412,29 @@ class Layout(PagesCase):
         for cell in (".c-machine", ".c-status", ".c-date", ".c-action"):
             self.assertIn(cell, card)
 
-    def test_the_sidebar_is_a_full_height_column_with_a_sticky_inner_box(self):
+    def test_the_sidebar_is_a_fixed_column_under_the_top_bar_with_the_user_menu_at_its_foot(self):
         html = self.adm.get("/office").text
         aside = html[html.index('<aside class="office-sidebar"'):html.index("</aside>")]
         self.assertIn('<div class="sidebar-sticky">', aside)
-        self.assertLess(aside.index("sidebar-sticky"), aside.index("sidebar-head"))
+        self.assertLess(aside.index("office-nav"), aside.index("sidebar-foot"))
+        self.assertLess(aside.index("sidebar-foot"), aside.index("user-menu"))
+        self.assertIn('href="/account"', aside[aside.index("user-menu"):])
+        self.assertIn('href="/logout"', aside[aside.index("user-menu"):])
         css = self.css()
-        desktop = css[css.index("@media (min-width: 901px) {\n  .app-shell"):]
-        desktop = desktop[:desktop.index("\n}\n")]
-        self.assertIn("position: absolute", desktop)
-        self.assertIn("position: sticky", desktop)
-        self.assertIn("height: 100vh", desktop)
+        block = css[css.index(".office-sidebar {\n  position: fixed;"):]
+        block = block[:block.index("}")]
+        self.assertIn("inset: var(--topbar-height) auto 0 0", block)
+
+    def test_the_top_bar_brand_is_the_logo_alone_on_every_frame_with_no_company_text(self):
+        for client, path in ((self.adm, "/office"), (self.op, "/operator"), (TestClient(self.app), "/login")):
+            html = client.get(path).text
+            brand = re.search(r'(?s)<a class="brand" href="/"[^>]*>(.*?)</a>', html)
+            self.assertIsNotNone(brand, path)
+            self.assertEqual(re.sub(r"\s+", "", re.sub(r"<img [^>]*>", "", brand[1])), "", path)  # nothing but the picture
+            self.assertIn('src="/static/img/logo.webp"', brand[1])
+            self.assertIn('width="240" height="119"', brand[1])  # its own aspect ratio
+            self.assertNotIn("Vietnam Co", html, path)
+            self.assertNotIn("IBM", html, path)
 
     def test_the_upload_page_puts_the_form_and_the_sent_list_side_by_side_on_a_wide_screen(self):
         html = self.op.get("/operator").text

@@ -23,6 +23,13 @@
 <span class="status-text status-text--{{ tone }}">{{ label }}</span>
 {%- endmacro %}
 
+{# The state of a whole file in a page header: a filled icon in the tone colour, then bold words. #}
+{% macro file_state(key, label) -%}
+{% from "_icons.html" import icon %}
+{% set tone = TONES.get(key, "neutral") %}
+<span class="file-state file-state--{{ tone }}">{{ icon({"success": "check-circle", "danger": "error-circle", "info": "clock-circle"}.get(tone, "dash-circle"), 20) }}{{ label }}</span>
+{%- endmacro %}
+
 {# A status by its key ("needs_review", "imported", "online"...); the label is the one the page already has.
    An action state is a badge, any other state is status text. #}
 {% macro status(key, label) -%}
