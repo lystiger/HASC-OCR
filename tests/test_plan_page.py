@@ -312,10 +312,10 @@ class UploadAndWorker(PlanPageCase):
         second = self.imported(standard(), role="boss", name="KHSX 02.12.xlsx")
         page = self.clients["employee"].get("/office/plans").text
         self.assertLess(page.index("KHSX 02.12.xlsx"), page.index("KHSX 01.12.xlsx"))
-        self.assertIn("Tải lên từ web", page)
+        self.assertNotIn("Tải lên từ web", page)  # Lystiger 2026-12-13: no source or uploader line in the list
         self.assertIn('title="giờ lưu trong tệp"', page)  # said once in the column header tooltip, not under every date
         self.assertIn("theo giờ nhận", page)
-        self.assertIn("· boss", page)
+        self.assertNotIn("· boss", page)
         self.assertIn(f'href="/office/plans/{first}"', page)
         self.assertIn(f'href="/office/plans/{second}"', page)
 

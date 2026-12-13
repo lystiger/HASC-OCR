@@ -7,6 +7,7 @@
 {% block content %}
 {% from "_badges.html" import status, count %}
 {% from "_buttons.html" import button, overflow_menu, file_uploader %}
+{% from "_icons.html" import icon %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -59,13 +60,12 @@
             <th title="giờ lưu trong tệp"><span class="th-tip">Giờ kế hoạch</span></th>
             <th class="col-num">Dòng</th>
             <th>Trạng thái</th>
-            <th class="col-actions"><span class="sr-only">Thao tác</span></th>
+            <th class="col-actions">Thao tác</th>
           </tr>
         </thead>
         <tbody>
           {% for f in files %}
           {% set name = f.display_name %}
-          {% set source = f.source_label ~ (" · " ~ f.uploader if f.uploader else "") %}
           {% set breakdown = [] %}
           {% if f.lines_total is defined %}
             {% if f.lines_ok %}{% set _ = breakdown.append(f.lines_ok ~ " khớp") %}{% endif %}
@@ -76,7 +76,6 @@
           <tr class="{% if f.status == 'withdrawn' %}plan-row--withdrawn{% endif %}">
             <td class="cell-name">
               <a href="/office/plans/{{ f.id }}" class="cell-name__title" title="{{ name }}">{{ name }}</a>
-              <div class="cell-name__sub" title="{{ source }}">{{ source }}</div>
             </td>
             <td data-label="Nhận lúc" data-short="Nhận" class="c-recv"><span class="num">{{ f.received_at|vntime_short }}</span></td>
             <td data-label="Giờ kế hoạch" data-short="Kế hoạch" class="c-plan{% if not f.plan_time %} is-empty{% endif %}">
@@ -94,9 +93,9 @@
             <td class="col-actions c-actions">
               <div class="plan-actions">
                 {% if f.status == 'failed' %}
-                <form method="post" action="/office/plans/{{ f.id }}/retry"><input type="hidden" name="back" value="list" />{{ button("Thử lại", variant="ghost", size="sm", type="submit") }}</form>
+                <form method="post" action="/office/plans/{{ f.id }}/retry"><input type="hidden" name="back" value="list" />{{ button("Thử lại", variant="ghost", size="sm", type="submit", icon_name="renew", icon_left=True, classes="plan-retry") }}</form>
                 {% endif %}
-                <a href="/office/plans/{{ f.id }}" class="table-link">Xem</a>
+                <a href="/office/plans/{{ f.id }}" class="table-link table-link--icon">Xem{{ icon("launch", 16) }}</a>
                 {% if f.status != 'withdrawn' or user.role == 'admin' %}
                 {% call overflow_menu(label="Thao tác", tooltip="Thao tác cho " ~ name, size="sm") %}
                   {% if f.status == 'withdrawn' %}

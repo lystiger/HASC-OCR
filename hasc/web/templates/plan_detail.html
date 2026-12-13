@@ -151,7 +151,6 @@
         <h1>{{ file.display_name }}</h1>
         <p class="plan-meta">
           {{ file_state(file.status, file.status_label) }}
-          <span class="plan-meta__item">{{ file.source_label }}</span>
           <span class="plan-meta__item num">{{ file.received_at|vntime }}</span>
           {% if file.plan_time %}<span class="plan-meta__item">Giờ kế hoạch: <span class="num">{{ file.plan_time|vntime }}</span></span>{% endif %}
         </p>

@@ -5,14 +5,14 @@
 {# Standard Carbon button.
    variant: primary | secondary | tertiary | ghost | danger | danger-tertiary | danger-ghost
    size: sm (32px) | md (40px, default) | lg (48px) #}
-{% macro button(label, variant="primary", size="md", type="button", icon_name=None, name=None, value=None, id=None, disabled=False, full=False, classes="", attrs="") -%}
+{% macro button(label, variant="primary", size="md", type="button", icon_name=None, name=None, value=None, id=None, disabled=False, full=False, classes="", attrs="", icon_left=False) -%}
 <button type="{{ type }}"
   {%- if id %} id="{{ id }}"{% endif %}
   {%- if name %} name="{{ name }}"{% endif %}
   {%- if value is not none %} value="{{ value }}"{% endif %}
   class="btn btn--{{ variant }} btn--{{ size }}{% if icon_name %} btn--has-icon{% endif %}{% if full %} btn--full{% endif %}{% if classes %} {{ classes }}{% endif %}"
   {%- if disabled %} disabled{% endif %}
-  {%- if attrs %} {{ attrs|safe }}{% endif %}>{{ label }}{% if icon_name %}{{ icon(icon_name, 16) }}{% endif %}</button>
+  {%- if attrs %} {{ attrs|safe }}{% endif %}>{% if icon_name and icon_left %}{{ icon(icon_name, 16) }}{% endif %}{{ label }}{% if icon_name and not icon_left %}{{ icon(icon_name, 16) }}{% endif %}</button>
 {%- endmacro %}
 
 {# Button-styled <a> ONLY for file downloads or a page's sole primary CTA on a dead-end state (never routine navigation). #}

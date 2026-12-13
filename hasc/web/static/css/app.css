@@ -3225,7 +3225,7 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
    so Xem and ⋯ stay aligned in the exact same place on every row. */
 .plan-table .plan-actions {
   display: grid;
-  grid-template-columns: max-content 3.5rem var(--btn-height-sm);
+  grid-template-columns: max-content 5rem var(--btn-height-sm);
   justify-content: end;
   align-items: center;
   gap: var(--space-2);
@@ -3235,6 +3235,26 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   grid-column: 1;
   grid-row: 1;
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* A thin divider between the row's action (Thử lại) and its navigation (Xem). */
+.plan-table .plan-actions > form::after {
+  content: "";
+  width: 1px;
+  height: 1.25rem;
+  background: var(--color-border);
+}
+
+.plan-table .plan-retry .icon {
+  margin-right: var(--space-2);
+}
+
+/* Xem: a link with the launch icon after it (Lystiger's table-actions design, 2026-12-13); it opens in the same tab. */
+.table-link--icon {
+  gap: var(--space-2);
 }
 
 .plan-table .plan-actions > a {

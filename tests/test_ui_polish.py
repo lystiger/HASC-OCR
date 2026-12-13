@@ -341,7 +341,7 @@ class PlanBadges(plan_page.PlanPageCase):
                 for row in re.findall(r"<tr class=.*?</tr>", self.clients["admin"].get("/office/plans").text, re.S)}
         self.assertEqual(set(rows), {ok, failed, gone})
         for fid, row in rows.items():
-            self.assertIn(f'<a href="/office/plans/{fid}" class="table-link">Xem</a>', row)
+            self.assertIn(f'<a href="/office/plans/{fid}" class="table-link table-link--icon">Xem<svg class="icon icon--launch"', row)
         self.assertIn("Thử lại", rows[failed])
         self.assertIn("btn--ghost", rows[failed])
         self.assertNotIn("Thử lại", rows[ok])
@@ -511,7 +511,7 @@ class Layout(PagesCase):
     def test_plan_actions_sit_in_three_fixed_slots_so_every_button_has_one_width(self):
         css = self.css()
         rule = css[css.index("/* Kế hoạch list: Thử lại"):]
-        self.assertIn("grid-template-columns: max-content 3.5rem var(--btn-height-sm)", rule)
+        self.assertIn("grid-template-columns: max-content 5rem var(--btn-height-sm)", rule)
         self.assertIn("grid-column: 3", rule)
 
     def test_a_withdrawn_import_is_muted_in_every_cell_without_dimming_the_open_menu(self):
