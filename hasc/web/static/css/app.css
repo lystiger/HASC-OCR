@@ -321,6 +321,54 @@ textarea:focus-visible {
   width: auto;
 }
 
+.brand {
+  gap: 0.75rem;
+  text-decoration: none;
+}
+
+.brand__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 0.75rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.24);
+  color: var(--color-on-dark);
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.brand__name {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.brand__sub {
+  font-size: 0.75rem;
+  color: var(--chrome-text);
+}
+
+/* Planned header actions: visible, locked until their function is decided. */
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-left: auto;
+}
+
+.topbar-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-on-dark);
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .site-nav a {
   color: var(--chrome-text);
   font-weight: 400;
@@ -1835,6 +1883,10 @@ tbody tr:last-child .row-menu__panel {
   .app-topbar .brand img,
   .site-header .brand img {
     height: 36px;
+  }
+
+  .topbar-actions {
+    display: none;
   }
 
   .app-topbar .menu-toggle-btn {
@@ -3969,5 +4021,11 @@ html.js .choice__submit {
 @media (max-width: 600px) {
   .page-header h1 {
     font-size: 1.5rem;
+  }
+}
+
+@media (max-width: 600px) {
+  .brand__text {
+    display: none;
   }
 }

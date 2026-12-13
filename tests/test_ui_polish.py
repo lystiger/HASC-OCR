@@ -480,16 +480,23 @@ class Layout(PagesCase):
         block = block[:block.index("}")]
         self.assertIn("inset: var(--topbar-height) auto 0 0", block)
 
-    def test_the_top_bar_brand_is_the_logo_alone_on_every_frame_with_no_company_text(self):
+    def test_the_top_bar_brand_is_the_logo_and_the_company_name_on_every_frame(self):
         for client, path in ((self.adm, "/office"), (self.op, "/operator"), (TestClient(self.app), "/login")):
             html = client.get(path).text
             brand = re.search(r'(?s)<a class="brand" href="/"[^>]*>(.*?)</a>', html)
             self.assertIsNotNone(brand, path)
-            self.assertEqual(re.sub(r"\s+", "", re.sub(r"<img [^>]*>", "", brand[1])), "", path)  # nothing but the picture
             self.assertIn('src="/static/img/logo.webp"', brand[1])
             self.assertIn('width="240" height="119"', brand[1])  # its own aspect ratio
-            self.assertNotIn("Vietnam Co", html, path)
+            words = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", brand[1])).strip()
+            self.assertEqual(words, "HASC Vietnam Co., Ltd.", path)
             self.assertNotIn("IBM", html, path)
+
+    def test_the_planned_header_actions_are_shown_locked(self):
+        html = self.adm.get("/office").text
+        bar = html[html.index('<header class="app-topbar">'):html.index("</header>")]
+        actions = re.findall(r'<button type="button" class="topbar-action" aria-disabled="true" title="([^"]+)"', bar)
+        self.assertEqual(actions, ["Tìm kiếm · sắp có", "Thông báo · sắp có", "Trợ giúp · sắp có", "Ứng dụng · sắp có"])
+        self.assertNotIn("<svg class=\"nav-icon\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"></svg>", bar)  # every icon drawn
 
     def test_the_upload_page_puts_the_form_and_the_sent_list_side_by_side_on_a_wide_screen(self):
         html = self.op.get("/operator").text

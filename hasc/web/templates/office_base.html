@@ -16,6 +16,10 @@
 {%- elif name == 'user' %}<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
 {%- elif name == 'menu' %}<path d="M3 6h18M3 12h18M3 18h18"/>
 {%- elif name == 'chevron' %}<path d="M6 9l6 6 6-6"/>
+{%- elif name == 'search' %}<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>
+{%- elif name == 'bell' %}<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>
+{%- elif name == 'help' %}<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7"/><path d="M12 17v.1"/>
+{%- elif name == 'apps' %}<path d="M5 5h2v2H5zM11 5h2v2h-2zM17 5h2v2h-2zM5 11h2v2H5zM11 11h2v2h-2zM17 11h2v2h-2zM5 17h2v2H5zM11 17h2v2h-2zM17 17h2v2h-2z"/>
 {%- elif name == 'logout' %}<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/>
 {%- endif %}</svg>
 {%- endmacro %}
@@ -29,7 +33,14 @@
     <label for="menu-toggle" class="menu-toggle-btn" aria-label="Thực đơn">{{ icon('menu') }}<span>Menu</span></label>
     <a class="brand" href="/" aria-label="Trang chủ">
       <img src="/static/img/logo.webp" alt="HASC" width="240" height="119" />
+      <span class="brand__text"><span class="brand__name">HASC</span><span class="brand__sub">Vietnam Co., Ltd.</span></span>
     </a>
+    {# Planned header actions, shown but locked until Lystiger decides what they do (2026-12-13). #}
+    <div class="topbar-actions" aria-label="Chức năng sắp có">
+      {% for name, label in [("search", "Tìm kiếm"), ("bell", "Thông báo"), ("help", "Trợ giúp"), ("apps", "Ứng dụng")] %}
+      <button type="button" class="topbar-action" aria-disabled="true" title="{{ label }} · sắp có" aria-label="{{ label }} (sắp có)">{{ icon(name) }}</button>
+      {% endfor %}
+    </div>
     <span class="user-name">{{ user.username }}</span>
   </header>
 
