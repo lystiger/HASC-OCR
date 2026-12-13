@@ -515,7 +515,8 @@
     return !!config && config.verb === "post" && (!path || config.path === path);
   }
   document.addEventListener("htmx:afterRequest", function (event) {
-    if (htmxPost(event)) { hideLoading(); unlockSubmits(); }
+    if (htmxPost(event)) hideLoading();
+    if (htmxPost(event)) unlockSubmits();
   });
   // On the accounts screen a 400 is the page with the reason (a username already taken): show it.
   // htmx skips 4xx by default, which left the last temporary password on screen as if the new account

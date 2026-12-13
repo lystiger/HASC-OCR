@@ -438,11 +438,11 @@ h2 {
   margin-bottom: 1rem;
 }
 
-/* Password with its eye button (ui.js); uses shared .icon-btn--sm inside the 40 px field. */
+/* Password with its eye button (ui.js); uses shared .icon-btn--sm positioned inside the 40 px field. */
 .password-field { position: relative; display: block; }
 .password-field input { padding-right: 2.75rem; }
-.password-toggle { position: absolute; top: 50%; right: 0.25rem; transform: translateY(-50%); color: var(--color-muted); }
-.password-toggle:hover { color: var(--color-text); }
+.password-field .password-toggle.icon-btn { position: absolute; top: 50%; right: 0.25rem; transform: translateY(-50%); color: var(--color-muted); }
+.password-field .password-toggle.icon-btn:hover { color: var(--color-text); }
 
 .form-field label {
   font-weight: 500;
@@ -575,7 +575,7 @@ input[type="checkbox"]:checked {
   padding-right: 3rem;
 }
 
-.date-field__btn {
+.date-field .date-field__btn.icon-btn {
   position: absolute;
   top: 50%;
   right: 0.25rem;
@@ -583,7 +583,7 @@ input[type="checkbox"]:checked {
   color: var(--color-muted);
 }
 
-.date-field__btn:hover {
+.date-field .date-field__btn.icon-btn:hover {
   color: var(--color-text);
 }
 
@@ -2137,6 +2137,12 @@ body.app-body {
   flex: 1 1 180px;
 }
 
+@media (max-width: 600px) {
+  .form-row .form-field {
+    flex: 1 1 100%;
+  }
+}
+
 /* Status system (templates/_badges.html + _icons.html): every status carries an inline 16 px progress-circle SVG.
    Action states get a tinted badge with inset ring (no drop shadow, 6 px radius, WCAG AA text on tint).
    Normal states get the same SVG icon + plain text with no fill or border. */
@@ -2781,9 +2787,9 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   .cell { transition: none; }
 }
 @media (max-width: 600px) {
-  .review-head__actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); width: 100%; }
+  .review-head__actions { display: grid; grid-template-columns: 1fr 1fr; align-items: stretch; gap: var(--space-3); width: 100%; }
   .review-head__actions > form { display: contents; }
-  .review-head__actions .btn { width: 100%; }
+  .review-head__actions .btn { width: 100%; padding-right: 0.9375rem; }
 }
 
 /* --- Zalo senders & join-code admin card (/ai#zalo-senders) ---------------------------------- */

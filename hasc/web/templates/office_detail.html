@@ -63,7 +63,7 @@
         </form>
         {% endif %}
       {% endif %}
-      {{ link_button("Tải tệp Excel", "/office/sheets/" ~ sheet.id ~ "/excel", variant="tertiary", size="md", icon_name="download", download=True) }}
+      {{ link_button("Tải tệp Excel", "/office/sheets/" ~ sheet.id ~ "/excel", variant="tertiary", size="md", download=True) }}
       {% if editable %}
       {{ button("Lưu", variant="tertiary", size="md", attrs="data-review-save") }}
       {% endif %}
