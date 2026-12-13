@@ -5,6 +5,9 @@
 {% block title %}Kế hoạch – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, count %}
+{% from "_buttons.html" import button, overflow_menu, file_uploader %}
+{% from "_icons.html" import icon %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -21,18 +24,25 @@
   {% endif %}
 
   <div class="card">
-    <form method="post" action="/office/plans/upload" enctype="multipart/form-data" class="inline-form plan-upload" data-loading="Đang tải lên...">
-      <div class="form-field" style="margin-bottom: 0;">
-        <label for="plan-file">Tệp KHSX (.xlsx, tối đa {{ max_mb }} MB)</label>
-        <div class="file-pick file-pick--drop" role="group" aria-label="Tệp KHSX">
-          <label class="btn btn--secondary file-pick__option">
-            Chọn tệp KHSX
-            <input type="file" id="plan-file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
-          </label>
-          <span class="file-pick__name" data-empty="Chưa chọn tệp" aria-live="polite">Chưa chọn tệp</span>
-        </div>
-      </div>
-      <button type="submit" class="btn">Tải lên</button>
+    <form method="post" action="/office/plans/upload" enctype="multipart/form-data" class="plan-upload" data-loading="Đang tải lên...">
+      {{ file_uploader(
+        id="plan-file",
+        name="file",
+        heading="Tệp KHSX",
+        description="Một tệp .xlsx, tối đa " ~ max_mb ~ " MB",
+        accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        picker_label="Chọn tệp",
+        submit_label="Tải lên",
+        submit_variant="primary",
+        size="md",
+        max_mb=max_mb,
+        extensions=".xlsx",
+        dropzone=True,
+        required=True,
+        empty_text="Chưa chọn tệp",
+        aria_label="Tệp KHSX",
+        auto_submit=True
+      ) }}
     </form>
   </div>
 
@@ -41,55 +51,60 @@
     Chưa có tệp kế hoạch nào.
   </div>
   {% else %}
-  <div class="card" style="padding: 0; overflow: hidden;">
+  <div class="card card--table plan-list-card">
     <div class="table-wrap">
       <table id="plan-list" class="plan-table">
         <thead>
           <tr>
             <th>Tệp</th>
             <th>Nhận lúc</th>
-            <th>Giờ kế hoạch</th>
+            <th title="giờ lưu trong tệp"><span class="th-tip">Giờ kế hoạch</span></th>
+            <th class="col-num">Dòng</th>
             <th>Trạng thái</th>
-            <th>Số dòng</th>
-            <th>Thao tác</th>
+            <th class="col-actions">Thao tác</th>
           </tr>
         </thead>
         <tbody>
           {% for f in files %}
+          {% set name = f.display_name %}
+          {% set breakdown = [] %}
+          {% if f.lines_total is defined %}
+            {% if f.lines_ok %}{% set _ = breakdown.append(f.lines_ok ~ " khớp") %}{% endif %}
+            {% if f.handled %}{% set _ = breakdown.append(f.handled ~ " đã xử lý") %}{% endif %}
+            {% if f.lines_skipped %}{% set _ = breakdown.append(f.lines_skipped ~ " bỏ qua") %}{% endif %}
+            {% if f.open %}{% set _ = breakdown.append(f.open ~ " cần xem lại") %}{% endif %}
+          {% endif %}
           <tr class="{% if f.status == 'withdrawn' %}plan-row--withdrawn{% endif %}">
-            <td>
-              <a href="/office/plans/{{ f.id }}"><strong>{{ f.display_name }}</strong></a>
-              <div class="muted">{{ f.source_label }}{% if f.uploader %} · {{ f.uploader }}{% endif %}</div>
+            <td class="cell-name">
+              <a href="/office/plans/{{ f.id }}" class="cell-name__title" title="{{ name }}">{{ name }}</a>
             </td>
-            <td data-label="Nhận lúc" class="num">{{ f.received_at|vntime }}</td>
-            <td data-label="Giờ kế hoạch">{% if f.plan_time %}<span class="num">{{ f.plan_time|vntime }}</span><div class="muted">{{ f.time_source_label }}</div>{% else %}—{% endif %}</td>
-            <td data-label="Trạng thái">
-              <span class="badge badge--{{ f.status_badge }}">{{ f.status_label }}</span>
-              {% if f.status == 'failed' and f.error %}<div class="muted">{{ f.error }}</div>{% endif %}
+            <td data-label="Nhận lúc" data-short="Nhận" class="c-recv"><span class="num">{{ f.received_at|vntime_short }}</span></td>
+            <td data-label="Giờ kế hoạch" data-short="Kế hoạch" class="c-plan{% if not f.plan_time %} is-empty{% endif %}">
+              {% if f.plan_time %}<span class="num">{{ f.plan_time|vntime_short }}</span>{% if f.plan_time_source != 'saved' and f.time_source_label %}<div class="cell-note">{{ f.time_source_label }}</div>{% endif %}{% else %}<span class="muted">—</span>{% endif %}
             </td>
-            <td data-label="Số dòng">
-              {% if f.lines_total is defined %}
-              <div class="plan-counts">
-                <span class="num"><strong>{{ f.lines_total }}</strong> dòng</span>
-                <span class="badge badge--ok">ok <span class="num">{{ f.lines_ok }}</span></span>
-                <span class="badge {{ 'badge--warn' if f.open else 'badge--off' }}">cần xem lại <span class="num">{{ f.open }}</span></span>
-                <span class="badge badge--off">đã xử lý <span class="num">{{ f.handled }}</span></span>
-                <span class="badge badge--off">hàng bỏ qua <span class="num">{{ f.lines_skipped }}</span></span>
-              </div>
-              {% else %}—{% endif %}
+            <td data-label="Dòng" class="c-counts col-num{% if f.lines_total is not defined %} is-empty{% endif %}">
+              {% if f.lines_total is defined %}<span class="num"{% if breakdown %} title="{{ breakdown|join(' · ') }}"{% endif %}>{{ f.lines_total }}</span><span class="c-counts__unit"> dòng</span>{% else %}<span class="muted">—</span>{% endif %}
             </td>
-            <td>
+            {# One state per file: Lỗi (+ reason), Cần xem lại N (open lines on active import), or the file's own state. #}
+            <td data-label="Trạng thái" class="c-status">
+              {% if f.status == 'failed' %}{{ status("failed", f.status_label) }}{% if f.error %}<div class="cell-note" title="{{ f.error }}">{{ f.error }}</div>{% endif %}
+              {% elif f.status != 'withdrawn' and f.lines_total is defined and f.open %}{{ count("open", "Cần xem lại", f.open) }}
+              {% else %}{{ status(f.status, f.status_label) }}{% endif %}
+            </td>
+            <td class="col-actions c-actions">
               <div class="plan-actions">
-                <a href="/office/plans/{{ f.id }}" class="btn btn--secondary btn--small">Xem</a>
                 {% if f.status == 'failed' %}
-                <form method="post" action="/office/plans/{{ f.id }}/retry"><input type="hidden" name="back" value="list" /><button type="submit" class="btn btn--small">Thử lại</button></form>
+                <form method="post" action="/office/plans/{{ f.id }}/retry"><input type="hidden" name="back" value="list" />{{ button("Thử lại", variant="ghost", size="sm", type="submit", icon_name="renew", icon_left=True, classes="plan-retry") }}</form>
                 {% endif %}
-                {% if f.status == 'withdrawn' %}
-                {% if user.role == 'admin' %}
-                <form method="post" action="/office/plans/{{ f.id }}/restore"><input type="hidden" name="back" value="list" /><button type="submit" class="btn btn--secondary btn--small">Khôi phục</button></form>
-                {% endif %}
-                {% else %}
-                <form method="post" action="/office/plans/{{ f.id }}/withdraw"><input type="hidden" name="back" value="list" /><button type="submit" class="btn btn--secondary btn--small">Gỡ</button></form>
+                <a href="/office/plans/{{ f.id }}" class="table-link table-link--icon">Xem{{ icon("launch", 16) }}</a>
+                {% if f.status != 'withdrawn' or user.role == 'admin' %}
+                {% call overflow_menu(label="Thao tác", tooltip="Thao tác cho " ~ name, size="sm") %}
+                  {% if f.status == 'withdrawn' %}
+                  <form method="post" action="/office/plans/{{ f.id }}/restore"><input type="hidden" name="back" value="list" /><button type="submit" class="menu-item" role="menuitem">Khôi phục</button></form>
+                  {% else %}
+                  <form method="post" action="/office/plans/{{ f.id }}/withdraw"><input type="hidden" name="back" value="list" /><button type="submit" class="menu-item menu-item--danger" role="menuitem">Gỡ</button></form>
+                  {% endif %}
+                {% endcall %}
                 {% endif %}
               </div>
             </td>

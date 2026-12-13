@@ -42,6 +42,23 @@ OFF_FORMULA = numbers(kl=Formula(KL_FORMULA, 60), total_kl=600)  # a formula who
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+def line_rows(page):
+    """[(line id, state)] of the table rows, in page order."""
+    return re.findall(r'<tr class="plan-line" data-line="(\d+)" data-state="(\w+)"', page)
+
+
+def panels(page):
+    """{line id: markup} of every line panel."""
+    return dict(re.findall(r'(?s)<section class="line-panel" id="line-(\d+)"(.*?)</section>', page))
+
+
+def tiles(page):
+    """{label: (value, note)} of the stat tiles above the table."""
+    found = re.findall(r'<span class="tile__label">([^<]*)</span>\s*<span class="tile__value num">([^<]*?)(?:<span class="tile__unit">[^<]*</span>)?</span>'
+                       r'(?:\s*<span class="tile__note">([^<]*)</span>)?', page)
+    return {label: (value.strip(), note or None) for label, value, note in found}
+
+
 class PlanPageCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -199,7 +216,8 @@ class Roles(PlanPageCase):
 
     def test_criterion_10_the_list_asks_for_an_xlsx(self):
         page = self.clients["employee"].get("/office/plans").text
-        self.assertIn("Tệp KHSX (.xlsx, tối đa 20 MB)", page)
+        self.assertIn("Tệp KHSX", page)
+        self.assertIn("Một tệp .xlsx, tối đa 20 MB", page)
         self.assertIn('accept=".xlsx,', page)
         self.assertNotIn(".pdf", page)
 
@@ -236,8 +254,10 @@ class UploadAndWorker(PlanPageCase):
         self.assertEqual((self.status(1), self.conn.execute("SELECT COUNT(*) FROM plan_lines").fetchone()[0]),
                          ("imported", 2))
         listing = self.clients["employee"].get("/office/plans").text
-        for text in ("KHSX 12.11.xlsx", "Đã nhập", "cần xem lại", "đã xử lý", "hàng bỏ qua"):
+        for text in ("KHSX 12.11.xlsx", "Cần xem lại", "1 khớp · 1 cần xem lại"):
             self.assertIn(text, listing)
+        for zero in ("đã xử lý", "bỏ qua", "ok 0"):
+            self.assertNotIn(zero, listing)
 
     def test_criterion_5_the_same_bytes_again_are_refused_with_the_link_whatever_the_status(self):
         data = self.book(standard())
@@ -292,10 +312,10 @@ class UploadAndWorker(PlanPageCase):
         second = self.imported(standard(), role="boss", name="KHSX 02.12.xlsx")
         page = self.clients["employee"].get("/office/plans").text
         self.assertLess(page.index("KHSX 02.12.xlsx"), page.index("KHSX 01.12.xlsx"))
-        self.assertIn("Tải lên từ web", page)
-        self.assertIn("giờ lưu trong tệp", page)
+        self.assertNotIn("Tải lên từ web", page)  # Lystiger 2026-12-13: no source or uploader line in the list
+        self.assertIn('title="giờ lưu trong tệp"', page)  # said once in the column header tooltip, not under every date
         self.assertIn("theo giờ nhận", page)
-        self.assertIn("· boss", page)
+        self.assertNotIn("· boss", page)
         self.assertIn(f'href="/office/plans/{first}"', page)
         self.assertIn(f'href="/office/plans/{second}"', page)
 
@@ -442,7 +462,7 @@ class KeepAndCorrect(PlanPageCase):
 
 
 class Pages(PlanPageCase):
-    def test_the_detail_page_lists_open_lines_first_then_handled_then_all_lines_with_sheet_and_row(self):
+    def test_the_detail_page_lists_open_lines_first_each_with_a_panel_and_the_handled_ones_say_who_and_what(self):
         file_id = self.imported(
             standard(customer="OKCO", numbers=GOOD), RULE_LINES[9], standard(customer="ASKME", numbers=OFF),
             RULE_LINES[6], ["Tổng cộng"], standard(customer="KEEPME", numbers=OFF),
@@ -451,50 +471,47 @@ class Pages(PlanPageCase):
         self.keep("employee", file_id, by_customer["KEEPME"])
         self.correct("boss", file_id, by_customer["FIXME"], "48,8")
         page = self.clients["employee"].get(f"/office/plans/{file_id}").text
-        for earlier, later in (("Cần xem lại (3)", "Đã xử lý (2)"), ("Đã xử lý (2)", "Tất cả dòng (7)")):
-            self.assertLess(page.index(earlier), page.index(later))
-        open_part = page[page.index("Cần xem lại (3)"):page.index("Đã xử lý (2)")]
-        handled_part = page[page.index("Đã xử lý (2)"):page.index("Tất cả dòng")]
-        self.assertIn("ASKME", open_part)
-        self.assertNotIn("KEEPME", open_part)
-        self.assertIn("in 60 kg, công thức ra 48,8 kg", open_part)
-        self.assertIn("gấp đôi công thức, màng ống hoặc 2 lớp?", open_part)
-        self.assertIn('Công thức ra: <span class="num">48,8 kg', open_part)
-        self.assertIn("Giữ số in", open_part)
-        self.assertIn("Lưu số sửa", open_part)
-        self.assertIn("Đã giữ", handled_part)
-        self.assertIn("Đã sửa: 48,8", handled_part)
-        self.assertIn("bởi emp,", handled_part)
-        self.assertIn("bởi boss,", handled_part)
-        self.assertEqual(page.count("Tổng KL lệch"), 1)  # in the all-lines table only: that line is ok, so not open
-        all_part = page[page.index("Tất cả dòng"):]
-        self.assertIn("OFFTOTAL", all_part)
-        self.assertIn("KHSX 12.26 · 12", all_part)  # sheet · row
-        self.assertIn("KHSX 12.26 · dòng 13", open_part)
+        states = [state for _, state in line_rows(page)]
+        self.assertEqual(sorted(states), ["handled", "handled", "ok", "ok", "open", "open", "open"])
+        self.assertEqual(states[:3], ["open"] * 3)  # lines that need a look come first
+        seen = panels(page)
+        self.assertEqual(len(seen), 7)
+        ids = {customer: str(line["id"]) for customer, line in by_customer.items() if customer}
+        asked = seen[ids["ASKME"]]
+        self.assertIn("in 60 kg, công thức ra 48,8 kg", asked)
+        self.assertIn("48,8 kg", asked)
+        self.assertIn("Giữ số in", asked)
+        self.assertIn("Lưu số sửa", asked)
+        self.assertIn("Dòng 15", seen[next(i for i, p in seen.items() if "gấp đôi công thức, màng ống hoặc 2 lớp?" in p)])
+        self.assertIn("Đã giữ", seen[ids["KEEPME"]])
+        self.assertIn("bởi emp,", seen[ids["KEEPME"]])
+        self.assertIn("Đã sửa: 48,8", seen[ids["FIXME"]])
+        self.assertIn("bởi boss,", seen[ids["FIXME"]])
+        for handled in ("KEEPME", "FIXME"):
+            self.assertIn("Lưu số sửa", seen[ids[handled]])  # a handled line can still be changed, as before
+        self.assertEqual(page.count("Tổng KL lệch"), 2)  # that one line's row and its panel; the line is ok, so no badge in the row
+        self.assertIn("OFFTOTAL", page)
+        self.assertIn("KHSX 12.26 · 12", page)  # sheet · row
         self.assertEqual(self.clients["employee"].get(f"/office/plans/{file_id}?done=keep").text.count("Đã giữ số in."), 1)
 
-    def test_the_detail_shows_the_kl_formula_in_small_text_or_gõ_tay_when_typed_in_both_lists(self):
+    def test_the_detail_shows_the_kl_formula_or_gõ_tay_when_typed_in_each_lines_panel(self):
         file_id = self.imported(standard(customer="FORMULA", numbers=OFF_FORMULA), standard(customer="TYPED", numbers=OFF),
                                 standard(customer="NOTCALC", numbers=numbers(kl=Formula("=SUM(G-1)*H*0.92*J*0.000001"))),
                                 song_sao_lines=[song_sao(customer="SONG")])
         page = self.clients["employee"].get(f"/office/plans/{file_id}").text
-        open_part = page[page.index("Cần xem lại"):page.index("Tất cả dòng")]
-        formula = open_part[open_part.index("FORMULA"):open_part.index("TYPED")]
-        typed = open_part[open_part.index("TYPED"):open_part.index("NOTCALC")]
-        notcalc = open_part[open_part.index("NOTCALC"):]
+        by_customer = {l["customer"]: str(l["id"]) for l in self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ?", (file_id,))}
+        seen = panels(page)
+        formula, typed, notcalc, song = (seen[by_customer[c]] for c in ("FORMULA", "TYPED", "NOTCALC", "SONG"))
         self.assertIn('công thức trong tệp: <code class="num">=SUM(G-1)*H*0.92*J*0.000001</code>', formula)
         self.assertNotIn("gõ tay", formula)
         self.assertIn("gõ tay", typed)
         self.assertNotIn("công thức trong tệp", typed)
         self.assertIn("tệp chưa được Excel tính lại", notcalc)
         self.assertIn("công thức trong tệp", notcalc)
-        all_part = page[page.index("Tất cả dòng"):]
-        self.assertIn("khsx song sao · 12", all_part)
-        self.assertEqual(all_part.count("gõ tay"), 1)
-        self.assertEqual(all_part.count("công thức trong tệp"), 3)  # FORMULA, NOTCALC and the ok Song Sao line
-        song = all_part[all_part.index("khsx song sao · 12"):]
+        self.assertEqual(page.count("gõ tay"), 1)
+        self.assertEqual(page.count("công thức trong tệp"), 3)  # FORMULA, NOTCALC and the ok Song Sao line
         self.assertIn('công thức trong tệp: <code class="num">=G*I*0.93*N*0.000001</code>', song)
-        self.assertNotIn("Trang ", open_part)
+        self.assertIn("khsx song sao · 12", page)
 
     def test_the_detail_page_shows_the_reason_for_an_unreadable_line_and_only_the_correct_form(self):
         file_id = self.imported(RULE_LINES[2], standard(numbers=numbers(kl=Formula("=1"))))
@@ -615,6 +632,185 @@ class Pages(PlanPageCase):
         self.assertIsNone(plan_targets.current_plan_line(self.conn, "ACME", 45, 1200, at, {}))
 
 
+def choice_forms(panel):
+    """{choice: (action, {hidden field: value}, has a typed value box)} of the panel's confirm forms."""
+    found = {}
+    for action, choice, body in re.findall(r'(?s)<form method="post" action="([^"]+)" class="choice-form[^"]*" data-choice="(\w+)"[^>]*>(.*?)</form>', panel):
+        hidden = dict(re.findall(r'<input type="hidden" name="(\w+)" value="([^"]*)"', body))
+        found[choice] = (action, hidden, 'name="value"' in body and 'type="text"' in body)
+    return found
+
+
+class Carbon(PlanPageCase):
+    """The Kế hoạch detail page laid out as Lystiger's Carbon mockup: stat tiles, a line table and a panel per line whose
+    three choices post to the existing endpoints."""
+
+    def page(self, file_id, role="employee"):
+        return self.clients[role].get(f"/office/plans/{file_id}").text
+
+    def test_the_panels_three_choices_post_to_keep_and_correct_with_the_right_value(self):
+        file_id = self.imported(standard(customer="ONE", numbers=OFF), standard(customer="TWO", numbers=OFF),
+                                standard(customer="THREE", numbers=OFF))
+        lines = list(self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ? ORDER BY id", (file_id,)))
+        seen = panels(self.page(file_id))
+        for line in lines:
+            forms = choice_forms(seen[str(line["id"])])
+            self.assertEqual(list(forms), ["keep", "calc", "custom"], line["customer"])
+            base = f"/office/plans/{file_id}/lines/{line['id']}"
+            self.assertEqual(forms["keep"], (f"{base}/keep", {"version": "1"}, False))
+            self.assertEqual(forms["calc"], (f"{base}/correct", {"version": "1", "value": "48,8"}, False))
+            self.assertEqual(forms["custom"], (f"{base}/correct", {"version": "1"}, True))
+        client = self.clients["employee"]
+        keep, calc, custom = (choice_forms(seen[str(line["id"])]) for line in lines)
+        self.assertEqual(client.post(keep["keep"][0], data=keep["keep"][1], follow_redirects=False).headers["location"],
+                         f"/office/plans/{file_id}?done=keep#line-{lines[0]['id']}")
+        self.assertEqual(client.post(calc["calc"][0], data=calc["calc"][1], follow_redirects=False).headers["location"],
+                         f"/office/plans/{file_id}?done=correct#line-{lines[1]['id']}")
+        self.assertEqual(client.post(custom["custom"][0], data={**custom["custom"][1], "value": "55,5"},
+                                     follow_redirects=False).headers["location"],
+                         f"/office/plans/{file_id}?done=correct#line-{lines[2]['id']}")
+        self.assertEqual([self.target(l["id"]) for l in lines], [60.0, 48.8, 55.5])
+        self.assertEqual([e["action"] for e in self.edits()], ["keep", "correct", "correct"])
+
+    def test_a_choice_that_does_not_apply_is_not_offered(self):
+        file_id = self.imported(RULE_LINES[2], standard(numbers=OFF))
+        unreadable, readable = (str(l["id"]) for l in self.conn.execute("SELECT id FROM plan_lines WHERE file_id = ? ORDER BY id", (file_id,)))
+        seen = panels(self.page(file_id))
+        self.assertEqual(list(choice_forms(seen[unreadable])), ["custom"])  # no printed value to keep, no formula value
+        self.assertEqual(list(choice_forms(seen[readable])), ["keep", "calc", "custom"])
+
+    def test_a_line_that_cannot_be_edited_has_a_read_only_panel_and_a_handled_one_says_what_was_done(self):
+        file_id = self.imported(standard(customer="KEEPME", numbers=OFF), standard(customer="FIXME", numbers=OFF),
+                                standard(customer="OKCO", numbers=GOOD), standard(customer="STILLOPEN", numbers=OFF))
+        by = {l["customer"]: l for l in self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ?", (file_id,))}
+        self.keep("employee", file_id, by["KEEPME"])
+        self.correct("employee", file_id, by["FIXME"], "47,5")
+        seen = panels(self.page(file_id))
+        for customer, text in (("KEEPME", "Đã giữ"), ("FIXME", "Đã sửa: 47,5"), ("OKCO", "không cần xem lại")):
+            self.assertIn(text, seen[str(by[customer]["id"])], customer)
+        self.assertEqual(choice_forms(seen[str(by["OKCO"]["id"])]), {})  # nothing to confirm on an ok line
+        self.assertNotIn("data-save", seen[str(by["OKCO"]["id"])])
+        self.clients["employee"].post(f"/office/plans/{file_id}/withdraw")
+        frozen = panels(self.page(file_id))
+        for customer in ("STILLOPEN", "KEEPME", "OKCO"):
+            self.assertEqual(choice_forms(frozen[str(by[customer]["id"])]), {}, customer)
+            self.assertNotIn("data-save", frozen[str(by[customer]["id"])])
+        self.assertIn(plan_targets.FROZEN, frozen[str(by["STILLOPEN"]["id"])])
+        self.assertIn("Đã giữ", frozen[str(by["KEEPME"]["id"])])
+
+    def test_the_tiles_count_lines_and_total_the_kl_that_the_page_has(self):
+        file_id = self.imported(standard(customer="A", numbers=OFF), standard(customer="B", numbers=OFF),
+                                standard(customer="C", numbers=GOOD))
+        self.keep("employee", file_id, self.line(file_id))
+        found = tiles(self.page(file_id))
+        self.assertEqual(found["Tổng dòng"], ("3", None))
+        self.assertEqual(found["Cần xem lại"], ("1", None))
+        self.assertEqual(found["Đã xác nhận"], ("1", None))
+        self.assertEqual(found["Tổng KL (tệp)"], ("169,7", None))  # 60 + 60 + 49.7
+        self.assertEqual(found["Tổng KL (tính)"], ("146,4", None))  # 48.8 three times
+
+    def test_a_total_that_cannot_be_computed_is_a_dash_and_a_partial_one_says_how_many_lines_it_covers(self):
+        file_id = self.imported(RULE_LINES[2], standard(numbers=numbers(kl=None, width=None)))
+        found = tiles(self.page(file_id))
+        self.assertEqual(found["Tổng KL (tính)"], ("—", None))  # neither line has a width, so no formula value
+        file_id = self.imported(RULE_LINES[2], standard(customer="HASKL", numbers=OFF))
+        found = tiles(self.page(file_id))
+        self.assertEqual(found["Tổng KL (tệp)"], ("109,7", None))  # 49.7 + 60
+        self.assertEqual(found["Tổng KL (tính)"], ("48,8", "từ 1/2 dòng"))
+        none_at_all = self.imported(standard(numbers=numbers(kl=None, width=None)), name="none.xlsx")
+        found = tiles(self.page(none_at_all))
+        self.assertEqual((found["Tổng KL (tệp)"][0], found["Tổng KL (tính)"][0]), ("—", "—"))
+        self.assertNotIn("0 kg", self.page(none_at_all).split("tile__label\">Tổng KL (tệp)")[1].split("</div>")[0])
+
+    def test_the_difference_is_signed_kg_and_percent_of_the_printed_value_and_only_open_lines_are_warned(self):
+        file_id = self.imported(standard(customer="UP", numbers=OFF), standard(customer="OK", numbers=GOOD))
+        page = self.page(file_id)
+        rows = re.findall(r'(?s)<tr class="plan-line" data-line="\d+" data-state="(\w+)".*?<td class="num num-col c-diff ([^"]*)"[^>]*>(.*?)</td>', page)
+        up, ok = rows
+        self.assertEqual((up[0], "is-warn" in up[1]), ("open", True))
+        self.assertIn("+11,2 kg", up[2])
+        self.assertIn("(+18,67%)", up[2])
+        self.assertEqual((ok[0], "is-warn" in ok[1]), ("ok", False))
+        self.assertIn("+0,9 kg", ok[2])
+
+    def test_the_overview_has_the_file_facts_and_the_count_breakdown(self):
+        file_id = self.imported(RULE_LINES[9], standard(numbers=GOOD), name="Overview.xlsx")
+        page = self.page(file_id)
+        overview = page[page.index('id="tong-quan"'):page.index('<aside class="line-panels"')]
+        for text in ("Đã nhập", "Tải lên từ web", "emp", "Giờ kế hoạch", "2</span> dòng", "cần xem lại"):
+            self.assertIn(text, re.sub(r"\s+", " ", overview), text)
+
+    def test_the_actions_menu_offers_only_what_fits_the_state(self):
+        file_id = self.imported(RULE_LINES[9])
+        menu = lambda role: re.findall(r'<button[^>]*class="menu-item[^"]*"[^>]*>([^<]+)<', self.page(file_id, role))
+        self.assertEqual(menu("employee"), ["Gỡ"])
+        plan_store.withdraw(self.conn, file_id, self.ids["admin"], T0)
+        self.conn.commit()
+        self.assertEqual(menu("admin"), ["Khôi phục"])
+        self.assertEqual(menu("employee"), [])
+        failed = self.conn.execute(
+            "INSERT INTO plan_files (sha256, content, display_name, source, received_at, status, error) "
+            "VALUES ('f', x'00', 'f.xlsx', 'folder', '2026-12-11T03:00:00+00:00', 'failed', 'x')").lastrowid
+        self.conn.commit()
+        self.assertEqual(menu_for := re.findall(r'<button[^>]*class="menu-item[^"]*"[^>]*>([^<]+)<', self.page(failed)), ["Thử lại", "Gỡ"])
+
+    def test_every_radio_is_the_sites_own_drawn_one_never_the_browsers(self):
+        file_id = self.imported(RULE_LINES[9], standard(numbers=OFF))
+        page = self.page(file_id)
+        radios = re.findall(r"<input type=\"radio\"[^>]*>", page)
+        self.assertEqual(len(radios), 6)
+        self.assertTrue(all('class="choice__radio"' in r for r in radios))
+        self.assertEqual(len(re.findall(r"<input type=\"checkbox\"[^>]*>", page)), 1)  # only the hidden menu switch
+        css = (Path(__file__).resolve().parent.parent / "hasc" / "web" / "static" / "css" / "app.css").read_text(encoding="utf-8")
+        rule = css[css.index('input[type="checkbox"],\ninput[type="radio"] {'):]
+        rule = rule[:rule.index("}")]
+        self.assertIn("appearance: none", rule)
+        self.assertIn("input[type=\"radio\"]:checked", css)
+
+    def test_the_page_script_opens_the_panel_the_redirect_names(self):
+        js = (Path(__file__).resolve().parent.parent / "hasc" / "web" / "static" / "js" / "plan.js").read_text(encoding="utf-8")
+        self.assertIn("/^#line-(\\d+)$/", js)
+        file_id = self.imported(RULE_LINES[9])
+        line = self.line(file_id)
+        page = self.page(file_id)
+        self.assertIn(f'id="line-{line["id"]}"', page)  # the id the redirect's #line-ID names, for the script and for :target
+        self.assertIn(f'href="#line-{line["id"]}"', page)  # a row opens its panel with no script too
+
+    def test_no_radio_is_preselected_save_starts_disabled_and_corrected_kg_shows_unit(self):
+        file_id = self.imported(standard(customer="OPEN", numbers=OFF), standard(customer="FIXED", numbers=OFF))
+        by = {l["customer"]: l for l in self.conn.execute("SELECT * FROM plan_lines WHERE file_id = ?", (file_id,))}
+        self.correct("employee", file_id, by["FIXED"], "48,8")
+        page = self.page(file_id)
+        radios = re.findall(r'<input type="radio"[^>]*>', page)
+        self.assertGreaterEqual(len(radios), 6)
+        self.assertTrue(all("checked" not in r for r in radios), radios)
+        saves = re.findall(r'<button[^>]*data-save[^>]*>', page)
+        self.assertEqual(len(saves), 2)
+        self.assertTrue(all("disabled" in b for b in saves), saves)
+        # "Đã sửa: 48,8 kg" in both table and panel, plus handled note above confirm
+        table_html = page[page.index('<table class="plan-lines">'):page.index('</table>')]
+        self.assertIn("Đã sửa: 48,8 kg", table_html)
+        fixed_panel = panels(page)[str(by["FIXED"]["id"])]
+        self.assertIn("Đã sửa: 48,8 kg", fixed_panel)
+        self.assertLess(fixed_panel.index("line-panel__handled"), fixed_panel.index('class="confirm"'))
+
+    def test_long_formula_is_collapsed_in_formula_tab_and_never_in_table(self):
+        long_formula = "=SUM(G-1)*H*0.92*J*0.000001+SUM(" + "+".join(f"0*A{n}" for n in range(1, 20)) + ")"
+        row_values = numbers(kl=60.0)
+        row_values = row_values[:6] + (Formula(long_formula, 60.0), row_values[7])
+        file_id = self.imported(standard(customer="LONGF", numbers=row_values))
+        page = self.page(file_id)
+        table_html = page[page.index('<table class="plan-lines">'):page.index('</table>')]
+        self.assertNotIn(long_formula, table_html)
+        self.assertNotIn("Chi tiết công thức", table_html)
+        panel_html = panels(page)[str(self.line(file_id)["id"])]
+        formula_pane = panel_html[panel_html.index('data-pane-body="formula"'):]
+        self.assertIn('<details class="formula-details">', formula_pane)
+        self.assertNotIn('<details class="formula-details" open', formula_pane)
+        self.assertIn("<summary>Chi tiết công thức</summary>", formula_pane)
+        self.assertIn(long_formula, formula_pane)
+
+
 class EndToEnd(PlanPageCase):
     def test_slice_3_an_office_account_uploads_the_worker_imports_and_the_page_clears_what_needs_a_look(self):
         employee, boss, admin = (self.clients[r] for r in ("employee", "boss", "admin"))
@@ -625,18 +821,19 @@ class EndToEnd(PlanPageCase):
         with mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         listing = employee.get("/office/plans").text
-        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng ok 1 cần xem lại 3 đã xử lý 0 hàng bỏ qua 1")
+        self.assertIn('title="1 khớp · 1 bỏ qua · 3 cần xem lại"', listing)
+        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng Cần xem lại 3")
         detail_url = "/office/plans/1"
         page = employee.get(detail_url).text
-        self.assertIn("ASKME", page[page.index("Cần xem lại (3)"):])
+        self.assertEqual(tiles(page)["Cần xem lại"][0], "3")
+        self.assertIn("ASKME", page)
         self.assertIn("in 60 kg, công thức ra 48,8 kg", page)
         ask, fix, short = (self.conn.execute("SELECT * FROM plan_lines WHERE customer = ?", (c,)).fetchone()
                            for c in ("ASKME", "FIXME", "ACME"))
         self.assertEqual(self.keep("employee", 1, ask).status_code, 303)
         self.assertEqual(self.correct("boss", 1, fix, "48,8").status_code, 303)
         page = boss.get(detail_url).text
-        self.assertIn("Cần xem lại (1)", page)
-        self.assertIn("Đã xử lý (2)", page)
+        self.assertEqual((tiles(page)["Cần xem lại"][0], tiles(page)["Đã xác nhận"][0]), ("1", "2"))
         self.assertIn("Đã giữ", page)
         self.assertIn("Đã sửa: 48,8", page)
         self.assertEqual(self.target(ask["id"]), 60.0)

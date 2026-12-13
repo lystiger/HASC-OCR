@@ -1,77 +1,116 @@
 {% extends "office_base.html" %}
+{% from "_icons.html" import icon, status_icon %}
+{% from "_buttons.html" import button %}
 
 {% block nav_office_active %}is-active{% endblock %}
 
 {% block title %}Danh sách biểu mẫu cần kiểm tra – HASC VN{% endblock %}
 
 {% block content %}
-<div class="page">
-  <div class="page-header">
-    <div>
+<div class="page office-page">
+  <header class="page-header office-header">
+    <div class="office-header__title">
       <h1>Quản lý biểu mẫu sản xuất</h1>
       <p class="page-header__sub">Biểu mẫu Cần kiểm tra, Đang kiểm tra và Lỗi (ưu tiên quá hạn lên đầu)</p>
     </div>
-  </div>
-
-  <div class="card" style="margin-bottom: 1rem; padding: 1rem 1.25rem;">
-    <form method="get" action="/office/report" class="inline-form" data-no-loading>
-      <div class="form-field" style="margin-bottom: 0;">
-        <label for="daily-report-date" style="font-size: 0.85rem;">Báo cáo sản xuất ngày</label>
+    <form method="get" action="/office/report" class="office-report" data-no-loading>
+      <label for="daily-report-date" class="office-report__label">Báo cáo sản xuất ngày</label>
+      <div class="office-report__controls">
         <input type="date" id="daily-report-date" name="date" value="{{ yesterday }}" required />
-      </div>
-      <button type="submit" class="btn">Tải báo cáo ngày</button>
-    </form>
-  </div>
-
-  <!-- Filter Form (Works as plain GET form) -->
-  <div class="card" style="margin-bottom: 1.5rem; padding: 1rem 1.25rem;">
-    <form method="get" action="/office" class="filter-form" data-loading="Đang lọc...">
-      <div class="form-field" style="margin-bottom: 0;">
-        <label for="machine-select" style="font-size: 0.85rem;">Máy</label>
-        <select id="machine-select" name="machine">
-          <option value="">Tất cả máy</option>
-          <option value="T1" {% if filters.machine == 'T1' %}selected{% endif %}>T1</option>
-          <option value="T3" {% if filters.machine == 'T3' %}selected{% endif %}>T3</option>
-          <option value="T6" {% if filters.machine == 'T6' %}selected{% endif %}>T6</option>
-          <option value="Zalo" {% if filters.machine == 'Zalo' %}selected{% endif %}>Zalo</option>
-        </select>
-      </div>
-
-      <div class="form-field" style="margin-bottom: 0;">
-        <label for="date-input" style="font-size: 0.85rem;">Ngày sản xuất</label>
-        <input type="date" id="date-input" name="date" value="{{ filters.date }}" />
-      </div>
-
-      <div class="form-field" style="margin-bottom: 0;">
-        <label for="shift-select" style="font-size: 0.85rem;">Ca</label>
-        <select id="shift-select" name="shift">
-          <option value="">Tất cả ca</option>
-          <option value="1" {% if filters.shift|string == '1' %}selected{% endif %}>Ca 1</option>
-          <option value="2" {% if filters.shift|string == '2' %}selected{% endif %}>Ca 2</option>
-        </select>
-      </div>
-
-      <div class="form-field" style="margin-bottom: 0;">
-        <label for="status-select" style="font-size: 0.85rem;">Trạng thái</label>
-        <select id="status-select" name="status">
-          <option value="" {% if not filters.status %}selected{% endif %}>Cần xử lý</option>
-          <option value="needs_review" {% if filters.status == 'needs_review' %}selected{% endif %}>Cần kiểm tra</option>
-          <option value="in_review" {% if filters.status == 'in_review' %}selected{% endif %}>Đang kiểm tra</option>
-          <option value="failed" {% if filters.status == 'failed' %}selected{% endif %}>Lỗi</option>
-          <option value="reviewed" {% if filters.status == 'reviewed' %}selected{% endif %}>Đã kiểm tra</option>
-          <option value="all" {% if filters.status == 'all' %}selected{% endif %}>Tất cả trạng thái</option>
-        </select>
-      </div>
-
-      <div class="filter-form__actions">
-        <button type="submit" class="btn btn--secondary">Lọc</button>
-        <a href="/office" class="btn btn--secondary">Làm mới</a>
+        {{ button("Tải báo cáo ngày", variant="primary", size="md", type="submit", icon_name="download") }}
       </div>
     </form>
-  </div>
+  </header>
 
-  <!-- Sheet List Container with HTMX Polling and Fallback Plain Page -->
-  <div class="card" style="padding: 0; overflow: hidden;">
+  <section class="office-summary" aria-label="Tổng hợp hàng chờ">
+    <div class="office-tiles">
+      <a href="{{ summary.urls.total }}" class="office-tile{% if not filters.status %} is-active{% endif %}"{% if not filters.status %} aria-current="page"{% endif %}>
+        <span class="office-tile__head">
+          <span class="office-tile__icon office-tile__icon--neutral">{{ icon("document", 16) }}</span>
+          <span class="office-tile__label">Tổng biểu mẫu</span>
+        </span>
+        <span class="office-tile__value num">{{ summary.total }}</span>
+      </a>
+      <a href="{{ summary.urls.needs_review }}" class="office-tile office-tile--warning{% if filters.status == 'needs_review' %} is-active{% endif %}"{% if filters.status == 'needs_review' %} aria-current="page"{% endif %}>
+        <span class="office-tile__head">
+          <span class="office-tile__icon office-tile__icon--warning">{{ status_icon("half") }}</span>
+          <span class="office-tile__label">Cần kiểm tra</span>
+        </span>
+        <span class="office-tile__value num">{{ summary.needs_review }}</span>
+      </a>
+      <a href="{{ summary.urls.in_review }}" class="office-tile office-tile--info{% if filters.status == 'in_review' %} is-active{% endif %}"{% if filters.status == 'in_review' %} aria-current="page"{% endif %}>
+        <span class="office-tile__head">
+          <span class="office-tile__icon office-tile__icon--info">{{ status_icon("three-quarter") }}</span>
+          <span class="office-tile__label">Đang kiểm tra</span>
+        </span>
+        <span class="office-tile__value num">{{ summary.in_review }}</span>
+      </a>
+      <a href="{{ summary.urls.failed }}" class="office-tile office-tile--danger{% if filters.status == 'failed' %} is-active{% endif %}"{% if filters.status == 'failed' %} aria-current="page"{% endif %}>
+        <span class="office-tile__head">
+          <span class="office-tile__icon office-tile__icon--danger">{{ status_icon("x") }}</span>
+          <span class="office-tile__label">Lỗi</span>
+        </span>
+        <span class="office-tile__value num">{{ summary.failed }}</span>
+      </a>
+    </div>
+    <p class="office-tiles__note">
+      {% if summary.scoped %}Số liệu theo hàng chờ cần xử lý đang lọc (Cần kiểm tra, Đang kiểm tra, Lỗi). Chọn ô để lọc nhanh.
+      {% else %}Số liệu theo toàn hàng chờ cần xử lý (Cần kiểm tra, Đang kiểm tra, Lỗi). Chọn ô để lọc nhanh.{% endif %}
+    </p>
+  </section>
+
+  <!-- Table card: aligned toolbar directly above the table -->
+  <div class="card card--table office-table-card">
+    <div class="office-toolbar">
+      <form method="get" action="/office" class="filter-form office-filter-form" data-loading="Đang lọc...">
+        <div class="form-field">
+          <label for="machine-select">Máy</label>
+          <select id="machine-select" name="machine">
+            <option value="">Tất cả máy</option>
+            <option value="T1" {% if filters.machine == 'T1' %}selected{% endif %}>T1</option>
+            <option value="T3" {% if filters.machine == 'T3' %}selected{% endif %}>T3</option>
+            <option value="T6" {% if filters.machine == 'T6' %}selected{% endif %}>T6</option>
+            <option value="Zalo" {% if filters.machine == 'Zalo' %}selected{% endif %}>Zalo</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label for="date-input">Ngày sản xuất</label>
+          <input type="date" id="date-input" name="date" value="{{ filters.date }}" />
+        </div>
+
+        <div class="form-field">
+          <label for="shift-select">Ca</label>
+          <select id="shift-select" name="shift">
+            <option value="">Tất cả ca</option>
+            <option value="1" {% if filters.shift|string == '1' %}selected{% endif %}>Ca 1</option>
+            <option value="2" {% if filters.shift|string == '2' %}selected{% endif %}>Ca 2</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label for="status-select">Trạng thái</label>
+          <select id="status-select" name="status">
+            <option value="" {% if not filters.status %}selected{% endif %}>Cần xử lý</option>
+            <option value="needs_review" {% if filters.status == 'needs_review' %}selected{% endif %}>Cần kiểm tra</option>
+            <option value="in_review" {% if filters.status == 'in_review' %}selected{% endif %}>Đang kiểm tra</option>
+            <option value="failed" {% if filters.status == 'failed' %}selected{% endif %}>Lỗi</option>
+            <option value="reviewed" {% if filters.status == 'reviewed' %}selected{% endif %}>Đã kiểm tra</option>
+            <option value="all" {% if filters.status == 'all' %}selected{% endif %}>Tất cả trạng thái</option>
+          </select>
+        </div>
+
+        <div class="filter-form__actions">
+          {{ button("Lọc", variant="tertiary", size="md", type="submit") }}
+          <a href="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" class="cds-link cds-link--md">Làm mới</a>
+          {% if has_filters %}
+          <a href="/office" class="cds-link cds-link--md office-clear-filter">Xoá bộ lọc</a>
+          {% endif %}
+        </div>
+      </form>
+    </div>
+
+    <!-- Sheet List Container with HTMX Polling and Fallback Plain Page -->
     <div id="office-sheet-list"
          hx-get="/office/sheets/partial?machine={{ filters.machine }}&date={{ filters.date }}&shift={{ filters.shift }}&status={{ filters.status }}"
          hx-trigger="every 5s"

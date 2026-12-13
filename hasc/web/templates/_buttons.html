@@ -1,0 +1,112 @@
+{# Shared Carbon interaction macros: buttons, link buttons, icon buttons, menus, and file uploader.
+   Import with: {% from "_buttons.html" import button, link_button, icon_button, overflow_menu, menu_button, file_uploader %} #}
+{% from "_icons.html" import icon %}
+
+{# Standard Carbon button.
+   variant: primary | secondary | tertiary | ghost | danger | danger-tertiary | danger-ghost
+   size: sm (32px) | md (40px, default) | lg (48px) #}
+{% macro button(label, variant="primary", size="md", type="button", icon_name=None, name=None, value=None, id=None, disabled=False, full=False, classes="", attrs="", icon_left=False) -%}
+<button type="{{ type }}"
+  {%- if id %} id="{{ id }}"{% endif %}
+  {%- if name %} name="{{ name }}"{% endif %}
+  {%- if value is not none %} value="{{ value }}"{% endif %}
+  class="btn btn--{{ variant }} btn--{{ size }}{% if icon_name %} btn--has-icon{% endif %}{% if full %} btn--full{% endif %}{% if classes %} {{ classes }}{% endif %}"
+  {%- if disabled %} disabled{% endif %}
+  {%- if attrs %} {{ attrs|safe }}{% endif %}>{% if icon_name and icon_left %}{{ icon(icon_name, 16) }}{% endif %}{{ label }}{% if icon_name and not icon_left %}{{ icon(icon_name, 16) }}{% endif %}</button>
+{%- endmacro %}
+
+{# Button-styled <a> ONLY for file downloads or a page's sole primary CTA on a dead-end state (never routine navigation). #}
+{% macro link_button(label, href, variant="primary", size="md", icon_name=None, download=False, target=None, rel=None, full=False, classes="", attrs="") -%}
+<a href="{{ href }}"
+  class="btn btn--{{ variant }} btn--{{ size }}{% if icon_name %} btn--has-icon{% endif %}{% if full %} btn--full{% endif %}{% if classes %} {{ classes }}{% endif %}"
+  {%- if download %} download{% endif %}
+  {%- if target %} target="{{ target }}"{% endif %}
+  {%- if rel %} rel="{{ rel }}"{% endif %}
+  {%- if attrs %} {{ attrs|safe }}{% endif %}>{{ label }}{% if icon_name %}{{ icon(icon_name, 16) }}{% endif %}</a>
+{%- endmacro %}
+
+{# Square icon-only ghost button with accessible name and styled hover/focus tooltip.
+   size: sm (32px) | md (40px) | lg (48px)
+   tone: light | dark
+   tooltip_pos: bottom | top | left | right
+   tooltip_align: center | start | end #}
+{% macro icon_button(icon_name, label, tooltip=None, size="md", tone="light", href=None, type="button", icon_size=None, disabled=False, aria_disabled=False, tooltip_pos="bottom", tooltip_align="center", id=None, classes="", attrs="") -%}
+{%- set isize = icon_size or (20 if size == 'lg' else 16) -%}
+{%- set tip = tooltip or label -%}
+{%- if href -%}
+<a href="{{ href }}"
+  {%- if id %} id="{{ id }}"{% endif %}
+  class="icon-btn icon-btn--{{ size }} icon-btn--{{ tone }}{% if classes %} {{ classes }}{% endif %}"
+  aria-label="{{ label }}"
+  data-tooltip="{{ tip }}"
+  data-tooltip-pos="{{ tooltip_pos }}"
+  data-tooltip-align="{{ tooltip_align }}"
+  {%- if attrs %} {{ attrs|safe }}{% endif %}>{{ icon(icon_name, isize) }}</a>
+{%- else -%}
+<button type="{{ type }}"
+  {%- if id %} id="{{ id }}"{% endif %}
+  class="icon-btn icon-btn--{{ size }} icon-btn--{{ tone }}{% if classes %} {{ classes }}{% endif %}"
+  aria-label="{{ label }}"
+  data-tooltip="{{ tip }}"
+  data-tooltip-pos="{{ tooltip_pos }}"
+  data-tooltip-align="{{ tooltip_align }}"
+  {%- if disabled %} disabled{% endif %}
+  {%- if aria_disabled %} aria-disabled="true"{% endif %}
+  {%- if attrs %} {{ attrs|safe }}{% endif %}>{{ icon(icon_name, isize) }}</button>
+{%- endif -%}
+{%- endmacro %}
+
+{# Borderless ghost overflow menu (⋯) for table rows, cards, and headers. Use with {% call overflow_menu(...) %}...{% endcall %}. #}
+{% macro overflow_menu(label="Thao tác", tooltip=None, size="sm", icon_name="dots", tooltip_pos="top", tooltip_align="end", classes="") -%}
+{%- set tip = tooltip or label -%}
+<details class="row-menu cds-menu cds-menu--overflow cds-menu--{{ size }}{% if classes %} {{ classes }}{% endif %}">
+  <summary class="icon-btn icon-btn--{{ size }} icon-btn--light" aria-label="{{ label }}" data-tooltip="{{ tip }}" data-tooltip-pos="{{ tooltip_pos }}" data-tooltip-align="{{ tooltip_align }}">{{ icon(icon_name, 16) }}</summary>
+  <div class="row-menu__panel cds-menu__panel" role="menu">
+    {{ caller() }}
+  </div>
+</details>
+{%- endmacro %}
+
+{# Carbon Menu Button (label left, caret right) opening a list of equal actions. Use with {% call menu_button(...) %}...{% endcall %}. #}
+{% macro menu_button(label, variant="tertiary", size="md", classes="") -%}
+<details class="row-menu cds-menu cds-menu--button cds-menu--{{ size }}{% if classes %} {{ classes }}{% endif %}">
+  <summary class="btn btn--{{ variant }} btn--{{ size }} btn--has-icon" aria-label="{{ label }}">{{ label }}{{ icon("chevron-down", 16) }}</summary>
+  <div class="row-menu__panel cds-menu__panel" role="menu">
+    {{ caller() }}
+  </div>
+</details>
+{%- endmacro %}
+
+{# Carbon File Uploader: heading, limits description, drag-and-drop zone + tertiary picker, file item with × remove & inline error,
+   and submit button disabled until a valid file is selected (guarded against double submit). #}
+{% macro file_uploader(id, name, heading, description, accept, picker_label="Chọn tệp", submit_label="Tải lên", submit_variant="primary", size="md", max_mb=None, extensions="", dropzone=True, required=True, empty_text="Chưa chọn tệp", aria_label=None, classes="", auto_submit=False) -%}
+<div class="cds-uploader{% if auto_submit %} cds-uploader--auto{% endif %}{% if classes %} {{ classes }}{% endif %}" data-uploader{% if auto_submit %} data-auto-submit{% endif %}{% if max_mb %} data-max-mb="{{ max_mb }}"{% endif %}{% if extensions %} data-extensions="{{ extensions }}"{% endif %}>
+  {% if heading %}<label class="cds-uploader__heading" for="{{ id }}">{{ heading }}</label>{% endif %}
+  {% if description %}<p class="cds-uploader__desc">{{ description }}</p>{% endif %}
+  <div class="file-pick{% if dropzone %} file-pick--drop cds-uploader__drop{% endif %}" role="group" aria-label="{{ aria_label or heading or picker_label }}">
+    <div class="cds-uploader__controls">
+      <label class="{% if auto_submit and dropzone %}sr-only{% else %}btn btn--tertiary btn--{{ size }}{% endif %} file-pick__option">
+        {{ picker_label }}
+        <input type="file" id="{{ id }}" name="{{ name }}" accept="{{ accept }}"{% if required %} required{% endif %} aria-label="{{ aria_label or heading or picker_label }}" />
+      </label>
+      {% if dropzone %}
+      {% if auto_submit %}
+      <span class="cds-uploader__drop-hint">Kéo thả tệp vào đây hoặc <button type="button" class="cds-link cds-uploader__trigger" data-uploader-trigger>chọn tệp</button>; tệp được gửi ngay khi chọn.</span>
+      {% else %}
+      <span class="cds-uploader__drop-hint">hoặc kéo thả tệp vào đây, hoặc <button type="button" class="cds-link cds-uploader__trigger" data-uploader-trigger>chọn từ máy</button></span>
+      {% endif %}
+      {% endif %}
+    </div>
+    <div class="cds-uploader__list" data-uploader-list aria-live="polite"></div>
+    <span class="file-pick__name sr-only" data-empty="{{ empty_text }}" aria-live="polite">{{ empty_text }}</span>
+  </div>
+  {% if submit_label and auto_submit %}
+  {# Sent on pick by ui.js; the button exists only for a browser without JavaScript. #}
+  <noscript><div class="cds-uploader__actions">{{ button(submit_label, variant=submit_variant, size=size, type="submit") }}</div></noscript>
+  {% elif submit_label %}
+  <div class="cds-uploader__actions">
+    {{ button(submit_label, variant=submit_variant, size=size, type="submit", disabled=True, classes="cds-uploader__submit", attrs='data-uploader-submit') }}
+  </div>
+  {% endif %}
+</div>
+{%- endmacro %}

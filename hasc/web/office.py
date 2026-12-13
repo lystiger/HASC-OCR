@@ -4,7 +4,7 @@ import io
 from pathlib import Path
 import sqlite3
 from typing import Any, Optional
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
@@ -238,6 +238,25 @@ class ConfirmRequest(BaseModel):
 # -----------------------------------------------------------------------------
 
 
+def _office_url(
+    machine: str | None = None,
+    date: str | None = None,
+    shift: int | None = None,
+    status: str | None = None,
+) -> str:
+    """Build a /office link preserving active filters."""
+    params = []
+    if machine:
+        params.append(("machine", machine))
+    if date:
+        params.append(("date", date))
+    if shift is not None:
+        params.append(("shift", str(shift)))
+    if status:
+        params.append(("status", status))
+    return "/office?" + urlencode(params) if params else "/office"
+
+
 def render_office_screen(
     request: Request,
     user: dict,
@@ -255,14 +274,42 @@ def render_office_screen(
         status=status,
         include_all_statuses=(status is not None),
     )
+    queue_sheets = (
+        sheets
+        if status is None
+        else get_office_sheets(
+            conn=conn,
+            machine=machine,
+            production_date=date,
+            shift=shift,
+            status=None,
+            include_all_statuses=False,
+        )
+    )
+    summary = {
+        "total": len(queue_sheets),
+        "needs_review": sum(1 for s in queue_sheets if s["status"] == "needs_review"),
+        "in_review": sum(1 for s in queue_sheets if s["status"] == "in_review"),
+        "failed": sum(1 for s in queue_sheets if s["status"] == "failed"),
+        "scoped": bool(machine or date or shift),
+        "urls": {
+            "total": _office_url(machine=machine, date=date, shift=shift),
+            "needs_review": _office_url(machine=machine, date=date, shift=shift, status="needs_review"),
+            "in_review": _office_url(machine=machine, date=date, shift=shift, status="in_review"),
+            "failed": _office_url(machine=machine, date=date, shift=shift, status="failed"),
+        },
+    }
     templates = request.app.state.templates
     yesterday = (datetime.now().date() - timedelta(days=1)).isoformat()
+    has_filters = bool(machine or date or shift is not None or status)
     return templates.TemplateResponse(
         request=request,
         name="office.html",
         context={
             "user": user,
             "sheets": sheets,
+            "summary": summary,
+            "has_filters": has_filters,
             "yesterday": yesterday,
             "filters": {
                 "machine": machine or "",

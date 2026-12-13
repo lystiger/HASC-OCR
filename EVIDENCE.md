@@ -296,3 +296,150 @@ Screenshots (made-up data, `scripts/upload_shots.py`), opened and checked: [Kế
 Known limit, kept: a toast (5 s, 8 s for an error) can sit over content that has scrolled up under it, as any fixed overlay does; it never covers the bar and never the foot of the page. R4-03 (the tabs need JavaScript) is not changed, by instruction.
 
 Sandbox: `~/.venv` does not exist in this sandbox, so `./scripts/check` ran with `PYTHON=/tmp/venv-hasc/bin/python` (a venv built from `requirements.txt`, openpyxl 3.1.5).
+
+## UI polish A+B+C (branch `feat/ui-polish`)
+
+**Design record.** ui-ux-pro-max (`search.py "factory production OCR review dashboard back-office data-dense forms Vietnamese" --design-system`) suggested Data-Dense Dashboard with a blue/amber palette. The brief overrides it ("keep the existing palette and tokens"), so the site keeps its own `--color-*` tokens and Inter. Only the five badge tones are new (green, amber, blue, red, slate, each with its own background and border). `~/Projects/agent-stack/LysOmarchy/design/taste.md` was read from the host's mounted copy: light mode, sans type and medium radius rank well in it, and the existing site already has all three, so nothing was restyled. The taste file says Data-Dense is Lystiger's weakest density; the changes therefore add room (13px badges, 44px fields) instead of density.
+
+**Proof.** Tests `tests/test_ui_polish.py` (22 tests: `BadgeCss`, `Macros`, `Pages`, `PlanBadges`, `NoBrowserDefaults`, `Layout`, `DateParsing`). `./scripts/check` result: `Ran 1084 tests in 857.328s OK`, `Ran 22 tests ... OK` (scorer), `All checks passed successfully.` Browser check `scripts/ui_check.js` on `scripts/ui_seed.py` data, last lines:
+
+```
+ok   1440 /operator
+ok   1440 /login
+ok   1440 /forgot-password
+36 page checks, 0 problems
+```
+
+It checks, per page at 375 and 1440 px: page width, sidebar height against page height (desktop), file inputs outside `.file-pick`, `appearance` of every select and whether its longest option fits, every date field is a dd/mm/yyyy box that sends ISO, one height for one-line fields, badge text contrast >= 4.5:1 and size >= 12.5px (computed from styles), and Kế hoạch actions on one line. Before the fixes it reported the cut options of the status select at 375 px and fields of 44 and 45 px; both are fixed. Screenshots: `evidence/ui-polish/` (same names as `runs/ui/before/`). Rebuild: `python scripts/ui_seed.py <empty dir>`, serve with `HASC_DB_PATH=<dir>/hasc.db`, then `node scripts/ui_shots.js <url> <out>` and `node scripts/ui_check.js <url>`.
+
+**Choices.**
+
+- One macro file `hasc/web/templates/_badges.html` owns the status-to-tone table (`status`, `count`, `badge`). `plans_page.STATUS_BADGES` is gone. Tone icons (check, !, ring, x, dash) are CSS masks, so colour is not the only signal.
+- "Đã xử lý" and "Đã giữ/Đã sửa" (a plan line someone resolved) are neutral, like "hàng bỏ qua". "Đã vô hiệu hóa" (account) is neutral like "Đã gỡ", not red. "Đang tải (n lần)" (Zalo) is info. "Đã lưu, chờ xử lý" (Zalo) is info. AI call outcomes: Tốt success, interrupted warning, other failures danger.
+- Dates: ui.js turns every `input[type=date]` into a text box (`dd/mm/yyyy`, typed with auto slashes) plus a calendar button that calls `showPicker()` on the hidden native input, which stays in the form with its name, so the server still receives `yyyy-mm-dd`. On a coarse pointer (phone) the box is read-only and a tap opens the native date wheel. Without JavaScript the native input shows. The calendar popup itself is the browser's own.
+- Selects: one global rule (not a class), so a new select cannot be forgotten. Fields are 44px high; `.plan-correct` and the row menu keep their smaller size on purpose.
+- Sidebar: the `<aside>` is now absolutely positioned at the full height of the page with a sticky 100vh inner box, so the dark column has the page's height and the menu stays in view.
+- Hồ sơ list below 640 px is one card per sheet (same cells, same link). The upload list switches to cards by container width (`@container`), so it also becomes cards in the narrow side column on a desktop. Accounts and AI tables still scroll inside their own box on a phone.
+
+**Seen but not changed.** On /operator a sheet with status Lỗi still shows "Hợp lệ" in "Kết quả kiểm tra" (the template shows it whenever there are no problems and the status is past reading). That is existing behaviour, not styling.
+
+## UI polish A2: restraint pass (branch `feat/ui-polish`, after Lystiger rejected round 1)
+
+**Goal.** Kế hoạch list was a mess (six pills per row, `ok 0` pills, normal states as loud as Lỗi, a repeated "giờ lưu trong tệp", underlined names, a stretched error row, Gỡ as a full button). Rules 1-8 of the brief now apply on every page. Style followed: Astryx Neutral (rank 1 for a review workspace in `taste.md`): quiet neutral surfaces, one type scale, medium radius, normal density. ui-ux-pro-max was not re-run; round 1's design record stands.
+
+**What changed.**
+
+- `_badges.html` keeps the one mapping and adds the `text` variant. `status()` returns a badge only for action states (`needs_review`, `failed`, `open`, `needs_check`, `interrupted`, `timeout`, `invalid_reply`, `transport_error`) and status text (an 8 px dot in the tone colour, plain words, no box) for everything else. `count()` prints nothing for 0. New `counts()` prints "**38** dòng · 28 ok · 2 đã xử lý · 2 bỏ qua" as one muted line, zero counts left out, then the `cần xem lại N` badge only when N > 0. The `icon=false` plain badge and `badge--zero` are deleted (no caller was left).
+- Kế hoạch list: name cell is weight 500, no underline (underline on hover/focus), one line with ellipsis, full name in `title`, source as a muted second line. The header says "Giờ kế hoạch (trong tệp)" once; only a row whose time is "theo giờ nhận" shows its source. Error text is one muted ellipsis line. Actions are three fixed slots (Xem, Thử lại on failed rows only, ⋯ menu), so every button has one width. Gỡ and Khôi phục live in the ⋯ menu (same `row-menu` as accounts). A withdrawn row is muted in every cell and button, not by dimming the whole row, so an open menu stays readable.
+- Tables everywhere: header text muted, 600, 13 px; equal cell padding and vertical centring; tabular figures; numeric columns (`num-col`) right-aligned on plan detail and the AI tables; account rows have one height with or without a menu; last-row menus open upward so they stay inside the page.
+- Per page: `ok`, `Đã nhận`, `Đã nhập`, `Hoạt động`, `Trực tuyến`, `Ngoại tuyến`, `Đang xử lý`, `Hợp lệ` and the like are status text. "Quá hạn" is status text too (its row is already tinted). Chủ sở hữu, a form code and an account-history action are plain text, not badges. A cell never holds two badges (Tổng KL lệch next to cần xem lại becomes text).
+- Phones: accounts, the reset-request table and the history table were scrolling sideways (round 1 and before); they are now one card per row (`stack-phone`), so Trạng thái and Thao tác are reachable.
+- `scripts/ui_seed.py` now writes a few account events and one pending reset request so the accounts and history pages can be looked at with data.
+
+**Proof.** `tests/test_ui_polish.py` (28 tests): the mapping returns `text` for normal states and `badge` for action states, `count(…, 0)` is empty, `counts()` omits zeros and has one badge only for open lines, one badge per cell on the sheet list and the plan list, Xem always / Thử lại only on failed rows / Gỡ and Khôi phục in the menu. Two older tests in `tests/test_plan_page.py` and one in `tests/test_account_pages.py` were changed for the new copy and class names ("bỏ qua" instead of "hàng bỏ qua", "(trong tệp)" once in the header, `event-label--`). `./scripts/check`: `Ran 1090 tests in 504.150s OK` (full suite), 22 scorer tests OK, `==> All checks passed successfully.` Sandbox: `~/.venv` did not exist, so I built it from `requirements.txt` with `uv`.
+
+`scripts/ui_check.js` now also reports the badge count per page, fails on a table cell with two badges, a badge with a 0 count, a Kế hoạch row with two badges, an underlined link in a table cell (measured with the mouse parked), a desktop table row taller than 1.6x its table's median, and measures selects inside row menus while open.
+
+```
+ok    375 /office  (3 badges)
+ok    375 /office/sheets/1  (0 badges)
+ok    375 /office/sheets/2  (2 badges)
+ok    375 /office/sheets/3  (1 badges)
+ok    375 /office/sheets/6  (1 badges)
+ok    375 /office/upload  (0 badges)
+ok    375 /office/forms  (0 badges)
+ok    375 /office/plans  (4 badges)
+ok    375 /office/plans/1  (11 badges)
+ok    375 /office/plans/3  (1 badges)
+ok    375 /ai  (1 badges)
+ok    375 /admin/accounts  (2 badges)
+ok    375 /admin/accounts/history  (0 badges)
+ok    375 /account  (0 badges)
+ok    375 /change-password  (0 badges)
+ok    375 /operator  (3 badges)
+ok    375 /login  (0 badges)
+ok    375 /forgot-password  (0 badges)
+ok   1440 /office  (3 badges)
+ok   1440 /office/sheets/1  (0 badges)
+ok   1440 /office/sheets/2  (2 badges)
+ok   1440 /office/sheets/3  (1 badges)
+ok   1440 /office/sheets/6  (1 badges)
+ok   1440 /office/upload  (0 badges)
+ok   1440 /office/forms  (0 badges)
+ok   1440 /office/plans  (4 badges)
+ok   1440 /office/plans/1  (11 badges)
+ok   1440 /office/plans/3  (1 badges)
+ok   1440 /ai  (1 badges)
+ok   1440 /admin/accounts  (2 badges)
+ok   1440 /admin/accounts/history  (0 badges)
+ok   1440 /account  (0 badges)
+ok   1440 /change-password  (0 badges)
+ok   1440 /operator  (3 badges)
+ok   1440 /login  (0 badges)
+ok   1440 /forgot-password  (0 badges)
+36 page checks, 0 problems
+```
+
+**Pages, each looked at in `evidence/ui-polish/<page>-375.png` and `-1440.png`.** (Page = rules 1-8 checked, then what I changed after looking.)
+
+- **Hồ sơ list** (`office`): status is text except the badges for Cần kiểm tra and Lỗi; rows equal height; 375 cards keep the one action. Nothing to change after looking.
+- **Hồ sơ detail** (`office_sheets_1, 2, 3, 6`): header shows the status as text with one badge for "ô cần kiểm tra" or "Lỗi"; "gửi lại" became text so the line holds at most the action badges. The review grid has its own header style and was left alone.
+- **Kế hoạch list** (`office_plans`): the first render at 1440 squeezed the file name to "KHS…" because dates, counts and three buttons took the width. I shrank the cell type to 14.4 px, the button slots to 64/80/36 px and the error note to 9 rem; names now show in full up to about 28 characters, then ellipsis. At 375 the ⋯ sat far from Xem; I made the phone actions a plain row. At 375 the first link looked underlined in the screenshot because the mouse was still over it after login, so `ui_shots.js` and `ui_check.js` now park the mouse.
+- **Kế hoạch detail** (`office_plans_1`): counts are one muted line with one badge; the page header said "Đã nhập Tải lên…" with no gap, fixed; the "cần xem lại" badge repeated on all 8 cards under a heading "Cần xem lại (8)", so the cards use status text and the badge stays in the all-lines table; header Gỡ moved into ⋯.
+- **Operator upload and "Biểu mẫu đã gửi"** (`operator`, `office_upload`): progress and result are text; "Đang xử lý" was a blue badge, now text; Cần kiểm tra and Lỗi stay badges; the red problem list is unchanged.
+- **Biểu mẫu in** (`office_forms`): the form code was a grey badge; it is now plain text in the meta line.
+- **AI** (`ai`): "Chưa chạy", "Chưa gửi", "Đang tắt", "Đang bật" are text; "Chưa chứng minh" stays a badge (a health alert). Number columns were left-aligned; right-aligned them. Reasons in the Zalo inbox table are one ellipsis line.
+- **Accounts list** (`admin_accounts`): status and online are text; the "Yêu cầu đặt lại MK" badge is the only badge in its cell; "Chủ sở hữu" is muted text. Row heights differed (a row with no menu was shorter) and the 375 table scrolled sideways with the menu out of reach; fixed both.
+- **Accounts history** (`admin_accounts_history`): the action label was a grey pill, now text. The seed had no events, so I added some; at 375 the table collapsed into tall narrow cells, so it is a card per event now.
+- **Account** (`account`): "Đang chờ" is status text; nothing else to change. **Login, forgot and change password** (`login`, `forgot-password`, `change-password`): no tables, badges or counts; nothing to change.
+
+**Seen, not changed.** The review grid in Hồ sơ detail and the long all-lines table in plan detail still scroll sideways inside their box on a phone, as designed before round 1. The 375 plan detail "Lưu số sửa" button wraps onto two lines.
+
+## UI polish A3: compact phone cards, one row menu, no "Hợp lệ" on failed sheets (branch `feat/ui-polish`)
+
+Each line says what I saw in `evidence/ui-polish/<page>-375.png` / `-1440.png`, taken after the change.
+
+- **Kế hoạch list** (`office_plans`): at 375 every import is one card of 116-172 px (was about 400): name and status on line 1, muted "Nhận 11/12 11:09 · Kế hoạch 11/12 10:30" on line 2, counts and the `cần xem lại` badge on line 3, then Xem / Thử lại / ⋯. The failed import has no counts and no plan time, so it shows the error note in their place. On the first render line 2 read "11:07Kế hoạch" because the status column took width from it; line 2 now spans under the status, and `ui_check` fails if either time is cut off. The withdrawn row had its date dimmed but its time not; the time sits in an element now, so the whole row is evenly muted. At 1440 the table is unchanged, with the full dd/mm/yyyy dates. The source line ("Tải lên từ web · lan") is not shown on a phone card; it stays in the name's tooltip and on the desktop row.
+- **Operator "Biểu mẫu đã gửi"** (`operator`): at 375 and in the 1440 side column each upload is a card of 94-123 px with no label column: "T2 · Ca 3 · 10/12 · Tờ 1 · mặt trước" and the status on the right (the sheet text wraps to a second line beside a wide badge), the send time muted, then the check result. T3 with status Lỗi shows no result line; the three read sheets show "Hợp lệ", the two unread ones "Đang xử lý", and the flagged one its "Cuộn 4: Không đọc được".
+- **Accounts** (`admin_accounts`): the "Thao tác ▾" text button is now the same ⋯ button as Kế hoạch, in the same size. At 1440 it sits in the Thao tác column and its menu (role, reset, logout, disable) opens right-aligned under it; at 375 it sits left under the card and the menu opens inside the screen (x 33 to 303 of 375). Panels were opened and measured at both widths; no page scrolls sideways.
+- **Kế hoạch detail** (`office_plans_1`): the header ⋯ already was this button; it now has the aria-label "Thao tác" like the others. No visible change.
+- **Hồ sơ list** (`office`), sheet details, upload, forms, AI, account pages, login: no change in markup or style; the screenshots only differ by the seed's new timestamps. Hồ sơ cards at 375 are 170 px, inside the 200 px limit.
+
+`scripts/ui_check.js` now also fails when a list card (`.sheet-table`, `#plan-list`, `.table-stack` rows) is taller than 200 px at 375 px, or when a plan card's line 2 is cut off. Run against the seed: Hồ sơ 170 px, Kế hoạch 116-172 px, operator 94-123 px. With the limit at 120 px the same check reports 15 cards, so it does fail.
+
+**Seen, not changed.** A failed sheet that still has flagged cells from an earlier read shows no result line either (the brief says a failed sheet shows nothing). The row-menu panel at 601-900 px on the accounts page was not looked at.
+
+## UI Carbon: the new look from Lystiger's mockup (branch `feat/ui-carbon`)
+
+**Direction.** The brief is `runs/ui/carbon-mockup.png` (IBM Carbon style). `ui-ux-pro-max` was run (`--design-system "factory production data office admin Carbon enterprise dashboard table"`); it proposed a dark glassmorphism style, which does not fit a light office tool and was not used. `taste.md` ranks light, sans, normal-density, medium-radius styles first and "sharp" corners low; the mockup is square-cornered, and taste.md says a project brief overrides it, so the mockup won. Tokens (`:root` in `app.css`): primary #0f62fe (hover #0353e9), page white, borders #e0e0e0, layer #f4f4f4, text #161616, muted #525252, warning #fcf4d6 / #8e6a00, danger #da1e28, success #24a148 (marks) with #0e6027 for text, radius 2 px. I sampled the mockup's sidebar (about #171919) and used #1b1f21; the brief's #21272a was lighter than the picture.
+
+**Compare image.** `evidence/ui-carbon/compare-plan-detail.png`: the mockup on top, the real page (`/office/plans/4#line-41`, seeded line 12, "Công ty Nhựa Đông Á") below, both 1672x941. I opened it. Differences I left, and why:
+
+1. **Top bar.** The logo replaces "IBM | HASC Vietnam Co., Ltd."; the search, bell, help and app-grid icons are not drawn (no function in this app).
+2. **Sidebar.** Same groups, items, icons, active fill and 4 px bar, user at the bottom with a menu holding "Tài khoản của tôi" and "Đăng xuất". There is one extra row, "Thu gọn", above the user: the existing collapse-to-icon-rail control, kept because removing a working feature was not asked for. The bar is #4589ff, not #0f62fe, because #0f62fe is 2.4:1 on the dark column.
+3. **Table.** No checkbox column (it would do nothing), no "#" column (it repeated the row number of the next column), no "⋯" button beside the filter (nothing to put in it). Dày and Khổ read "1200" where the mockup reads "1.200": the page shows the text the workbook has.
+4. **Search box and filter.** Borders are #8d8d8d (3.3:1) where the mockup's are light grey (fails the 3:1 rule for fields). The status filter has 2 px corners; the mockup's is a pill (brief: square or 2 px).
+5. **Weights.** The served Inter has 400, 500, 700 only, so "semibold" 600 renders as 700; titles and tile numbers look a little heavier.
+6. **Panel.** Extra lines the mockup lacks, kept from today's page: "Lý do cần xem lại: …", "Mục tiêu" when there is one, the "Tổng KL lệch" badge, and who handled the line. The typed-value box wraps under its label below 1600 px (28 rem panel at 1600+, 26 rem below).
+7. **Tiles.** "Tổng KL (tệp)" / "(tính)" show a muted "từ 37/38 dòng" when some lines have no value, so a partial sum is not passed off as a total. With the panel open between 1200 and 1599 px the tile icons are hidden so the labels fit.
+8. **Header.** The breadcrumb's last item is the file name without ".xlsx" (cut with an ellipsis when long), not a hand-shortened "KHSX 14.12". "⋯" holds one existing link, "Danh sách kế hoạch" (the old back link), so it is not a dead button. Rows with a plan to look at come first, then the others in file order.
+9. **Type.** Table text is 14 px; "Chênh lệch" uses #8e6a00 on open lines (the mockup's orange is a little redder); a zero difference shows "0 kg" with no percent.
+10. **Badges** stay pills (the mockup's are pills); corners elsewhere are 2 px.
+
+**Decisions.** Login: the logo is in the near-black bar above the form on every page that has no sidebar (login, forgot and change password, operator), not repeated in the card. The poster `zalo_qr_poster` keeps its own printed logo and bot name (it is a sheet to print) in the new blue and greys. Panel ids are `line-ID`, the same as the old redirects' `#line-ID`; without a script the CSS `:target` shows that panel under the table, each of its three choices is its own form with its own submit button ("Giữ số in", "Dùng số tính", "Lưu số sửa"), and with `ui.js` / `plan.js` the radios and one "Lưu xác nhận" take over. A handled line stays editable, as before; only an ok line or a withdrawn file is read-only. A bug found on the way: the sidebar's `transition: width` made full-page captures squeeze it, so the transition is gone (and `ui_shots.js` now captures with a window as tall as the page).
+
+**Pages, each opened in `evidence/ui-carbon/<page>-375.png` and `-1440.png`.**
+
+- **Hồ sơ list** (`office`): black bar with the logo, sidebar with the blue bar on Hồ sơ, white page, title 28 px; filter fields are 40 px with square corners; blue primary, white secondary; Cần kiểm tra is the yellow pill badge, Lỗi the red one, Đang kiểm tra text with a blue dot. At 375: Menu, logo and the user name in the bar; cards of about 170 px with a full-width button.
+- **Hồ sơ detail** (`office_sheets_1, 2, 3, 6`): the review grid still fills the window under the 64 px bar (the height formula now subtracts it), photo left, table right, the green Xác nhận button. At 375 the buttons are 2 per row and the photo above the table, as before.
+- **Tải ảnh lên** (`office_upload`) and **operator** (`operator`): the operator frame has the bar with "Tài khoản / Đăng xuất" links in white, no sidebar. The upload card, the dashed picker, the blue "Gửi" and the cards of "Biểu mẫu đã gửi" are in the new colours. The old yellow note became the shared warning alert.
+- **Biểu mẫu in** (`office_forms`): square card with the preview, blue "Mở để in".
+- **Kế hoạch list** (`office_plans`): unchanged layout; blue "Tải lên", the dashed picker, the status dots, the yellow count badge, the ⋯ buttons. 375 cards are as in A3 (116-172 px).
+- **Kế hoạch detail** (`office_plans_1`, 38 lines): breadcrumb, title, meta line with the green check, tabs, five tiles (8 lines to review in the warning tile), search, filter, a table with 25 rows, "Hiển thị 1–25 của 38 dòng", pager 1 2. At 375 the tiles are 2 per row and each line is a card: "sheet · row" and the badge, machine and customer, then "Tệp / Tính / Lệch".
+- **Kế hoạch detail with a line open** (`office_plans_4-line-41`): the panel from the `#line-41` hash, row selected with the blue bar; at 375 the same content is a full-screen sheet with Hủy and Lưu xác nhận pinned at the foot.
+- **AI** (`ai`): stat tiles with a 1 px border, the heatmap is a blue scale, the yellow "Chưa chứng minh" badge. Nothing overlaps at 375.
+- **Quản lý tài khoản** (`admin_accounts`, `admin_accounts_history`): blue tabs with the underline, the yellow "Yêu cầu đặt lại MK" badge, ⋯ buttons. At 375 each account is a card.
+- **Tài khoản của tôi** (`account`), **change password**, **forgot password**, **login**: the card with 1 px border, 40 px fields, blue button, the logo in the bar above. Login title unchanged; no company text anywhere.
+- **QR poster** (`ai_zalo_qr-poster`): the screen bar and the sheet are in the new blue and greys; it prints as before.
+
+**Proof.** `node scripts/ui_check.js` on `scripts/ui_seed.py` data: last line `38 page checks, 0 problems`. New checks: no radio or checkbox other than the hidden menu switch has a native look; no text under the top bar; the sidebar spans from the bar to the foot of the window; `/office/plans/4#line-41` opens its panel with Lưu xác nhận on screen, a row marked selected, and (at 375) a sheet as big as the window. Before I widened the menu select, the check failed on "Ban giám đốc" needing 104 px of 102 in the accounts menu, and on the 375 phone sheet being flagged as text under the bar; both are fixed (the second by skipping the bar check while a sheet covers it). In Chromium I also drove the page: search, status filter, 10 per page and page 2, a row click and Escape, the hash on another page, and the three choices posting through the real forms (keep 27, calculated 48,8 on 28, typed 55,5 on 29; an empty typed value is refused with the Vietnamese message). Tests: `tests/test_plan_page.py` `Carbon` (10 tests: the three forms' actions and values and the posts, a choice that does not apply is not offered, read-only panels, tiles, "—" and "từ 1/2 dòng" when a total cannot be computed, the signed difference, the overview, the Tác vụ menu, the radios, the hash), and `tests/test_ui_polish.py` (the logo-only brand on three frames, the fixed sidebar).

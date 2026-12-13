@@ -5,6 +5,8 @@
 {% block title %}Quản lý tài khoản – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, text, badge %}
+{% from "_buttons.html" import button %}
 <div id="accounts-content" class="page">
   <div class="page-header">
     <div>
@@ -38,22 +40,22 @@
   {% set reset_requests = accounts|selectattr("reset_requested")|list %}
   {% if reset_requests %}
   <div class="card reset-requests">
-    <h2 class="card__title">Yêu cầu đặt lại mật khẩu <span class="badge badge--warn">{{ reset_requests|length }}</span></h2>
+    <h2 class="card__title">Yêu cầu đặt lại mật khẩu {{ badge("warning", reset_requests|length) }}</h2>
     <div class="table-wrap">
-      <table>
+      <table class="stack-phone">
         <thead><tr><th>Tài khoản</th><th>Vai trò</th><th>Gửi lúc</th><th></th></tr></thead>
         <tbody>
           {% for r in reset_requests %}
           <tr>
-            <td><strong>{{ r.username }}</strong></td>
-            <td>{{ role_labels.get(r.role, r.role) }}</td>
-            <td class="num muted">{{ r.reset_requested|vntime }}</td>
+            <td class="stack-phone__title"><strong>{{ r.username }}</strong></td>
+            <td data-label="Vai trò">{{ role_labels.get(r.role, r.role) }}</td>
+            <td class="num muted" data-label="Gửi lúc">{{ r.reset_requested|vntime }}</td>
             <td>
               {% if r.can_reset %}
               <form method="post" action="/admin/accounts" class="inline-form" onsubmit="return confirm(this.querySelector('[data-confirm]').dataset.confirm);">
                 <input type="hidden" name="action" value="reset" />
                 <input type="hidden" name="user_id" value="{{ r.id }}" />
-                <button type="submit" class="btn btn--small" data-confirm="Đặt lại mật khẩu cho tài khoản {{ r.username }}?">Đặt lại mật khẩu</button>
+                {{ button("Đặt lại mật khẩu", variant="ghost", size="sm", type="submit", attrs='data-confirm="Đặt lại mật khẩu cho tài khoản ' ~ r.username ~ '?"') }}
               </form>
               {% elif r.is_owner %}
               <span class="muted">Chủ sở hữu tự đặt lại trên máy chủ: <code>scripts/create_user.py --owner</code></span>
@@ -86,7 +88,7 @@
             {% endfor %}
           </select>
         </div>
-        <button type="submit" class="btn">Thêm tài khoản</button>
+        {{ button("Thêm tài khoản", variant="primary", size="md", type="submit") }}
       </div>
     </form>
   </div>

@@ -1,0 +1,83 @@
+{# The one place that says which status gets which progress-circle icon, colour tone, and whether it is a tinted badge.
+   A tinted badge is only for what needs somebody to act: a key in ACTION below. Everything else is status text:
+   the same 16 px progress-circle SVG icon in the tone colour + plain words, with no fill.
+   Import with: {% from "_badges.html" import status, text, count, counts, badge, file_state with context %} #}
+{% from "_icons.html" import status_icon %}
+
+{% set TONES = {
+  "received": "neutral",
+  "reading": "amber", "processing": "amber", "importing": "amber",
+  "needs_review": "warning", "open": "warning", "needs_check": "warning", "interrupted": "warning", "resent": "warning",
+  "in_review": "info",
+  "reviewed": "success", "imported": "success", "handled": "success", "ok": "success",
+  "active": "success", "online": "success", "valid": "success",
+  "failed": "danger", "unreadable": "danger", "overdue": "danger",
+  "invalid_reply": "danger", "transport_error": "danger", "timeout": "danger",
+  "withdrawn": "neutral", "skipped": "neutral", "inactive": "neutral", "offline": "neutral",
+} %}
+
+{% set ICONS = {
+  "received": "empty",
+  "reading": "quarter", "processing": "quarter", "importing": "quarter",
+  "needs_review": "half", "open": "half", "needs_check": "half", "interrupted": "half", "resent": "half",
+  "in_review": "three-quarter",
+  "reviewed": "check", "imported": "check", "handled": "check", "ok": "check",
+  "active": "check", "online": "check", "valid": "check",
+  "failed": "x", "unreadable": "x", "overdue": "x",
+  "invalid_reply": "x", "transport_error": "x", "timeout": "x",
+  "withdrawn": "dashed", "skipped": "dashed", "inactive": "dashed", "offline": "dashed",
+} %}
+
+{% set TONE_ICONS = {
+  "neutral": "empty",
+  "amber": "quarter",
+  "warning": "half",
+  "info": "three-quarter",
+  "success": "check",
+  "danger": "x",
+} %}
+
+{# Needs action, so it gets a tinted badge. "overdue" is not here: its row is already tinted, so icon + words are enough. #}
+{% set ACTION = ["needs_review", "failed", "unreadable", "invalid_reply", "transport_error", "timeout", "interrupted",
+                 "open", "needs_check"] %}
+
+{# A tinted status badge (not pressable): progress-circle SVG icon + label. #}
+{% macro badge(tone, label, icon_name=None) -%}
+<span class="badge badge--{{ tone }}">{{ status_icon(icon_name or TONE_ICONS.get(tone, "empty")) }}{{ label }}</span>
+{%- endmacro %}
+
+{# Status text: progress-circle SVG icon in the tone colour + words, no background and no border. #}
+{% macro text(tone, label, icon_name=None) -%}
+<span class="status-text status-text--{{ tone }}">{{ status_icon(icon_name or TONE_ICONS.get(tone, "empty")) }}{{ label }}</span>
+{%- endmacro %}
+
+{# The state of a whole file in a page header: progress-circle icon in the tone colour + bold words. #}
+{% macro file_state(key, label) -%}
+{% set tone = TONES.get(key, "neutral") %}
+{% set icon_name = ICONS.get(key, TONE_ICONS.get(tone, "empty")) %}
+<span class="file-state file-state--{{ tone }}">{{ status_icon(icon_name) }}{{ label }}</span>
+{%- endmacro %}
+
+{# A status by its key ("needs_review", "imported", "online"...); the label is the one the page already has.
+   An action state is a tinted badge; any other state is status text with the same progress-circle icon. #}
+{% macro status(key, label) -%}
+{% set tone = TONES.get(key, "neutral") %}
+{% set icon_name = ICONS.get(key, TONE_ICONS.get(tone, "empty")) %}
+{% if key in ACTION %}{{ badge(tone, label, icon_name) }}{% else %}{{ text(tone, label, icon_name) }}{% endif %}
+{%- endmacro %}
+
+{# A badge with a number, only when there is something to see: nothing at all for 0. #}
+{% macro count(key, label, n) -%}
+{% if n %}{% set tone = TONES.get(key, "neutral") %}{% set icon_name = ICONS.get(key, TONE_ICONS.get(tone, "empty")) %}<span class="badge badge--{{ tone }}">{{ status_icon(icon_name) }}{{ label }} <span class="num">{{ n }}</span></span>{% endif %}
+{%- endmacro %}
+
+{# "38 dòng · 28 khớp · 2 đã xử lý · 2 bỏ qua" as one muted line (zero counts left out), then the "cần xem lại N" badge when N > 0. #}
+{% macro counts(total, ok, handled, skipped, open) -%}
+<span class="counts">
+  <span class="counts__line"><span class="counts__n">{{ total }}</span> dòng
+    {%- if ok %} · <span class="counts__n">{{ ok }}</span> khớp{% endif %}
+    {%- if handled %} · <span class="counts__n">{{ handled }}</span> đã xử lý{% endif %}
+    {%- if skipped %} · <span class="counts__n">{{ skipped }}</span> bỏ qua{% endif %}</span>
+  {{ count("open", "cần xem lại", open) }}
+</span>
+{%- endmacro %}

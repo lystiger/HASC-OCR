@@ -4,6 +4,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import re
 import sqlite3
 from typing import Optional
 
@@ -12,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.httpsredirect import HTTPSRedirectMiddleware
@@ -111,6 +113,11 @@ def vn_date(value) -> str:
         return str(value or "")
 
 
+def year_apart(text: str) -> Markup:
+    """"11/12/2026 11:09" with the year in a span, so a card on a phone can hide it and read "11/12 11:09"."""
+    return Markup(re.sub(r"^(\d{2}/\d{2})(/\d{4})", r'\1<span class="yr">\2</span>', str(escape(text))))
+
+
 def create_app(
     db_path: str | Path | None = None,
     enforce_https: bool = False,
@@ -162,6 +169,8 @@ def create_app(
     digest = hashlib.sha256(b"".join(a.read_bytes() for a in assets if a.is_file()))
     templates.env.globals["css_version"] = digest.hexdigest()[:10]
     templates.env.filters["vndate"] = vn_date
+    templates.env.filters["vntime_short"] = lambda value: year_apart(vn_time(value))
+    templates.env.filters["vndate_short"] = lambda value: year_apart(vn_date(value))
     # Admin pages: the installed version and, when the daily check found one, a newer release.
     templates.env.globals["update_status"] = read_update_status
     templates.env.globals["ai_budget"] = budget_alert

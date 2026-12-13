@@ -1,14 +1,16 @@
-{% macro action_form(a, action, label, question, kind="btn--secondary") %}
+{% from "_badges.html" import status, text, badge %}
+{% from "_buttons.html" import button, overflow_menu %}
+{% macro action_form(a, action, label, question, danger=False) %}
 <form method="post" action="/admin/accounts" onsubmit="return confirm(this.querySelector('[data-confirm]').dataset.confirm);">
   <input type="hidden" name="action" value="{{ action }}" />
   <input type="hidden" name="user_id" value="{{ a.id }}" />
-  <button type="submit" class="btn {{ kind }}" data-confirm="{{ question }}"
+  <button type="submit" class="menu-item{% if danger %} menu-item--danger{% endif %}" role="menuitem" data-confirm="{{ question }}"
           hx-post="/admin/accounts" hx-vals='{"action": "{{ action }}", "user_id": {{ a.id }}}'
           hx-confirm="{{ question }}" hx-target="#accounts-content" hx-select="#accounts-content">{{ label }}</button>
 </form>
 {% endmacro %}
 <div class="table-wrap">
-  <table class="accounts-table">
+  <table class="accounts-table stack-phone">
     <thead>
       <tr>
         <th>Tên đăng nhập</th>
@@ -23,56 +25,49 @@
     <tbody>
       {% for a in accounts %}
       <tr class="account-row {% if a.active == 0 %}row-deactivated{% endif %}" data-user-id="{{ a.id }}" data-username="{{ a.username }}">
-        <td>
+        <td class="stack-phone__title">
           <strong>{{ a.username }}</strong>
-          {% if a.is_owner %}<span class="badge badge--owner">Chủ sở hữu</span>{% endif %}
-          {% if a.reset_requested %}<span class="badge badge--warn">Yêu cầu đặt lại MK</span>{% endif %}
+          {% if a.is_owner %}<span class="muted">· Chủ sở hữu</span>{% endif %}
+          {% if a.reset_requested %}{{ status("open", "Yêu cầu đặt lại MK") }}{% endif %}
         </td>
-        <td><span class="role-label role-label--{{ a.role }}">{{ a.role_label }}</span></td>
-        <td>
-          {% if a.active == 1 %}<span class="badge badge--ok">Hoạt động</span>
-          {% else %}<span class="badge badge--danger">Đã vô hiệu hóa</span>{% endif %}
+        <td data-label="Vai trò"><span class="role-label role-label--{{ a.role }}">{{ a.role_label }}</span></td>
+        <td data-label="Trạng thái">
+          {% if a.active == 1 %}{{ status("active", "Hoạt động") }}
+          {% else %}{{ status("inactive", "Đã vô hiệu hóa") }}{% endif %}
         </td>
-        <td>
-          {% if a.online %}<span class="badge badge--ok badge--online">● Trực tuyến</span>
-          {% else %}<span class="badge badge--off badge--offline">Ngoại tuyến</span>{% endif %}
+        <td data-label="Trực tuyến">
+          {% if a.online %}{{ status("online", "Trực tuyến") }}
+          {% else %}{{ status("offline", "Ngoại tuyến") }}{% endif %}
         </td>
-        <td class="num muted">{% if a.last_seen_at %}{{ a.last_seen_at|vntime }}{% else %}-{% endif %}</td>
-        <td class="num muted">{% if a.created_at %}{{ a.created_at|vntime }}{% else %}-{% endif %}</td>
+        <td class="num muted" data-label="Lần cuối">{% if a.last_seen_at %}{{ a.last_seen_at|vntime }}{% else %}-{% endif %}</td>
+        <td class="num muted" data-label="Ngày tạo">{% if a.created_at %}{{ a.created_at|vntime }}{% else %}-{% endif %}</td>
         <td class="col-actions">
           {% if a.can_reset or (a.can_change_role and a.available_roles) or a.can_deactivate or a.can_reactivate or a.can_logout or a.can_delete %}
-          <details class="row-menu">
-            <summary aria-label="Thao tác cho {{ a.username }}">Thao tác ▾</summary>
-            <div class="row-menu__panel">
-              {% if a.can_change_role and a.available_roles %}
-              <form method="post" action="/admin/accounts" onsubmit="return confirm(this.querySelector('[data-confirm]').dataset.confirm);">
-                <input type="hidden" name="action" value="role" />
-                <input type="hidden" name="user_id" value="{{ a.id }}" />
-                <select name="role" aria-label="Vai trò mới cho {{ a.username }}">
-                  {% for r_code, r_label in a.available_roles %}
-                  <option value="{{ r_code }}">{{ r_label }}</option>
-                  {% endfor %}
-                </select>
-                <button type="submit" class="btn btn--secondary" style="width: auto;"
-                        data-confirm="Bạn có chắc chắn muốn thay đổi vai trò tài khoản {{ a.username }} không?"
-                        hx-post="/admin/accounts"
-                        hx-confirm="Bạn có chắc chắn muốn thay đổi vai trò tài khoản {{ a.username }} không?"
-                        hx-target="#accounts-content" hx-select="#accounts-content">Đổi vai trò</button>
-              </form>
-              <hr class="row-menu__sep" />
-              {% endif %}
-              {% if a.can_reset %}{{ action_form(a, "reset", "Đặt lại mật khẩu", "Bạn có chắc chắn muốn đặt lại mật khẩu cho tài khoản " ~ a.username ~ " không?") }}{% endif %}
-              {% if a.can_logout %}{{ action_form(a, "logout", "Đăng xuất mọi phiên", "Bạn có chắc chắn muốn đăng xuất tài khoản " ~ a.username ~ " không?") }}{% endif %}
-              {% if a.can_reactivate %}{{ action_form(a, "reactivate", "Kích hoạt lại", "Bạn có chắc chắn muốn kích hoạt lại tài khoản " ~ a.username ~ " không?") }}{% endif %}
-              {% if a.can_deactivate or a.can_delete %}<hr class="row-menu__sep" />{% endif %}
-              {% if a.can_deactivate %}
-              {{ action_form(a, "deactivate", "Vô hiệu hóa", "Bạn có chắc chắn muốn vô hiệu hóa tài khoản " ~ a.username ~ " không?", "btn--danger") }}
-              {% endif %}
-              {% if a.can_delete %}
-              {{ action_form(a, "delete", "Xóa tài khoản", "Xóa hẳn tài khoản " ~ a.username ~ "? Tài khoản chưa từng được sử dụng. Không thể hoàn tác.", "btn--danger") }}
-              {% endif %}
-            </div>
-          </details>
+          {% call overflow_menu(label="Thao tác", tooltip="Thao tác cho " ~ a.username, size="sm") %}
+            {% if a.can_change_role and a.available_roles %}
+            <form method="post" action="/admin/accounts" class="menu-form-inline" onsubmit="return confirm(this.querySelector('[data-confirm]').dataset.confirm);">
+              <input type="hidden" name="action" value="role" />
+              <input type="hidden" name="user_id" value="{{ a.id }}" />
+              <select name="role" aria-label="Vai trò mới cho {{ a.username }}">
+                {% for r_code, r_label in a.available_roles %}
+                <option value="{{ r_code }}">{{ r_label }}</option>
+                {% endfor %}
+              </select>
+              {{ button("Đổi vai trò", variant="tertiary", size="sm", type="submit", attrs='data-confirm="Bạn có chắc chắn muốn thay đổi vai trò tài khoản ' ~ a.username ~ ' không?" hx-post="/admin/accounts" hx-confirm="Bạn có chắc chắn muốn thay đổi vai trò tài khoản ' ~ a.username ~ ' không?" hx-target="#accounts-content" hx-select="#accounts-content"') }}
+            </form>
+            <hr class="row-menu__sep" />
+            {% endif %}
+            {% if a.can_reset %}{{ action_form(a, "reset", "Đặt lại mật khẩu", "Bạn có chắc chắn muốn đặt lại mật khẩu cho tài khoản " ~ a.username ~ " không?") }}{% endif %}
+            {% if a.can_logout %}{{ action_form(a, "logout", "Đăng xuất mọi phiên", "Bạn có chắc chắn muốn đăng xuất tài khoản " ~ a.username ~ " không?") }}{% endif %}
+            {% if a.can_reactivate %}{{ action_form(a, "reactivate", "Kích hoạt lại", "Bạn có chắc chắn muốn kích hoạt lại tài khoản " ~ a.username ~ " không?") }}{% endif %}
+            {% if a.can_deactivate or a.can_delete %}<hr class="row-menu__sep" />{% endif %}
+            {% if a.can_deactivate %}
+            {{ action_form(a, "deactivate", "Vô hiệu hóa", "Bạn có chắc chắn muốn vô hiệu hóa tài khoản " ~ a.username ~ " không?", danger=True) }}
+            {% endif %}
+            {% if a.can_delete %}
+            {{ action_form(a, "delete", "Xóa tài khoản", "Xóa hẳn tài khoản " ~ a.username ~ "? Tài khoản chưa từng được sử dụng. Không thể hoàn tác.", danger=True) }}
+            {% endif %}
+          {% endcall %}
           {% else %}
           <span class="muted">—</span>
           {% endif %}

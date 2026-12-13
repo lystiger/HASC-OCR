@@ -25,9 +25,12 @@
     message.textContent = text;
     var close = document.createElement("button");
     close.type = "button";
-    close.className = "toast__close";
+    close.className = "icon-btn icon-btn--sm icon-btn--light toast__close";
     close.setAttribute("aria-label", "Đóng");
-    close.textContent = "×";
+    close.setAttribute("data-tooltip", "Đóng");
+    close.setAttribute("data-tooltip-pos", "bottom");
+    close.setAttribute("data-tooltip-align", "end");
+    close.innerHTML = CLOSE_ICON;
     close.addEventListener("click", function () { item.remove(); });
     item.appendChild(message);
     item.appendChild(close);
@@ -63,18 +66,24 @@
   }
 
   function fieldName(field) {
-    var label = field.id && document.querySelector('label[for="' + field.id + '"]');
+    var label = field.id && document.querySelector('label[for="' + field.id + '"], label[for="' + field.id + '-text"]');
     return label ? label.textContent.trim() : (field.getAttribute("aria-label") || "Trường này");
   }
 
   function problem(field) {
     var v = field.validity;
+    if (field.hascDateText && field.hascDateText.value && !field.value) return fieldName(field) + " phải có dạng dd/mm/yyyy";
     if (v.valueMissing) return field.type === "file" ? "Chưa chọn tệp" : "Chưa nhập " + fieldName(field).toLowerCase();
     if (v.tooShort) return fieldName(field) + " phải có ít nhất " + field.minLength + " ký tự";
     if (v.rangeUnderflow) return fieldName(field) + " phải từ " + field.min + " trở lên";
     if (v.rangeOverflow) return fieldName(field) + " tối đa là " + field.max;
     if (v.badInput || v.typeMismatch || v.stepMismatch) return fieldName(field) + " không hợp lệ";
     return "";
+  }
+
+  // The element that carries the red border and the note: a file group or a date box wraps its inputs.
+  function holder(field) {
+    return field.closest(".file-pick, .date-field") || field;
   }
 
   function clearError(field) {
@@ -107,7 +116,7 @@
       // The photo buttons are checked by their page (hascCheck); a required file field is checked here.
       if (!field.willValidate || (field.type === "file" && !field.required)) return;
       // A file field inside a .file-pick is invisible: its group carries the red border and the note.
-      var target = field.closest(".file-pick") || field;
+      var target = holder(field);
       clearError(target);
       var text = problem(field);
       if (text) {
@@ -135,8 +144,10 @@
     return true;
   }
 
-  var EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
-  var EYE_OFF = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.1 10.1 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>';
+  var EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var EYE_OFF = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.1 10.1 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>';
+  var CLOSE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  var ERROR_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="none"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#FFFFFF" stroke-width="2"/></svg>';
 
   // An eye button on each password field shows what was typed; pressed again, it hides it.
   function addEye(input) {
@@ -146,11 +157,15 @@
     box.appendChild(input);
     var button = document.createElement("button");
     button.type = "button";
-    button.className = "password-toggle";
+    button.className = "icon-btn icon-btn--sm icon-btn--light password-toggle";
+    button.setAttribute("data-tooltip-pos", "top");
+    button.setAttribute("data-tooltip-align", "end");
     function show(on) {
       input.type = on ? "text" : "password";
       button.innerHTML = on ? EYE_OFF : EYE;
-      button.setAttribute("aria-label", on ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+      var label = on ? "Ẩn mật khẩu" : "Hiện mật khẩu";
+      button.setAttribute("aria-label", label);
+      button.setAttribute("data-tooltip", label);
       button.setAttribute("aria-pressed", on ? "true" : "false");
     }
     button.addEventListener("click", function () { show(input.type === "password"); input.focus(); });
@@ -160,26 +175,236 @@
     box.appendChild(button);
   }
 
-  // Shows the chosen file's name in Vietnamese in place of the browser's "No file chosen". A group may
-  // hold two inputs for one file (the operator's camera and saved photo): choosing with one clears the
-  // other, so one file is sent, and a cancelled picker keeps what the other chose. A group marked
-  // file-pick--drop with one input also takes a file dropped on it (desktop).
+  var CALENDAR = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
+
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+
+  // "2026-12-05" -> "05/12/2026"; anything else -> "".
+  function isoToDisplay(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || "");
+    return m ? m[3] + "/" + m[2] + "/" + m[1] : "";
+  }
+
+  // "05/12/2026" (also 5/12/2026, 05-12-2026, 05.12.2026) -> "2026-12-05"; "" for a day that does not exist.
+  function displayToIso(text) {
+    var m = /^\s*(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})\s*$/.exec(text || "");
+    if (!m) return "";
+    var d = +m[1], mo = +m[2], y = +m[3];
+    var date = new Date(Date.UTC(y, mo - 1, d));
+    if (y < 1900 || y > 2100 || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return "";
+    return y + "-" + pad(mo) + "-" + pad(d);
+  }
+
+  // Typing 05122026 shows 05/12/2026; only while typing at the end, so a fix in the middle is left alone.
+  function maskDate(input, event) {
+    if (input.selectionStart !== input.value.length) return;
+    var digits = input.value.replace(/\D/g, "").slice(0, 8);
+    var out = digits.slice(0, 2);
+    if (digits.length > 2) out += "/" + digits.slice(2, 4);
+    if (digits.length > 4) out += "/" + digits.slice(4);
+    var deleting = event && /^delete/.test(event.inputType || "");
+    if (deleting && /\/$/.test(input.value)) out = input.value.replace(/\/$/, "");
+    input.value = out;
+  }
+
+  // Browsers show a date field in the language of the machine (mm/dd/yyyy on an English one). Here every date
+  // reads and types as dd/mm/yyyy, with the browser's own calendar (a wheel on a phone) behind a button. The
+  // native date input stays in the form, hidden, so the server still gets yyyy-mm-dd.
+  function setUpDate(iso) {
+    if (iso.hascDateText) return;
+    var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    var box = document.createElement("span");
+    box.className = "date-field";
+    var text = document.createElement("input");
+    text.type = "text";
+    text.className = "date-field__text";
+    if (iso.id) text.id = iso.id + "-text";
+    text.placeholder = "dd/mm/yyyy";
+    text.maxLength = 10;
+    text.autocomplete = "off";
+    text.inputMode = coarse ? "none" : "numeric";
+    text.readOnly = coarse;  // a phone opens its date wheel on tap; no keyboard in the way
+    if (iso.required) text.setAttribute("aria-required", "true");
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "icon-btn icon-btn--sm icon-btn--light date-field__btn";
+    button.setAttribute("aria-label", "Mở lịch chọn ngày");
+    button.setAttribute("data-tooltip", "Mở lịch chọn ngày");
+    button.setAttribute("data-tooltip-pos", "top");
+    button.setAttribute("data-tooltip-align", "end");
+    button.innerHTML = CALENDAR;
+    iso.parentNode.insertBefore(box, iso);
+    box.appendChild(text);
+    box.appendChild(button);
+    box.appendChild(iso);
+    iso.classList.add("date-field__native");
+    iso.tabIndex = -1;
+    iso.setAttribute("aria-hidden", "true");
+    iso.hascDateText = text;
+    if (iso.id) {
+      document.querySelectorAll('label[for="' + iso.id + '"]').forEach(function (label) { label.htmlFor = text.id; });
+    }
+
+    var syncing = false;
+    function fromIso() { text.value = isoToDisplay(iso.value); }
+    function fromText() {
+      var value = displayToIso(text.value);
+      if (value === iso.value) return;
+      iso.value = value;
+      syncing = true;  // the form hears the change (the operator's send button shows the date), the box keeps what was typed
+      iso.dispatchEvent(new Event("input", { bubbles: true }));
+      iso.dispatchEvent(new Event("change", { bubbles: true }));
+      syncing = false;
+    }
+    function openCalendar() {
+      try { iso.showPicker(); } catch (e) { iso.focus(); }
+    }
+    text.addEventListener("input", function (event) { maskDate(text, event); fromText(); });
+    text.addEventListener("blur", function () { if (iso.value) fromIso(); });
+    iso.addEventListener("change", function () { if (!syncing) fromIso(); });
+    button.addEventListener("click", openCalendar);
+    if (coarse) text.addEventListener("click", openCalendar);
+    fromIso();
+  }
+
+  // Carbon file uploader & photo picker (.file-pick).
+  // Renders the chosen file as a Carbon file item (truncated name + tooltip, × remove button, inline error when
+  // extension or size is invalid), enables/disables [data-uploader-submit], and supports drag-and-drop.
+  function validateFile(file, uploader) {
+    if (!file || !uploader) return "";
+    var extAttr = (uploader.getAttribute("data-extensions") || "").trim();
+    if (extAttr) {
+      var exts = extAttr.split(",").map(function (e) { return e.trim().toLowerCase(); }).filter(Boolean);
+      var lower = (file.name || "").toLowerCase();
+      var okExt = exts.some(function (ext) { return lower.endsWith(ext); });
+      if (!okExt) return "Chỉ nhận tệp " + exts.join(", ") + ".";
+    }
+    var maxMb = parseFloat(uploader.getAttribute("data-max-mb") || "");
+    if (maxMb > 0 && file.size > maxMb * 1024 * 1024) {
+      return "Tệp vượt quá giới hạn " + maxMb + " MB.";
+    }
+    if (file.size === 0) {
+      return "Tệp rỗng, vui lòng chọn tệp khác.";
+    }
+    return "";
+  }
+
+  function renderFileItem(list, file, errorText, onRemove) {
+    list.innerHTML = "";
+    if (!file) return;
+    var item = document.createElement("div");
+    item.className = "cds-file-item" + (errorText ? " cds-file-item--error" : "");
+    var row = document.createElement("div");
+    row.className = "cds-file-item__row";
+    var title = document.createElement("span");
+    title.className = "cds-file-item__name";
+    title.textContent = file.name;
+    title.title = file.name;
+    row.appendChild(title);
+    if (errorText) {
+      var statusIcon = document.createElement("span");
+      statusIcon.className = "cds-file-item__status";
+      statusIcon.setAttribute("aria-hidden", "true");
+      statusIcon.innerHTML = ERROR_ICON;
+      row.appendChild(statusIcon);
+    }
+    var remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-btn icon-btn--sm icon-btn--light cds-file-item__remove";
+    remove.setAttribute("aria-label", "Bỏ tệp " + file.name);
+    remove.setAttribute("data-tooltip", "Bỏ tệp");
+    remove.setAttribute("data-tooltip-pos", "top");
+    remove.setAttribute("data-tooltip-align", "end");
+    remove.innerHTML = CLOSE_ICON;
+    remove.addEventListener("click", onRemove);
+    row.appendChild(remove);
+    item.appendChild(row);
+    if (errorText) {
+      var err = document.createElement("div");
+      err.className = "cds-file-item__error";
+      err.setAttribute("role", "alert");
+      err.textContent = errorText;
+      item.appendChild(err);
+    }
+    list.appendChild(item);
+  }
+
   function setUpFilePick(group) {
     if (group.hascPick) return;
     group.hascPick = true;
+    var uploader = group.closest("[data-uploader]");
+    var form = group.closest("form");
     var inputs = group.querySelectorAll("input[type=file]");
     var name = group.querySelector(".file-pick__name");
+    var list = group.querySelector("[data-uploader-list]");
+    var submitBtn = uploader ? uploader.querySelector("[data-uploader-submit]") : null;
+    var trigger = group.querySelector("[data-uploader-trigger]");
+
+    function activeFile() {
+      var found = [].find.call(inputs, function (inp) { return inp.files && inp.files.length; });
+      return found ? { input: found, file: found.files[0] } : null;
+    }
+
+    function sync() {
+      var picked = activeFile();
+      var err = picked ? validateFile(picked.file, uploader) : "";
+      if (name) {
+        name.textContent = picked ? "Đã chọn: " + picked.file.name : (name.dataset.empty || "Chưa chọn tệp");
+      }
+      if (list) {
+        renderFileItem(list, picked ? picked.file : null, err, function () {
+          inputs.forEach(function (inp) { inp.value = ""; });
+          sync();
+          if (inputs[0]) inputs[0].focus();
+        });
+      }
+      if (submitBtn) {
+        var submitting = form && form.dataset.submitting === "1";
+        submitBtn.disabled = submitting || !picked || !!err;
+      }
+      group.hascFileError = err;
+      // Auto uploader (Carbon default): a valid pick is sent at once, once; the item shows it is sending.
+      if (picked && !err && form && uploader && uploader.hasAttribute("data-auto-submit") && form.dataset.submitting !== "1") {
+        var item = list && list.querySelector(".cds-file-item");
+        if (item) {
+          item.classList.add("cds-file-item--loading");
+          var sending = document.createElement("div");
+          sending.className = "cds-file-item__note";
+          sending.textContent = "Đang tải lên...";
+          item.appendChild(sending);
+          var x = item.querySelector(".cds-file-item__remove");
+          if (x) x.disabled = true;
+        }
+        if (typeof form.requestSubmit === "function") form.requestSubmit(); else form.submit();
+      }
+    }
+
     inputs.forEach(function (input) {
       input.addEventListener("change", function () {
-        if (!input.files.length) {
-          var kept = [].find.call(inputs, function (other) { return other.files.length; });
-          name.textContent = kept ? "Đã chọn: " + kept.files[0].name : name.dataset.empty;
-          return;
+        if (input.files && input.files.length) {
+          inputs.forEach(function (other) { if (other !== input) other.value = ""; });
         }
-        inputs.forEach(function (other) { if (other !== input) other.value = ""; });
-        name.textContent = "Đã chọn: " + input.files[0].name;
+        sync();
       });
     });
+
+    if (trigger && inputs.length === 1) {
+      trigger.addEventListener("click", function () { inputs[0].click(); });
+    }
+
+    if (form && uploader && !form.hascUploaderCheck) {
+      var prevCheck = form.hascCheck;
+      form.hascUploaderCheck = true;
+      form.hascCheck = function () {
+        var picked = activeFile();
+        if (picked && group.hascFileError) return [group, group.hascFileError];
+        return typeof prevCheck === "function" ? prevCheck() : null;
+      };
+    }
+
+    group.hascSyncUploader = sync;
+    sync();
+
     if (!group.classList.contains("file-pick--drop") || inputs.length !== 1) return;
     var input = inputs[0];
     ["dragenter", "dragover"].forEach(function (type) {
@@ -202,6 +427,38 @@
     });
   }
 
+  function lockSubmit(form, submitter) {
+    if (form.hasAttribute("data-no-loading")) return;
+    form.dataset.submitting = "1";
+    var btn = (submitter && submitter.matches("button, input[type=submit]")) ? submitter
+      : form.querySelector("[data-uploader-submit], button[type=submit], button:not([type])");
+    if (btn) {
+      btn.classList.add("is-loading");
+      btn.setAttribute("aria-busy", "true");
+      // Defer disabling to next microtask only for named submit buttons (e.g. name="action" value="save")
+      // so the browser still includes the submitter's name/value in POST form data while blocking any second click.
+      if (btn.name) {
+        setTimeout(function () { btn.disabled = true; }, 0);
+      } else {
+        btn.disabled = true;
+      }
+    }
+  }
+
+  function unlockSubmits() {
+    document.querySelectorAll("form[data-submitting]").forEach(function (form) {
+      delete form.dataset.submitting;
+      form.querySelectorAll(".is-loading").forEach(function (btn) {
+        btn.classList.remove("is-loading");
+        btn.removeAttribute("aria-busy");
+        if (!btn.hasAttribute("data-uploader-submit")) btn.disabled = false;
+      });
+      form.querySelectorAll(".file-pick").forEach(function (group) {
+        if (typeof group.hascSyncUploader === "function") group.hascSyncUploader();
+      });
+    });
+  }
+
   // Runs on the page and again on every part htmx swaps in (the accounts screen after an add), which
   // would otherwise lose the Vietnamese checks and messages. Each box and form is set up once.
   function setUp(root) {
@@ -218,17 +475,26 @@
       addEye(input);
     });
     root.querySelectorAll(".file-pick").forEach(setUpFilePick);
+    root.querySelectorAll('input[type="date"]').forEach(setUpDate);
     root.querySelectorAll("form").forEach(function (form) {
       if (form.hascReady) return;
       form.hascReady = true;
       form.setAttribute("novalidate", "");
-      function clearFor(event) { clearError(event.target.closest(".file-pick") || event.target); }
+      function clearFor(event) { clearError(holder(event.target)); }
       form.addEventListener("input", clearFor);
       form.addEventListener("change", clearFor);
       form.addEventListener("submit", function (event) {
+        // Prevent duplicate submissions while a previous submit is still in flight.
+        if (form.dataset.submitting === "1") {
+          event.preventDefault();
+          return;
+        }
         // htmx has already sent (or, at htmx:confirm below, refused) its own forms by now.
         if (form.hasAttribute("hx-post")) {
-          if (!check(form) && !form.hasAttribute("data-no-loading")) showLoading(form.getAttribute("data-loading"));
+          if (!check(form) && !form.hasAttribute("data-no-loading")) {
+            lockSubmit(form, event.submitter);
+            showLoading(form.getAttribute("data-loading"));
+          }
           return;
         }
         // Cancel in an onsubmit confirm() stops the submit: no loading screen.
@@ -237,6 +503,7 @@
           event.preventDefault();
           return;
         }
+        lockSubmit(form, event.submitter);
         // A form that navigates gets the loading screen; a download (data-no-loading) does not.
         if (!form.hasAttribute("data-no-loading")) showLoading(form.getAttribute("data-loading"));
       });
@@ -252,8 +519,8 @@
     if (form.tagName === "FORM" && form.hascReady && refuse(form)) event.preventDefault();
   });
 
-  // Coming back with the browser's Back button must not leave the loading screen up.
-  window.addEventListener("pageshow", hideLoading);
+  // Coming back with the browser's Back button must not leave the loading screen or disabled submit lock up.
+  window.addEventListener("pageshow", function () { hideLoading(); unlockSubmits(); });
   // An htmx form (adding an account) swaps the page in place instead of navigating: hide it when that
   // post ends. Only a post: the pages' polling (GET) must not close the screen of a running upload.
   // (detail.elt is not reliably the form: htmx may name the swap target instead, so use requestConfig.)
@@ -263,6 +530,7 @@
   }
   document.addEventListener("htmx:afterRequest", function (event) {
     if (htmxPost(event)) hideLoading();
+    if (htmxPost(event)) unlockSubmits();
   });
   // On the accounts screen a 400 is the page with the reason (a username already taken): show it.
   // htmx skips 4xx by default, which left the last temporary password on screen as if the new account
@@ -282,15 +550,47 @@
     if (box) box.scrollIntoView({ block: "start" });
   });
 
+  // A menu (row menu, filter, account menu) closes on a click outside it and on Escape, so only one is open at a time.
+  var MENUS = "details.row-menu[open], details.dd[open], details.user-menu[open]";
+  document.addEventListener("click", function (event) {
+    document.querySelectorAll(MENUS).forEach(function (menu) { if (!menu.contains(event.target)) menu.open = false; });
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape") return;
+    document.querySelectorAll(MENUS).forEach(function (menu) {
+      menu.open = false;
+      var summary = menu.querySelector("summary");
+      if (summary) summary.focus();
+    });
+  });
+
   // Desktop sidebar: collapse and expand, remembered across pages (the head of base.html applies it early).
   var sidebarToggles = document.querySelectorAll("[data-sidebar-toggle]");
+  function syncSidebarToggle(btn, collapsed) {
+    var label = collapsed ? "Mở rộng thanh bên" : "Thu gọn thanh bên";
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    btn.setAttribute("data-tooltip", label);
+  }
   for (var i = 0; i < sidebarToggles.length; i++) {
     sidebarToggles[i].hidden = false;
+    syncSidebarToggle(sidebarToggles[i], document.documentElement.classList.contains("sidebar-collapsed"));
     sidebarToggles[i].addEventListener("click", function () {
       var collapsed = document.documentElement.classList.toggle("sidebar-collapsed");
+      for (var j = 0; j < sidebarToggles.length; j++) syncSidebarToggle(sidebarToggles[j], collapsed);
       try { localStorage.setItem("hasc.sidebar", collapsed ? "collapsed" : "open"); } catch (e) {}
     });
   }
 
-  window.hascUI = { toast: toast, showLoading: showLoading, hideLoading: hideLoading };
+  // Hồ sơ table rows: clicking anywhere on a row follows its "Xem" link (while keeping the real link intact).
+  document.addEventListener("click", function (event) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.target.closest("a, button, input, select, textarea, summary, details")) return;
+    var row = event.target.closest(".sheet-table tbody tr");
+    if (!row) return;
+    var link = row.querySelector(".c-action a[href]");
+    if (link) window.location.href = link.getAttribute("href");
+  });
+
+  window.hascUI = { toast: toast, showLoading: showLoading, hideLoading: hideLoading, isoToDisplay: isoToDisplay, displayToIso: displayToIso };
 })();

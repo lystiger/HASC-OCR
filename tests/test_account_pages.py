@@ -438,7 +438,7 @@ class TestAccountPages(unittest.TestCase):
         # Find event actions in the order they appear in the HTML table
         action_positions = []
         for action_name in ["account_reset", "account_deactivate", "account_role", "account_add"]:
-            pos = html.find(f"badge--{action_name}")
+            pos = html.find(f"event-label--{action_name}")
             self.assertNotEqual(pos, -1, f"Expected event {action_name} in history")
             action_positions.append((action_name, pos))
 

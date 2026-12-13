@@ -5,6 +5,8 @@
 {% block title %}Tài khoản của tôi – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, text, badge %}
+{% from "_buttons.html" import button %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -34,11 +36,11 @@
     <section class="card">
       <h2 class="card__title">Đặt lại mật khẩu</h2>
       {% if reset_pending %}
-      <p><span class="badge badge--warn">Đang chờ</span> Bạn đã gửi yêu cầu lúc <span class="num">{{ reset_pending|vntime }}</span>. Quản trị viên sẽ đưa bạn mật khẩu tạm thời.</p>
+      <p>{{ text("warning", "Đang chờ") }} Bạn đã gửi yêu cầu lúc <span class="num">{{ reset_pending|vntime }}</span>. Quản trị viên sẽ đưa bạn mật khẩu tạm thời.</p>
       {% else %}
       <p class="muted">Không nhớ mật khẩu hiện tại? Gửi yêu cầu, quản trị viên sẽ đặt lại và đưa bạn mật khẩu tạm thời (dùng trong 72 giờ).</p>
       <form method="post" action="/account/reset-request">
-        <button type="submit" class="btn btn--secondary">Yêu cầu đặt lại mật khẩu</button>
+        {{ button("Yêu cầu đặt lại mật khẩu", variant="tertiary", size="md", type="submit") }}
       </form>
       {% endif %}
     </section>
@@ -53,7 +55,7 @@
           <input type="text" id="new-username" name="username" value="{{ user.username }}" required pattern="[a-zA-Z0-9._]{3,32}" autocomplete="username" />
         </div>
         <p class="muted">3–32 ký tự a-z, 0-9, dấu chấm, gạch dưới. Lần đăng nhập sau dùng tên mới.</p>
-        <button type="submit" class="btn">Lưu tên mới</button>
+        {{ button("Lưu tên mới", variant="primary", size="md", type="submit") }}
       </form>
     </section>
 
@@ -72,7 +74,7 @@
           <label for="confirm_password">Xác nhận mật khẩu mới</label>
           <input type="password" id="confirm_password" name="confirm_password" required autocomplete="new-password" />
         </div>
-        <button type="submit" class="btn">Lưu mật khẩu mới</button>
+        {{ button("Lưu mật khẩu mới", variant="primary", size="md", type="submit") }}
       </form>
     </section>
 

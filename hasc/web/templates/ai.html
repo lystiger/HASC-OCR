@@ -5,6 +5,9 @@
 {% block title %}AI – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, text, badge %}
+{% from "_icons.html" import icon %}
+{% from "_buttons.html" import button, file_uploader %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -36,7 +39,7 @@
           <label for="usd-rate">Tỷ giá (₫ cho 1 USD)</label>
           <input type="number" id="usd-rate" name="rate" min="1000" max="1000000" step="1" value="{{ settings.rate }}" required />
         </div>
-        <button type="submit" class="btn">Lưu ngân sách</button>
+        {{ button("Lưu ngân sách", variant="primary", size="md", type="submit") }}
       </div>
       <p class="muted">Cảnh báo hiện cho quản trị viên và ban giám đốc khi chi phí đạt 80% và 100% ngân sách. AI không tự dừng, để không mất biểu mẫu nào.</p>
     </form>
@@ -56,19 +59,12 @@
       <div class="zalo-card-head__title">
         <h2 class="card__title">Người gửi Zalo &amp; mã tham gia</h2>
         {% if zalo_admin.join_code %}
-        <span class="badge badge--ok">Đang bật</span>
+        {{ status("active", "Đang bật") }}
         {% else %}
-        <span class="badge badge--off">Đang tắt</span>
+        {{ status("inactive", "Đang tắt") }}
         {% endif %}
       </div>
-      <a href="/ai/zalo/qr-poster" target="_blank" rel="noopener" class="btn btn--secondary btn--small zalo-print-btn">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polyline points="6 9 6 2 18 2 18 9"></polyline>
-          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-          <rect x="6" y="14" width="12" height="8"></rect>
-        </svg>
-        In mã QR
-      </a>
+      <a href="/ai/zalo/qr-poster" target="_blank" rel="noopener" class="cds-link cds-link--sm">In mã QR {{ icon("printer", 16) }}</a>
     </div>
 
     <p class="muted zalo-card-sub">
@@ -81,9 +77,9 @@
         <input type="text" id="zalo-join-code" class="zalo-code-input" name="join_code" value="{{ zalo_admin.join_code }}" placeholder="VD: HASC2026" maxlength="32" autocomplete="off" />
       </div>
       <div class="zalo-join-actions">
-        <button type="submit" name="action" value="save" class="btn">Lưu mã</button>
+        {{ button("Lưu mã", variant="primary", size="md", type="submit", name="action", value="save") }}
         {% if zalo_admin.join_code %}
-        <button type="submit" name="action" value="clear" class="btn btn--secondary">Tắt mã</button>
+        {{ button("Tắt mã", variant="secondary", size="md", type="submit", name="action", value="clear") }}
         {% endif %}
       </div>
     </form>
@@ -101,11 +97,23 @@
         <img src="/ai/zalo/qr-image" alt="Mã QR bot Zalo" class="zalo-qr-thumb" width="60" height="60" />
         {% endif %}
         <form method="post" action="/ai/zalo/qr-image" enctype="multipart/form-data" class="zalo-qr-form" data-loading="Đang lưu ảnh QR...">
-          <label for="zalo-qr-file" class="muted">Tải ảnh mã QR từ Zalo (PNG, JPG hoặc WEBP, tối đa 5 MB)</label>
-          <div class="correction-form__row">
-            <input type="file" id="zalo-qr-file" name="qr_image" accept="image/png,image/jpeg,image/webp" class="file-input" required />
-            <button type="submit" class="btn btn--small btn--secondary">{{ "Đổi ảnh QR" if zalo_admin.has_qr_image else "Lưu ảnh QR" }}</button>
-          </div>
+          {{ file_uploader(
+            id="zalo-qr-file",
+            name="qr_image",
+            heading="",
+            description="Tải ảnh mã QR từ Zalo (PNG, JPG hoặc WEBP, tối đa 5 MB)",
+            accept="image/png,image/jpeg,image/webp",
+            picker_label="Chọn ảnh QR",
+            submit_label="Đổi ảnh QR" if zalo_admin.has_qr_image else "Lưu ảnh QR",
+            submit_variant="tertiary",
+            size="md",
+            max_mb=5,
+            extensions=".png,.jpg,.jpeg,.webp",
+            dropzone=False,
+            required=True,
+            empty_text="Chưa chọn ảnh",
+            aria_label="Ảnh mã QR"
+          ) }}
         </form>
       </div>
     </details>
@@ -122,19 +130,19 @@
               <td>{{ s.display_name }}</td>
               <td class="num muted">{{ s.masked_id }}</td>
               <td>
-                {% if s.active %}<span class="badge badge--ok">Đang hoạt động</span>
-                {% else %}<span class="badge badge--off">Đã gỡ</span>{% endif %}
+                {% if s.active %}{{ status("active", "Đang hoạt động") }}
+                {% else %}{{ status("withdrawn", "Đã gỡ") }}{% endif %}
               </td>
               <td class="num">{{ s.joined_at|vntime }}</td>
               <td class="num">{{ s.last_photo_at|vntime if s.last_photo_at else "—" }}</td>
               <td class="zalo-senders-list__action">
                 {% if s.active %}
                 <form method="post" action="/ai/zalo/senders/{{ s.id }}/revoke" data-loading="Đang gỡ quyền...">
-                  <button type="submit" class="btn btn--small btn--secondary">Gỡ quyền</button>
+                  {{ button("Gỡ quyền", variant="danger-ghost", size="sm", type="submit") }}
                 </form>
                 {% else %}
                 <form method="post" action="/ai/zalo/senders/{{ s.id }}/restore" data-loading="Đang khôi phục...">
-                  <button type="submit" class="btn btn--small">Khôi phục</button>
+                  {{ button("Khôi phục", variant="ghost", size="sm", type="submit") }}
                 </form>
                 {% endif %}
               </td>
@@ -172,7 +180,7 @@
           {% for c in watchdog.checks %}
           <tr>
             <td>{{ c.label }}</td>
-            <td>{% if c.state == 'ok' %}<span class="badge badge--ok">Ổn</span>{% else %}<span class="badge badge--danger">Lỗi</span>{% endif %}</td>
+            <td>{% if c.state == 'ok' %}{{ status("ok", "Ổn") }}{% else %}{{ status("failed", "Lỗi") }}{% endif %}</td>
             <td>{{ c.reason or "—" }}</td>
             <td class="num">{{ c.since|vntime }}</td>
           </tr>

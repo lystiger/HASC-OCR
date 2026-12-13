@@ -4,147 +4,286 @@
 
 {% block title %}{{ file.display_name }} – Kế hoạch – HASC VN{% endblock %}
 
-{% macro actions(l) %}
-{% if l.editable %}
-<div class="plan-actions">
-  {% if l.can_keep %}
-  <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/keep" data-loading="Đang lưu...">
-    <input type="hidden" name="version" value="{{ l.version }}" />
-    <button type="submit" class="btn btn--secondary btn--small">Giữ số in</button>
-  </form>
-  {% endif %}
-  <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/correct" class="plan-correct" data-loading="Đang lưu...">
-    <input type="hidden" name="version" value="{{ l.version }}" />
-    <input type="text" inputmode="decimal" name="value" autocomplete="off" required placeholder="KL/cuộn đúng (kg)" aria-label="KL/cuộn đúng (kg) của dòng {{ l.row }}, trang tính {{ l.sheet }}" />
-    <button type="submit" class="btn btn--small">Lưu số sửa</button>
-  </form>
-</div>
-{% endif %}
-{% endmacro %}
+{% block head_extra %}<script src="/static/js/plan.js?v={{ css_version }}" defer></script>{% endblock %}
 
+{% from "_badges.html" import status, text, counts, badge, file_state %}
+{% from "_icons.html" import icon %}
+{% from "_buttons.html" import button, icon_button, overflow_menu, menu_button %}
+
+{# One line's panel. Without a script it shows under the table for the line named in the URL (:target); with ui.js it is the
+   side panel (a full-screen sheet on a phone). Its ids match the old "#line-ID" redirects. #}
 {% macro kl_source(l) %}
-{% if l.kl_formula %}<small class="muted plan-formula">công thức trong tệp: <code class="num">{{ l.kl_formula }}</code></small>
+{% if l.kl_formula %}
+  {% if l.kl_formula|length > 42 or '\n' in l.kl_formula %}
+  <details class="formula-details">
+    <summary>Chi tiết công thức</summary>
+    <div class="plan-formula"><code class="num">{{ l.kl_formula }}</code></div>
+  </details>
+  {% else %}
+  <small class="muted plan-formula">công thức trong tệp: <code class="num">{{ l.kl_formula }}</code></small>
+  {% endif %}
 {% elif l.kl_text %}<small class="muted plan-formula">gõ tay</small>{% endif %}
 {% endmacro %}
 
-{% macro item(l) %}
-<article class="plan-item" id="line-{{ l.id }}">
-  <div class="plan-item__head">
-    <span class="num">{{ l.sheet }} · dòng {{ l.row }}</span>
-    <span class="num">{{ l.machine }}</span>
-    <span>{{ l.customer or "không ghi khách hàng" }}</span>
-    {% if l.total_kl_off %}<span class="badge badge--warn">Tổng KL lệch</span>{% endif %}
+{% macro line_state(l) %}
+{% if l.open %}{{ status("open", "Cần xem lại") }}
+{% elif l.handled %}{{ status("handled", l.handled_text) }}
+{% else %}{{ status("ok", "Khớp") }}{% endif %}
+{% endmacro %}
+
+{% macro panel(l) %}
+<section class="line-panel" id="line-{{ l.id }}" data-line="{{ l.id }}" aria-labelledby="line-title-{{ l.id }}" tabindex="-1" role="region">
+  <header class="line-panel__head">
+    <div class="line-panel__heading">
+      <h2 class="line-panel__title" id="line-title-{{ l.id }}">Dòng {{ l.row }}</h2>
+      {{ line_state(l) }}
+      {{ icon_button("close", "Đóng", tooltip="Đóng", size="md", href="#plan-list", icon_size=20, tooltip_pos="bottom", tooltip_align="end", classes="line-panel__close", attrs="data-close") }}
+    </div>
+    <p class="line-panel__sub"><span class="num">{{ l.sheet }}</span> · Máy <span class="num">{{ l.machine }}</span> · {{ l.customer or "không ghi khách hàng" }}</p>
+  </header>
+
+  <div class="line-panel__tabs" role="tablist" aria-label="Chi tiết dòng" hidden>
+    <button type="button" role="tab" class="is-active" aria-selected="true" data-pane="info">Thông tin</button>
+    <button type="button" role="tab" aria-selected="false" data-pane="formula">Công thức</button>
   </div>
-  <div class="plan-item__facts">
-    <span>Dày × khổ: <span class="num">{{ l.thickness_text or "—" }} × {{ l.width_text or "—" }}</span></span>
-    <span>KL/cuộn trong tệp: <strong class="num">{{ l.kl_shown or l.kl_text or "—" }}</strong></span>
-    {% if l.formula_text %}<span>Công thức ra: <span class="num">{{ l.formula_text }} kg</span></span>{% endif %}
-    {{ kl_source(l) }}
+
+  <div class="line-panel__body">
+    <div class="line-pane" data-pane-body="info">
+      <h3 class="line-panel__h">Thông số sản xuất</h3>
+      <dl class="spec-list">
+        <dt>Dày</dt><dd class="num">{{ l.thickness_text or "—" }}</dd>
+        <dt>Khổ</dt><dd class="num">{{ l.width_text or "—" }}</dd>
+        <dt>KL/cuộn (trong tệp)</dt><dd class="num">{% if l.kl_shown %}{{ l.kl_shown }} kg{% else %}{{ l.kl_text or "—" }}{% endif %}</dd>
+        <dt>KL/cuộn (tính toán)</dt><dd class="num">{% if l.formula_text %}{{ l.formula_text }} kg{% else %}—{% endif %}</dd>
+        <dt>Chênh lệch</dt><dd class="num {% if l.open and l.diff_off %}is-warn{% endif %}">{% if l.diff_kg %}{{ l.diff_kg }}{% if l.diff_pct %} ({{ l.diff_pct }}){% endif %}{% else %}—{% endif %}</dd>
+        {% if l.target_text %}<dt>Mục tiêu</dt><dd class="num">{{ l.target_text }} kg</dd>{% endif %}
+      </dl>
+      {% if l.check_reason %}<p class="line-panel__reason"><span class="muted">Lý do cần xem lại:</span> {{ l.check_reason }}</p>{% endif %}
+      {% if l.total_kl_off %}<p class="line-panel__note">{{ badge("warning", "Tổng KL lệch") }}</p>{% endif %}
+      {% if l.handled %}
+      <p class="line-panel__handled">{{ status("handled", l.handled_text) }} bởi {{ l.last_user or "—" }}, <span class="num">{{ l.last_at|vntime }}</span></p>
+      {% endif %}
+    </div>
+
+    <div class="line-pane" data-pane-body="formula">
+      <h3 class="line-panel__h">Công thức</h3>
+      <dl class="spec-list">
+        <dt>Công thức ra</dt><dd class="num">{% if l.formula_text %}{{ l.formula_text }} kg{% else %}—{% endif %}</dd>
+        <dt>Trong tệp</dt><dd>{{ kl_source(l)|trim or "—" }}</dd>
+      </dl>
+      {% if l.check_reason %}<p class="line-panel__reason"><span class="muted">Lý do:</span> {{ l.check_reason }}</p>{% endif %}
+    </div>
+
+    {% if l.editable %}
+    <div class="confirm" aria-labelledby="confirm-title-{{ l.id }}">
+      <h3 class="line-panel__h" id="confirm-title-{{ l.id }}">Xác nhận khối lượng/cuộn</h3>
+      {% if l.can_keep %}
+      <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/keep" class="choice-form" data-choice="keep" data-loading="Đang lưu...">
+        <input type="hidden" name="version" value="{{ l.version }}" />
+        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="keep" class="choice__radio" /><span class="choice__text">Giữ giá trị trong tệp — <strong class="num">{{ l.kl_shown }} kg</strong></span></label>
+        {{ button("Giữ số in", variant="tertiary", size="sm", type="submit", classes="choice__submit") }}
+      </form>
+      {% endif %}
+      {% if l.formula_text %}
+      <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/correct" class="choice-form" data-choice="calc" data-loading="Đang lưu...">
+        <input type="hidden" name="version" value="{{ l.version }}" />
+        <input type="hidden" name="value" value="{{ l.formula_text }}" />
+        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="calc" class="choice__radio" /><span class="choice__text">Sử dụng giá trị tính toán — <span class="num">{{ l.formula_text }} kg</span></span></label>
+        {{ button("Dùng số tính", variant="tertiary", size="sm", type="submit", classes="choice__submit") }}
+      </form>
+      {% endif %}
+      <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/correct" class="choice-form plan-correct" data-choice="custom" data-loading="Đang lưu...">
+        <input type="hidden" name="version" value="{{ l.version }}" />
+        <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="custom" class="choice__radio" /><span class="choice__text">Nhập giá trị khác</span></label>
+        <input type="text" inputmode="decimal" name="value" autocomplete="off" required placeholder="Khối lượng/cuộn (kg)" aria-label="KL/cuộn đúng (kg) của dòng {{ l.row }}, trang tính {{ l.sheet }}" />
+        {{ button("Lưu số sửa", variant="tertiary", size="sm", type="submit", classes="choice__submit") }}
+      </form>
+    </div>
+    {% elif l.open %}
+    <p class="line-panel__handled muted">{{ frozen_text }}</p>
+    {% elif not l.handled %}
+    <p class="line-panel__handled">{{ status("ok", "Khớp công thức") }}<span class="muted"> · không cần xem lại</span></p>
+    {% endif %}
   </div>
-  {% if l.open %}
-  <p class="plan-reason"><span class="badge badge--warn">cần xem lại</span> {{ l.check_reason }}</p>
-  {% else %}
-  <p class="plan-reason"><span class="badge badge--ok">{{ l.handled_text }}</span> bởi {{ l.last_user or "—" }}, <span class="num">{{ l.last_at|vntime }}</span> <span class="muted">(lý do: {{ l.check_reason }})</span></p>
+
+  {% if l.editable %}
+  <footer class="line-panel__foot" hidden>
+    {{ button("Hủy", variant="secondary", size="md", attrs="data-close") }}
+    {{ button("Lưu xác nhận", variant="primary", size="md", disabled=True, attrs="data-save") }}
+  </footer>
   {% endif %}
-  {{ actions(l) }}
-</article>
+</section>
+{% endmacro %}
+
+{% macro stat_tile(kind, label, value, unit=None, note=None, tone=None) %}
+<div class="tile {% if tone %}tile--{{ tone }}{% endif %}">
+  <span class="tile__icon">{{ icon(kind, 20) }}</span>
+  <div class="tile__text">
+    <span class="tile__label">{{ label }}</span>
+    <span class="tile__value num">{% if value is none %}—{% else %}{{ value }}{% endif %}{% if unit and value is not none %}<span class="tile__unit"> {{ unit }}</span>{% endif %}</span>
+    {% if note %}<span class="tile__note">{{ note }}</span>{% endif %}
+  </div>
+</div>
 {% endmacro %}
 
 {% block content %}
-<div class="page {% if file.status == 'withdrawn' %}plan--withdrawn{% endif %}">
-  <a href="/office/plans" class="back-link">&larr; Quay lại danh sách kế hoạch</a>
+<div class="plan-page {% if file.status == 'withdrawn' %}plan--withdrawn{% endif %}">
+  <div class="plan-head">
+    <a href="/office/plans" class="back-link">&larr; Quay lại danh sách kế hoạch</a>
 
-  {% if done %}
-  <div class="alert alert--success" role="status" data-toast="success" data-toast-only>{{ "Đã giữ số in." if done == "keep" else "Đã lưu số đã sửa." }}</div>
-  {% endif %}
-  {% if error %}
-  <div class="alert alert--error" role="alert" data-toast="error">{{ error }}</div>
-  {% endif %}
-  {% if file.status == 'withdrawn' %}
-  <div class="alert alert--warn" role="status">Tệp này đã gỡ{% if file.withdrawer %} bởi {{ file.withdrawer }}{% endif %}{% if file.withdrawn_at %} lúc <span class="num">{{ file.withdrawn_at|vntime }}</span>{% endif %}. Các dòng của nó không được dùng.</div>
-  {% endif %}
+    {% if done %}
+    <div class="alert alert--success" role="status" data-toast="success" data-toast-only>{{ "Đã giữ số in." if done == "keep" else "Đã lưu số đã sửa." }}</div>
+    {% endif %}
+    {% if error %}
+    <div class="alert alert--error" role="alert" data-toast="error">{{ error }}</div>
+    {% endif %}
+    {% if file.status == 'withdrawn' %}
+    <div class="alert alert--warn" role="status">Tệp này đã gỡ{% if file.withdrawer %} bởi {{ file.withdrawer }}{% endif %}{% if file.withdrawn_at %} lúc <span class="num">{{ file.withdrawn_at|vntime }}</span>{% endif %}. Các dòng của nó không được dùng.</div>
+    {% endif %}
 
-  <div class="page-header">
-    <div>
-      <h1>{{ file.display_name }}</h1>
-      <p class="page-header__sub">
-        <span class="badge badge--{{ file.status_badge }}">{{ file.status_label }}</span>
-        {{ file.source_label }}{% if file.uploader %} · {{ file.uploader }}{% endif %} · nhận lúc <span class="num">{{ file.received_at|vntime }}</span>
-        {% if file.plan_time %} · giờ kế hoạch <span class="num">{{ file.plan_time|vntime }}</span> ({{ file.time_source_label }}){% endif %}
-      </p>
+    <div class="plan-title">
+      <div class="plan-title__text">
+        <h1>{{ file.display_name }}</h1>
+        <p class="plan-meta">
+          {{ file_state(file.status, file.status_label) }}
+          <span class="plan-meta__item num">{{ file.received_at|vntime }}</span>
+          {% if file.plan_time %}<span class="plan-meta__item">Giờ kế hoạch: <span class="num">{{ file.plan_time|vntime }}</span></span>{% endif %}
+        </p>
+      </div>
+      <div class="plan-title__actions">
+        {% call overflow_menu(label="Thêm", tooltip="Thêm", size="md", tooltip_pos="bottom", tooltip_align="end") %}
+          <a class="menu-item" href="/office/plans" role="menuitem">Danh sách kế hoạch</a>
+        {% endcall %}
+        {% if file.status != 'withdrawn' or user.role == 'admin' %}
+        {% call menu_button("Tác vụ", variant="tertiary", size="md") %}
+          {% if file.status == 'failed' %}
+          <form method="post" action="/office/plans/{{ file.id }}/retry"><button type="submit" class="menu-item" role="menuitem">Thử lại</button></form>
+          {% endif %}
+          {% if file.status == 'withdrawn' %}
+          <form method="post" action="/office/plans/{{ file.id }}/restore"><button type="submit" class="menu-item" role="menuitem">Khôi phục</button></form>
+          {% else %}
+          <form method="post" action="/office/plans/{{ file.id }}/withdraw"><button type="submit" class="menu-item menu-item--danger" role="menuitem">Gỡ</button></form>
+          {% endif %}
+        {% endcall %}
+        {% endif %}
+      </div>
     </div>
-    <div class="page-header__actions">
-      {% if file.status == 'failed' %}
-      <form method="post" action="/office/plans/{{ file.id }}/retry"><button type="submit" class="btn">Thử lại</button></form>
-      {% endif %}
-      {% if file.status == 'withdrawn' %}
-      {% if user.role == 'admin' %}
-      <form method="post" action="/office/plans/{{ file.id }}/restore"><button type="submit" class="btn btn--secondary">Khôi phục</button></form>
-      {% endif %}
-      {% else %}
-      <form method="post" action="/office/plans/{{ file.id }}/withdraw"><button type="submit" class="btn btn--secondary">Gỡ</button></form>
-      {% endif %}
+
+    {% if file.status == 'failed' %}
+    <div class="alert alert--error" role="alert">{{ file.error or "Nhập không được." }}</div>
+    {% endif %}
+
+    {% if tiles %}
+    <div class="plan-tabs" role="tablist" aria-label="Nội dung kế hoạch" hidden>
+      <button type="button" role="tab" class="is-active" aria-selected="true" data-tab="verify">Xem &amp; xác minh</button>
+      <button type="button" role="tab" aria-selected="false" data-tab="overview">Tổng quan</button>
     </div>
+    {% endif %}
   </div>
 
-  {% if file.status == 'failed' %}
-  <div class="alert alert--error" role="alert">{{ file.error or "Nhập không được." }}</div>
-  {% endif %}
+  {% if tiles %}
+  <div class="plan-workspace" data-plan-detail>
+    <div class="plan-main">
+      <div class="plan-tab" data-tab-body="verify">
+        <div class="tiles">
+          {{ stat_tile("document", "Tổng dòng", tiles.total) }}
+          {{ stat_tile("warning", "Cần xem lại", tiles.open, tone="warning" if tiles.open else None) }}
+          {{ stat_tile("check", "Đã xác nhận", tiles.confirmed) }}
+          {{ stat_tile("sigma", "Tổng KL (tệp)", tiles.kl_file, "kg", ("từ %d/%d dòng"|format(tiles.kl_file_of, tiles.total)) if tiles.kl_file_of is not none and tiles.kl_file is not none else None) }}
+          {{ stat_tile("sigma", "Tổng KL (tính)", tiles.kl_calc, "kg", ("từ %d/%d dòng"|format(tiles.kl_calc_of, tiles.total)) if tiles.kl_calc_of is not none and tiles.kl_calc is not none else None) }}
+        </div>
 
-  {% if file.lines_total is defined %}
-  <div class="card">
-    <div class="plan-counts">
-      <span class="num"><strong>{{ file.lines_total }}</strong> dòng</span>
-      <span class="badge badge--ok">ok <span class="num">{{ file.lines_ok }}</span></span>
-      <span class="badge {{ 'badge--warn' if file.open else 'badge--off' }}">cần xem lại <span class="num">{{ file.open }}</span></span>
-      <span class="badge badge--off">đã xử lý <span class="num">{{ file.handled }}</span></span>
-      <span class="badge badge--off">hàng bỏ qua <span class="num">{{ file.lines_skipped }}</span></span>
+        <section class="plan-list" id="plan-list" aria-labelledby="plan-list-title">
+          <h2 id="plan-list-title" class="plan-list__title">Danh sách dòng kế hoạch</h2>
+
+          <div class="list-tools" data-js-only hidden>
+            <label class="search-box">
+              <span class="search-box__icon">{{ icon("search", 18) }}</span>
+              <input type="text" data-search autocomplete="off" placeholder="Tìm dòng, khách hàng, máy…" aria-label="Tìm dòng, trang tính, khách hàng hoặc máy" />
+            </label>
+            <details class="dd" data-dd="status">
+              <summary class="dd__button">{{ icon("filter", 18) }}<span class="dd__label" data-dd-label>Trạng thái: Tất cả</span>{{ icon("chevron-down", 16) }}</summary>
+              <div class="dd__panel" role="listbox" aria-label="Trạng thái">
+                <button type="button" role="option" class="dd__option is-selected" aria-selected="true" data-value="all">Tất cả</button>
+                <button type="button" role="option" class="dd__option" aria-selected="false" data-value="open">Cần xem lại</button>
+                <button type="button" role="option" class="dd__option" aria-selected="false" data-value="handled">Đã xử lý</button>
+                <button type="button" role="option" class="dd__option" aria-selected="false" data-value="ok">Khớp</button>
+              </div>
+            </details>
+          </div>
+
+          <div class="table-wrap">
+            <table class="plan-lines">
+              <thead>
+                <tr>
+                  <th>Trang tính · Dòng</th><th>Máy</th><th>Khách hàng</th>
+                  <th class="num-col c-dim">Dày</th><th class="num-col c-dim">Khổ</th>
+                  <th class="num-col">KL/cuộn (tệp)</th><th class="num-col">KL/cuộn (tính)</th>
+                  <th class="num-col">Chênh lệch</th><th>Trạng thái</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for l in lines %}
+                <tr class="plan-line" data-line="{{ l.id }}" data-state="{{ 'open' if l.open else ('handled' if l.handled else 'ok') }}" data-search="{{ l.sheet }} {{ l.row }} {{ l.customer or '' }} {{ l.machine }}">
+                  <td class="c-line"><a class="row-link num" href="#line-{{ l.id }}">{{ l.sheet }} · {{ l.row }}</a></td>
+                  <td class="c-machine num" data-label="Máy">{{ l.machine }}</td>
+                  <td class="c-customer" data-label="">{{ l.customer or "—" }}</td>
+                  <td class="num num-col c-dim" data-label="Dày">{{ l.thickness_text or "—" }}</td>
+                  <td class="num num-col c-dim" data-label="Khổ">{{ l.width_text or "—" }}</td>
+                  <td class="num num-col c-kl" data-label="Tệp">{% if l.kl_shown %}{{ l.kl_shown }} kg{% else %}{{ l.kl_text or "—" }}{% endif %}</td>
+                  <td class="num num-col c-calc" data-label="Tính">{% if l.formula_text %}{{ l.formula_text }} kg{% else %}—{% endif %}</td>
+                  <td class="num num-col c-diff {% if l.open and l.diff_off %}is-warn{% endif %}" data-label="Lệch">{% if l.diff_kg %}{{ l.diff_kg }}{% if l.diff_pct %}<small class="diff-pct"> ({{ l.diff_pct }})</small>{% endif %}{% else %}—{% endif %}</td>
+                  <td class="c-status">{{ line_state(l) }}{% if l.total_kl_off %}<span class="c-status__extra">{{ text("warning", "Tổng KL lệch") }}</span>{% endif %}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            <p class="plan-empty" data-empty hidden>Không có dòng nào khớp.</p>
+          </div>
+
+          <div class="list-foot" data-js-only hidden>
+            <span class="list-foot__count" data-range>Hiển thị 1–{{ lines|length }} của {{ lines|length }} dòng</span>
+            <div class="list-foot__pager">
+              <span class="list-foot__label">Số dòng mỗi trang</span>
+              <details class="dd dd--up" data-dd="size">
+                <summary class="dd__button"><span class="dd__label" data-dd-label>25</span>{{ icon("chevron-down", 16) }}</summary>
+                <div class="dd__panel" role="listbox" aria-label="Số dòng mỗi trang">
+                  <button type="button" role="option" class="dd__option" aria-selected="false" data-value="10">10</button>
+                  <button type="button" role="option" class="dd__option is-selected" aria-selected="true" data-value="25">25</button>
+                  <button type="button" role="option" class="dd__option" aria-selected="false" data-value="50">50</button>
+                  <button type="button" role="option" class="dd__option" aria-selected="false" data-value="100">100</button>
+                </div>
+              </details>
+              <nav class="pager" aria-label="Trang" data-pager></nav>
+            </div>
+          </div>
+          <p class="plan-nojs-note muted"><span class="plan-nojs-note__text">Chọn một dòng để mở chi tiết và xác nhận.</span></p>
+        </section>
+      </div>
+
+      <div class="plan-tab" data-tab-body="overview" id="tong-quan">
+        <h2 class="plan-list__title">Tổng quan</h2>
+        <dl class="spec-list spec-list--wide">
+          <dt>Trạng thái</dt><dd>{{ file_state(file.status, file.status_label) }}</dd>
+          <dt>Nguồn</dt><dd>{{ file.source_label }}{% if file.uploader %} · {{ file.uploader }}{% endif %}</dd>
+          <dt>Nhận lúc</dt><dd class="num">{{ file.received_at|vntime }}</dd>
+          {% if file.plan_time %}<dt>Giờ kế hoạch</dt><dd><span class="num">{{ file.plan_time|vntime }}</span>{% if file.time_source_label %} ({{ file.time_source_label }}){% endif %}</dd>{% endif %}
+          <dt>Số dòng</dt><dd>{{ counts(file.lines_total, file.lines_ok, file.handled, file.lines_skipped, file.open) }}</dd>
+        </dl>
+      </div>
     </div>
+
+    <aside class="line-panels" aria-label="Chi tiết dòng">
+      {% for l in lines %}{{ panel(l) }}{% endfor %}
+    </aside>
   </div>
-
-  <section class="card" id="open-lines">
-    <h2 class="card__title">Cần xem lại ({{ open_lines|length }})</h2>
-    {% for l in open_lines %}{{ item(l) }}{% else %}
-    <p class="muted">Không còn dòng nào cần xem lại.</p>
-    {% endfor %}
-  </section>
-
-  {% if handled_lines %}
-  <section class="card" id="handled-lines">
-    <h2 class="card__title">Đã xử lý ({{ handled_lines|length }})</h2>
-    {% for l in handled_lines %}{{ item(l) }}{% endfor %}
-  </section>
-  {% endif %}
-
-  <section class="card" id="all-lines" style="padding: 0; overflow: hidden;">
-    <h2 class="card__title" style="padding: 1rem 1rem 0;">Tất cả dòng ({{ lines|length }})</h2>
-    <div class="table-wrap">
-      <table class="plan-all">
-        <thead>
-          <tr><th>Trang tính · dòng</th><th>Máy</th><th>Khách hàng</th><th>Dày</th><th>Khổ</th><th>KL/cuộn</th><th>Kiểm tra</th><th>Mục tiêu</th></tr>
-        </thead>
-        <tbody>
-          {% for l in lines %}
-          <tr>
-            <td class="num">{{ l.sheet }} · {{ l.row }}</td>
-            <td class="num">{{ l.machine }}</td>
-            <td>{{ l.customer or "—" }}</td>
-            <td class="num">{{ l.thickness_text or "—" }}</td>
-            <td class="num">{{ l.width_text or "—" }}</td>
-            <td class="num">{{ l.kl_shown or l.kl_text or "—" }}{{ kl_source(l) }}</td>
-            <td>
-              {% if l.check_status == 'ok' %}<span class="badge badge--ok">ok</span>
-              {% elif l.open %}<span class="badge badge--warn">cần xem lại</span>
-              {% elif l.handled %}<span class="badge badge--off">{{ l.handled_text }}</span>{% endif %}
-              {% if l.total_kl_off %}<span class="badge badge--warn">Tổng KL lệch</span>{% endif %}
-            </td>
-            <td class="num">{{ l.target_text or "—" }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </section>
+  {% else %}
+  <div class="plan-body">
+    <dl class="spec-list spec-list--wide">
+      <dt>Nguồn</dt><dd>{{ file.source_label }}{% if file.uploader %} · {{ file.uploader }}{% endif %}</dd>
+      <dt>Nhận lúc</dt><dd class="num">{{ file.received_at|vntime }}</dd>
+    </dl>
+  </div>
   {% endif %}
 </div>
 {% endblock %}

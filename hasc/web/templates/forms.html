@@ -5,6 +5,8 @@
 {% block title %}Biểu mẫu in – HASC VN{% endblock %}
 
 {% block content %}
+{% from "_badges.html" import status, text, badge %}
+{% from "_icons.html" import icon %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -19,9 +21,9 @@
       <img class="form-card__preview" src="/static/img/forms/{{ form.slug }}.webp" alt="" width="900" height="636" loading="lazy" />
       <div class="form-card__body">
         <h2 class="form-card__title">{{ form.title }}</h2>
-        <p class="form-card__meta"><span class="badge badge--off">{{ form.code }}</span> {{ form.paper }}</p>
+        <p class="form-card__meta"><span class="form-card__code">{{ form.code }}</span> · {{ form.paper }}</p>
         <p class="form-card__summary">{{ form.summary }}</p>
-        <span class="btn btn--small form-card__action">Mở để in</span>
+        <span class="cds-link form-card__action">Mở để in {{ icon("arrow-right", 16) }}</span>
       </div>
     </a>
     {% endfor %}
