@@ -229,9 +229,9 @@
   --btn-chip-bg: rgba(249, 249, 249, 0.9);
   --btn-chip-bg-hover: rgba(240, 240, 240, 0.96);
   --btn-chip-bg-active: rgba(228, 228, 228, 1);
-  --btn-chip-shadow: 0 1px 1.1px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.02), 0 4px 10px -4px rgba(0, 0, 0, 0.20), inset 0 1px 4px rgba(255, 255, 255, 0.25);
-  --btn-chip-shadow-hover: 0 1px 1.5px rgba(0, 0, 0, 0.07), 0 0 0 1px rgba(0, 0, 0, 0.05), 0 5px 12px -4px rgba(0, 0, 0, 0.24), inset 0 1px 4px rgba(255, 255, 255, 0.35);
-  --btn-chip-shadow-active: 0 1px 1px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.06), inset 0 1px 3px rgba(0, 0, 0, 0.12);
+  --btn-chip-shadow: 0 1px 1.1px rgba(0, 0, 0, 0.05), 0 0 0 1px rgba(0, 0, 0, 0.14), 0 4px 10px -4px rgba(0, 0, 0, 0.20), inset 0 1px 4px rgba(255, 255, 255, 0.25);
+  --btn-chip-shadow-hover: 0 1px 1.5px rgba(0, 0, 0, 0.07), 0 0 0 1px rgba(0, 0, 0, 0.2), 0 5px 12px -4px rgba(0, 0, 0, 0.24), inset 0 1px 4px rgba(255, 255, 255, 0.35);
+  --btn-chip-shadow-active: 0 1px 1px rgba(0, 0, 0, 0.06), 0 0 0 1px rgba(0, 0, 0, 0.22), inset 0 1px 3px rgba(0, 0, 0, 0.12);
 
   /* Carbon spacing scale & geometry */
   --space-1: 2px;
