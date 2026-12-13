@@ -1,6 +1,6 @@
 {% from "_badges.html" import status, text, badge %}
 {% if not sheets %}
-<div class="alert" style="background: var(--color-surface); border: 1px dashed var(--color-border); color: var(--color-muted); text-align: center; padding: 2rem 1rem;">
+<div class="office-empty">
   Không có biểu mẫu nào phù hợp điều kiện lọc.
 </div>
 {% else %}
@@ -32,7 +32,7 @@
         <td class="c-uploader" data-label="Trưởng ca">{{ s.uploader_username or '-' }}</td>
         <td class="c-wait num" data-label="Chờ">{{ s.time_waited }}</td>
         <td class="c-action">
-          <a href="/office/sheets/{{ s.id }}" class="btn btn--secondary btn--small">Xem chi tiết</a>
+          <a href="/office/sheets/{{ s.id }}" class="table-link">Xem</a>
         </td>
       </tr>
       {% endfor %}

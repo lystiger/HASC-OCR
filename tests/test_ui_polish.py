@@ -190,6 +190,41 @@ class Pages(PagesCase):
         for cell in re.findall(r"<td.*?</td>", html, re.S):
             self.assertLessEqual(cell.count('class="badge '), 1, cell)
 
+    def test_office_summary_tiles_match_table_rows_and_apply_status_filter(self):
+        # Add a second needs_review sheet so counts are distinct (4 total: 2 needs_review, 1 in_review, 1 failed).
+        conn = get_connection(self.app.state.db_path)
+        self.addCleanup(conn.close)
+        create_sheet(conn, form="BMMT01-2022/HASC", machine="T6", production_date="2026-12-02", shift=1,
+                     page_no=1, status="needs_review")
+        conn.commit()
+        html = self.adm.get("/office").text
+        matches = re.findall(
+            r'<a href="([^"]+)" class="office-tile([^"]*)"[^>]*>.*?<span class="office-tile__label">([^<]+)</span>.*?<span class="office-tile__value num">(\d+)</span>',
+            html, re.S,
+        )
+        tiles = {m[2]: (m[0], "is-active" in m[1], int(m[3])) for m in matches}
+        self.assertEqual(set(tiles), {"Tổng biểu mẫu", "Cần kiểm tra", "Đang kiểm tra", "Lỗi"})
+        tbody = html[html.index("<tbody>"):html.index("</tbody>")]
+        rows = re.findall(r"<tr\b.*?</tr>", tbody, re.S)
+        self.assertEqual(tiles["Tổng biểu mẫu"][2], len(rows))
+        self.assertEqual((tiles["Tổng biểu mẫu"][2], tiles["Cần kiểm tra"][2], tiles["Đang kiểm tra"][2], tiles["Lỗi"][2]), (4, 2, 1, 1))
+        self.assertTrue(tiles["Tổng biểu mẫu"][1])
+        for label in ("Cần kiểm tra", "Đang kiểm tra", "Lỗi"):
+            expected = sum(1 for r in rows if label in r)
+            self.assertEqual(tiles[label][2], expected, label)
+        self.assertNotIn("Xoá bộ lọc", html)
+        href = tiles["Cần kiểm tra"][0]
+        self.assertIn("status=needs_review", href)
+        filtered = self.adm.get(href).text
+        self.assertIn("Xoá bộ lọc", filtered)
+        filtered_tbody = filtered[filtered.index("<tbody>"):filtered.index("</tbody>")]
+        filtered_rows = re.findall(r"<tr\b.*?</tr>", filtered_tbody, re.S)
+        self.assertEqual(len(filtered_rows), 2)
+        self.assertTrue(all("Cần kiểm tra" in r for r in filtered_rows))
+        self.assertRegex(filtered, r'class="office-tile office-tile--warning is-active"')
+        self.assertNotIn("Xem chi tiết", html)
+        self.assertIn('class="table-link">Xem</a>', html)
+
     def test_sheet_detail_header_uses_the_same_looks(self):
         html = self.adm.get(f"/office/sheets/{self.sheet_id}").text
         self.assertNoOldBadges(html)

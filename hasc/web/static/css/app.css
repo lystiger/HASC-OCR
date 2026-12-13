@@ -2264,9 +2264,217 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   overflow-wrap: anywhere;
 }
 
+/* Hồ sơ list: compact header with daily report, 4 flat queue tiles, aligned toolbar, Carbon table. */
+.office-header {
+  align-items: flex-end;
+  gap: var(--space-4) var(--space-6);
+  margin-bottom: var(--space-5);
+}
+
+.office-header__title {
+  min-width: 0;
+}
+
+.office-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex: none;
+  margin: 0;
+}
+
+.office-report__label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-muted);
+  line-height: 1.2;
+}
+
+.office-report__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.office-report__controls .date-field {
+  width: 10.5rem;
+  flex: none;
+}
+
+.office-report__controls .btn {
+  white-space: nowrap;
+}
+
+.office-summary {
+  margin-bottom: var(--space-5);
+}
+
+.office-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.office-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.office-tile:hover {
+  background: var(--color-row-hover);
+  border-color: var(--color-field-border);
+}
+
+.office-tile:focus-visible {
+  outline: 2px solid var(--color-action);
+  outline-offset: 2px;
+}
+
+.office-tile.is-active {
+  background: var(--color-select-bg);
+  border-color: var(--color-action);
+  box-shadow: inset 0 3px 0 var(--color-action);
+}
+
+.office-tile__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.office-tile__icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.office-tile__icon--neutral { color: var(--color-muted); }
+.office-tile__icon--warning { color: var(--status-orange-icon); }
+.office-tile__icon--info    { color: var(--status-blue-icon); }
+.office-tile__icon--danger  { color: var(--status-red-icon); }
+
+.office-tile__label {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-muted);
+}
+
+.office-tile.is-active .office-tile__label {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.office-tile__value {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.15;
+  color: var(--color-text);
+}
+
+.office-tiles__note {
+  margin: var(--space-3) 0 0;
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+}
+
+.office-table-card {
+  overflow: hidden;
+}
+
+.office-toolbar {
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.office-filter-form {
+  grid-template-columns: minmax(7.5rem, 0.9fr) minmax(9.5rem, 1fr) minmax(7rem, 0.8fr) minmax(11.5rem, 1.25fr) auto;
+  gap: var(--space-4);
+}
+
+.office-filter-form .form-field {
+  margin-bottom: 0;
+}
+
+.office-filter-form .form-field label {
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+  margin-bottom: var(--space-2);
+}
+
+.office-filter-form .filter-form__actions {
+  gap: var(--space-3);
+  white-space: nowrap;
+}
+
+.office-empty {
+  padding: var(--space-7) var(--space-5);
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.sheet-table tbody tr {
+  height: var(--row-height);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.sheet-table tbody tr:hover {
+  background: var(--color-row-hover);
+}
+
+.sheet-table tbody tr:focus-within {
+  background: var(--color-select-bg);
+  outline: 2px solid var(--color-action);
+  outline-offset: -2px;
+}
+
+.sheet-table .c-action {
+  white-space: nowrap;
+}
+
+.table-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--btn-height-compact);
+  padding: 0 var(--space-3);
+  color: var(--color-action);
+  font-weight: 500;
+  text-decoration: none;
+  border-radius: var(--radius-md);
+}
+
+.table-link:hover,
+.table-link:focus-visible {
+  text-decoration: underline;
+}
+
+@media (max-width: 1120px) {
+  .office-filter-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .office-filter-form .filter-form__actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+}
+
 /* Hồ sơ list: an overdue row is tinted. */
 .sheet-table tr.row-overdue {
   background: var(--color-error-bg);
+}
+
+.sheet-table tr.row-overdue:hover {
+  background: var(--color-error-border);
 }
 
 /* Phones: one card per sheet (machine and status on top, date · ca · trang, who and how long, then the action)
@@ -2285,8 +2493,9 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     display: grid;
     grid-template-columns: auto auto 1fr;
     align-items: center;
-    gap: 0.4rem 0.5rem;
-    padding: 0.9rem 1rem;
+    height: auto;
+    gap: 0.35rem 0.5rem;
+    padding: 0.8rem 1rem;
     border-bottom: 1px solid var(--color-border);
   }
 
@@ -2296,7 +2505,7 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     border: 0;
   }
 
-  .sheet-table .c-machine { grid-area: 1 / 1; font-size: 1.15rem; }
+  .sheet-table .c-machine { grid-area: 1 / 1; font-size: 1.125rem; }
   .sheet-table .c-status { grid-area: 1 / 2 / 2 / 4; display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: flex-end; }
   .sheet-table .c-date { grid-area: 2 / 1; font-weight: 500; }
   .sheet-table .c-shift { grid-area: 2 / 2; }
@@ -2306,11 +2515,58 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   .sheet-table .c-uploader { grid-area: 3 / 1 / 4 / 3; }
   .sheet-table .c-wait { grid-area: 3 / 3; justify-self: end; }
   .sheet-table .c-uploader,
-  .sheet-table .c-wait { color: var(--color-muted); font-size: 0.9rem; }
+  .sheet-table .c-wait { color: var(--color-muted); font-size: 0.875rem; }
   .sheet-table .c-uploader::before,
   .sheet-table .c-wait::before { content: attr(data-label) ": "; }
   .sheet-table .c-action { grid-area: 4 / 1 / 5 / 4; margin-top: 0.25rem; }
-  .sheet-table .c-action .btn { width: 100%; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+  .sheet-table .c-action .btn,
+  .sheet-table .c-action .table-link {
+    width: 100%;
+    min-height: 2.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--btn-chip-bg);
+    border-radius: var(--btn-radius);
+    box-shadow: var(--btn-chip-shadow);
+    color: var(--color-action);
+    font-weight: 500;
+  }
+
+  .office-report {
+    width: 100%;
+  }
+
+  .office-report__controls {
+    flex-wrap: wrap;
+  }
+
+  .office-report__controls .date-field {
+    flex: 1 1 9.5rem;
+    width: auto;
+  }
+
+  .office-report__controls .btn {
+    width: auto;
+    flex: 1 1 auto;
+  }
+
+  .office-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .office-tile {
+    padding: var(--space-4);
+  }
+
+  .office-tile__value {
+    font-size: 1.5rem;
+  }
+
+  .office-toolbar {
+    padding: var(--space-4);
+  }
 }
 
 /* Upload pages: a form of a sensible width with the list of sent forms beside it on a wide screen, under it on a

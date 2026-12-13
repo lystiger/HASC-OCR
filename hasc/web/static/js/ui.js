@@ -402,5 +402,15 @@
     });
   }
 
+  // Hồ sơ table rows: clicking anywhere on a row follows its "Xem" link (while keeping the real link intact).
+  document.addEventListener("click", function (event) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.target.closest("a, button, input, select, textarea, summary, details")) return;
+    var row = event.target.closest(".sheet-table tbody tr");
+    if (!row) return;
+    var link = row.querySelector(".c-action a[href]");
+    if (link) window.location.href = link.getAttribute("href");
+  });
+
   window.hascUI = { toast: toast, showLoading: showLoading, hideLoading: hideLoading, isoToDisplay: isoToDisplay, displayToIso: displayToIso };
 })();
