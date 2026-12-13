@@ -218,7 +218,67 @@ function measure(width) {
       });
     });
   }
-  return { out, badges: badges.length };
+  // Carbon interaction system checks:
+  // 1) No button/.btn with border-radius > 0 or a box-shadow at rest (other than focus ring when focused).
+  document.querySelectorAll("button, .btn, .icon-btn, .row-menu > summary").forEach((el) => {
+    if (!visible(el)) return;
+    const s = getComputedStyle(el);
+    const radii = [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius].map(px);
+    if (radii.some((r) => r > 0.5)) {
+      out.push(`button "${(el.textContent || el.getAttribute("aria-label") || el.className).trim().slice(0, 30)}" has border-radius ${s.borderRadius}`);
+    }
+    const focused = document.activeElement === el;
+    const openMenu = el.matches(".row-menu[open] > summary");
+    if (!focused && !openMenu && s.boxShadow && s.boxShadow !== "none") {
+      out.push(`button "${(el.textContent || el.getAttribute("aria-label") || el.className).trim().slice(0, 30)}" has decorative box-shadow: ${s.boxShadow}`);
+    }
+  });
+
+  // 2) Every icon-only button has an accessible name (aria-label / aria-labelledby / visible text).
+  document.querySelectorAll("button, a.icon-btn, .row-menu > summary").forEach((el) => {
+    if (!visible(el)) return;
+    const text = el.textContent.replace(/\s+/g, " ").trim();
+    const label = (el.getAttribute("aria-label") || "").trim();
+    const labelledBy = (el.getAttribute("aria-labelledby") || "").trim();
+    if (!text && !label && !labelledBy) {
+      out.push(`icon-only button (${el.tagName.toLowerCase()}.${el.className}) has no accessible name`);
+    }
+  });
+
+  // 3) At most one primary-variant button visible per page area (page header, each card/panel).
+  const areas = [
+    ...document.querySelectorAll(".page-header, .review-head, .plan-head, .card, .line-panel.is-open, .tab-panel:not([hidden])"),
+  ];
+  const seenPrimaryContainers = new Set();
+  areas.forEach((area) => {
+    if (!visible(area)) return;
+    // Count only primary buttons whose closest area container is this exact area (prevents double-counting nested panels).
+    const primaries = [...area.querySelectorAll(".btn--primary")].filter((btn) => {
+      if (!visible(btn)) return false;
+      const closest = btn.closest(".page-header, .review-head, .plan-head, .card, .line-panel.is-open, .tab-panel:not([hidden])");
+      return closest === area;
+    });
+    if (primaries.length > 1 && !seenPrimaryContainers.has(area)) {
+      seenPrimaryContainers.add(area);
+      out.push(`area "${area.className}" has ${primaries.length} visible primary buttons: ${primaries.map((b) => b.textContent.trim()).join(", ")}`);
+    }
+  });
+
+  // 4) Links for navigation: flag .btn elements that are <a> unless they are a file download or the page's primary CTA (and report allowed ones).
+  const linkButtons = [];
+  document.querySelectorAll("a.btn").forEach((a) => {
+    if (!visible(a)) return;
+    const label = a.textContent.replace(/\s+/g, " ").trim();
+    const isDownload = a.hasAttribute("download");
+    const isPrimaryCta = a.classList.contains("btn--primary");
+    if (isDownload || isPrimaryCta) {
+      linkButtons.push(`${label} (${isDownload ? "download" : "primary CTA"})`);
+    } else {
+      out.push(`navigation link styled as .btn: "${label}" -> ${a.getAttribute("href")}`);
+    }
+  });
+
+  return { out, badges: badges.length, linkButtons };
 }
 
 (async () => {
@@ -235,9 +295,10 @@ function measure(width) {
       }
       for (const p of paths) {
         await page.goto(base + p); await page.mouse.move(1, 1); await page.waitForTimeout(500); // nothing hovered: links are measured at rest
-        const { out: found, badges } = await page.evaluate(measure, viewport.width);
+        const { out: found, badges, linkButtons } = await page.evaluate(measure, viewport.width);
         pages++;
-        console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}  (${badges} badges)`);
+        const note = linkButtons && linkButtons.length ? `  [a.btn: ${linkButtons.join("; ")}]` : "";
+        console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}  (${badges} badges)${note}`);
         found.forEach((f) => { console.log(`       ${f}`); failures++; });
       }
       await context.close();
@@ -251,13 +312,91 @@ function measure(width) {
     await Promise.all([page.waitForNavigation(), page.click("form[action='/login'] button[type=submit]")]);
     for (const p of cfg.paths) {
       await page.goto(base + p); await page.mouse.move(1, 1); await page.waitForTimeout(500);
-      const { out: found, badges } = await page.evaluate(measure, cfg.width);
+      const { out: found, badges, linkButtons } = await page.evaluate(measure, cfg.width);
       pages++;
-      console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}  (${badges} badges)`);
+      const note = linkButtons && linkButtons.length ? `  [a.btn: ${linkButtons.join("; ")}]` : "";
+      console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}  (${badges} badges)${note}`);
       found.forEach((f) => { console.log(`       ${f}`); failures++; });
     }
     await context.close();
   }
+
+  // Interactive KHSX uploader check: disabled on load, rejects non-.xlsx, enables on valid .xlsx, prevents duplicate submit.
+  {
+    const context = await browser.newContext({ viewport: SIZES[1440], deviceScaleFactor: 1, locale: "en-US" });
+    const page = await context.newPage();
+    await page.goto(`${base}/login`);
+    await page.fill("#username", "minh"); await page.fill("#password", "walkthrough");
+    await Promise.all([page.waitForNavigation(), page.click("form[action='/login'] button[type=submit]")]);
+    await page.goto(`${base}/office/plans`);
+    await page.waitForTimeout(300);
+    const upProblems = [];
+    const submitSel = "form.plan-upload button[type=submit]";
+    const inputSel = "#plan-file";
+    if (!(await page.isDisabled(submitSel))) upProblems.push("KHSX 'Tải lên' is NOT disabled on initial load");
+
+    // Wrong file type stays disabled and shows inline error.
+    await page.setInputFiles(inputSel, { name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from("not xlsx") });
+    await page.waitForTimeout(100);
+    if (!(await page.isDisabled(submitSel))) upProblems.push("KHSX 'Tải lên' enabled for invalid .txt file");
+    const errVisible = await page.isVisible(".cds-file-item__error");
+    if (!errVisible) upProblems.push("KHSX invalid file did not show inline .cds-file-item__error");
+
+    // Remove × clears file and returns focus.
+    await page.click(".cds-file-item__remove");
+    await page.waitForTimeout(100);
+    if (await page.locator(".cds-file-item").count() !== 0) upProblems.push("clicking × did not remove file item");
+
+    // Valid .xlsx enables submit.
+    await page.setInputFiles(inputSel, {
+      name: "KHSX_test_fixture.xlsx",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: Buffer.from("PK\x03\x04fake-xlsx-content"),
+    });
+    await page.waitForTimeout(100);
+    if (await page.isDisabled(submitSel)) upProblems.push("KHSX 'Tải lên' stayed disabled after valid .xlsx selected");
+
+    // Second click while submitting must not send a second POST request.
+    let postCount = 0;
+    await page.route("**/office/plans/upload", async (route) => {
+      postCount++;
+      await new Promise((r) => setTimeout(r, 250));
+      await route.fulfill({ status: 303, headers: { Location: "/office/plans?uploaded=1" } });
+    });
+    let submitObs = null;
+    await page.exposeFunction("__recordSubmitObs", (obs) => { submitObs = obs; });
+    await page.evaluate(() => {
+      let recorded = false;
+      const form = document.querySelector("form.plan-upload");
+      form.addEventListener("submit", () => {
+        if (recorded) return;
+        recorded = true;
+        const b = form.querySelector("[data-uploader-submit]");
+        const dup = new Event("submit", { cancelable: true, bubbles: true });
+        form.dispatchEvent(dup);
+        const obs = {
+          disabled: b.disabled,
+          loading: b.classList.contains("is-loading"),
+          busy: b.getAttribute("aria-busy") === "true",
+          secondBlocked: dup.defaultPrevented,
+        };
+        b.click();
+        window.__recordSubmitObs(obs);
+      });
+    });
+    await Promise.all([page.waitForNavigation(), page.click(submitSel)]);
+    await page.waitForTimeout(200);
+    if (!submitObs || !submitObs.disabled) upProblems.push("KHSX 'Tải lên' was not disabled while submitting");
+    if (!submitObs || !submitObs.loading) upProblems.push("KHSX 'Tải lên' did not show inline .is-loading state while submitting");
+    if (!submitObs || !submitObs.secondBlocked) upProblems.push("second submit while in flight was not prevented");
+    if (postCount !== 1) upProblems.push(`duplicate submit sent ${postCount} POST requests (expected 1)`);
+
+    pages++;
+    console.log(`${upProblems.length ? "FAIL" : "ok  "} 1440 /office/plans [uploader interaction: ${postCount} POST]`);
+    upProblems.forEach((f) => { console.log(`       ${f}`); failures++; });
+    await context.close();
+  }
+
   await browser.close();
   console.log(`${pages} page checks, ${failures} problems`);
   process.exit(failures ? 1 : 0);

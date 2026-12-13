@@ -267,16 +267,15 @@ class Pages(PagesCase):
 
     def test_every_row_menu_is_the_same_dots_button_named_thao_tac(self):
         templates = STATIC.parent / "templates"
-        for name in ("admin_accounts_table", "plans"):  # the plan page has its own pair: a ghost "⋯" and the primary "Tác vụ"
+        for name in ("admin_accounts_table", "plans"):  # the plan detail page has its own pair: a ghost "⋯" and the tertiary "Tác vụ"
             source = (templates / f"{name}.html").read_text(encoding="utf-8")
             self.assertNotIn("▾", source, name)
             self.assertNotIn("row-menu--dots", source, name)
-            for summary in re.findall(r"<summary[^>]*>.*?</summary>", source, re.S):
-                self.assertIn('aria-label="Thao tác"', summary, name)
-                self.assertTrue(summary.endswith("⋯</summary>"), summary)
+            self.assertIn('overflow_menu(label="Thao tác"', source, name)
         self.assertNotIn("row-menu--dots", (STATIC / "css" / "app.css").read_text(encoding="utf-8"))
         accounts = self.adm.get("/admin/accounts").text
-        self.assertIn('<summary aria-label="Thao tác"', accounts)
+        self.assertIn('aria-label="Thao tác"', accounts)
+        self.assertIn("icon--dots", accounts)
 
     def test_accounts_list_is_status_text_for_status_and_online_and_the_row_menu_is_the_only_button(self):
         html = self.adm.get("/admin/accounts").text
@@ -286,7 +285,7 @@ class Pages(PagesCase):
         self.assertEqual(look_of(html, "Trực tuyến"), ("text", "success"))
         self.assertEqual(look_of(html, "Ngoại tuyến"), ("text", "neutral"))
         self.assertNotIn("●", html)
-        self.assertIn('class="row-menu"', html)
+        self.assertIn("row-menu cds-menu cds-menu--overflow", html)
 
     def test_ai_page_states_are_status_text(self):
         html = self.adm.get("/ai").text
@@ -299,6 +298,7 @@ class Pages(PagesCase):
 class PlanBadges(plan_page.PlanPageCase):
     def test_plan_list_and_detail(self):
         file_id = self.imported(RULE_LINES[9], standard(), role="admin", name="a.xlsx")
+        clean = self.imported(standard(numbers=plan_page.GOOD), role="admin", name="clean.xlsx")
         failed = self.conn.execute(
             "INSERT INTO plan_files (sha256, content, display_name, source, received_at, status, error) "
             "VALUES ('f', x'00', 'f.xlsx', 'folder', '2026-12-11T03:00:00+00:00', 'failed', 'x')").lastrowid
@@ -312,21 +312,21 @@ class PlanBadges(plan_page.PlanPageCase):
         self.assertEqual(look_of(html, "Đã gỡ"), ("text", "neutral"))
         self.assertIsNone(OLD.search(html))
         counts = counts_of(html)
-        self.assertEqual(list(counts), ["cần xem lại"])
-        self.assertEqual(counts["cần xem lại"][0], "warning")
+        self.assertEqual(list(counts), ["Cần xem lại"])
+        self.assertEqual(counts["Cần xem lại"][0], "warning")
         self.assertFalse([b for b in badges(html) if b[3] == "0"])
         for row in re.findall(r"<tr class=.*?</tr>", html, re.S):
             self.assertLessEqual(row.count('class="badge '), 1, row)
-            self.assertNotIn(" 0 ", re.sub(r"<[^>]+>", " ", row.split('data-label="Số dòng"')[-1].split("</td>")[0]))
-        self.assertEqual(html.count("giờ lưu trong tệp"), 0)
-        self.assertIn("(trong tệp)", html)
+        self.assertIn('title="giờ lưu trong tệp"', html)
         self.assertIn("Giờ kế hoạch", html)
+        self.assertIn(">Dòng</th>", html)
         detail = self.clients["admin"].get(f"/office/plans/{file_id}").text
         self.assertRegex(detail, r'<span class="file-state file-state--success">.*?Đã nhập</span>')  # the header: icon and bold words
         self.assertEqual(look_of(detail, "Khớp"), ("text", "success"))
         self.assertEqual(counts_of(detail)["cần xem lại"][0], "warning")  # the one count badge, beside the muted counts line
         self.assertIn('<span class="counts__line">', detail)
         self.assertEqual(self.clients["admin"].get(f"/office/plans/{failed}").status_code, 200)
+        self.assertEqual(self.clients["admin"].get(f"/office/plans/{clean}").status_code, 200)
 
     def test_the_list_has_xem_always_thu_lai_only_on_failed_rows_and_go_or_restore_in_the_menu(self):
         ok = self.imported(RULE_LINES[9], role="admin", name="ok.xlsx")
@@ -341,20 +341,21 @@ class PlanBadges(plan_page.PlanPageCase):
                 for row in re.findall(r"<tr class=.*?</tr>", self.clients["admin"].get("/office/plans").text, re.S)}
         self.assertEqual(set(rows), {ok, failed, gone})
         for fid, row in rows.items():
-            self.assertIn(f'<a href="/office/plans/{fid}" class="btn btn--secondary btn--small">Xem</a>', row)
+            self.assertIn(f'<a href="/office/plans/{fid}" class="table-link">Xem</a>', row)
         self.assertIn("Thử lại", rows[failed])
+        self.assertIn("btn--ghost", rows[failed])
         self.assertNotIn("Thử lại", rows[ok])
         self.assertNotIn("Thử lại", rows[gone])
         for fid in (ok, failed):
             menu = rows[fid][rows[fid].index("row-menu"):]
             self.assertIn(f"/office/plans/{fid}/withdraw", menu)
-            self.assertNotIn("btn btn--secondary btn--small\">Gỡ", rows[fid])
+            self.assertIn("menu-item--danger", menu)
         self.assertIn(f"/office/plans/{gone}/restore", rows[gone][rows[gone].index("row-menu"):])
         for fid, row in rows.items():  # the pieces the phone card lays out; a missing value is left out of it
             self.assertIn('class="c-recv"><span class="num">', row)  # in an element, so a withdrawn row dims it with the rest
             self.assertIn('<span class="yr">', row)
         self.assertNotIn("is-empty", rows[ok].split('data-label="Giờ kế hoạch"')[1].split(">")[0])
-        self.assertIn("c-counts is-empty", rows[failed])
+        self.assertIn("c-counts col-num is-empty", rows[failed])
         employee_view = self.clients["employee"].get("/office/plans").text
         self.assertNotIn("/restore", employee_view)
 
@@ -494,9 +495,9 @@ class Layout(PagesCase):
     def test_the_planned_header_actions_are_shown_locked(self):
         html = self.adm.get("/office").text
         bar = html[html.index('<header class="app-topbar">'):html.index("</header>")]
-        actions = re.findall(r'<button type="button" class="topbar-action" aria-disabled="true" title="([^"]+)"', bar)
+        actions = re.findall(r'<button type="button"[^>]*class="icon-btn icon-btn--lg icon-btn--dark topbar-action"[^>]*data-tooltip="([^"]+)"[^>]*aria-disabled="true"', bar)
         self.assertEqual(actions, ["Tìm kiếm · sắp có", "Thông báo · sắp có", "Trợ giúp · sắp có", "Ứng dụng · sắp có"])
-        self.assertNotIn("<svg class=\"nav-icon\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"></svg>", bar)  # every icon drawn
+        self.assertIsNone(re.search(r"<svg[^>]*></svg>", bar))  # every icon drawn
 
     def test_the_upload_page_puts_the_form_and_the_sent_list_side_by_side_on_a_wide_screen(self):
         html = self.op.get("/operator").text
@@ -509,8 +510,8 @@ class Layout(PagesCase):
 
     def test_plan_actions_sit_in_three_fixed_slots_so_every_button_has_one_width(self):
         css = self.css()
-        rule = css[css.index("/* Kế hoạch list: Xem, Thử lại"):]
-        self.assertIn("grid-template-columns: 4rem 5rem 2.25rem", rule)
+        rule = css[css.index("/* Kế hoạch list: Thử lại"):]
+        self.assertIn("grid-template-columns: max-content 3.5rem var(--btn-height-sm)", rule)
         self.assertIn("grid-column: 3", rule)
 
     def test_a_withdrawn_import_is_muted_in_every_cell_without_dimming_the_open_menu(self):

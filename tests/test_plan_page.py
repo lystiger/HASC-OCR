@@ -216,7 +216,8 @@ class Roles(PlanPageCase):
 
     def test_criterion_10_the_list_asks_for_an_xlsx(self):
         page = self.clients["employee"].get("/office/plans").text
-        self.assertIn("Tệp KHSX (.xlsx, tối đa 20 MB)", page)
+        self.assertIn("Tệp KHSX", page)
+        self.assertIn("Một tệp .xlsx, tối đa 20 MB", page)
         self.assertIn('accept=".xlsx,', page)
         self.assertNotIn(".pdf", page)
 
@@ -253,7 +254,7 @@ class UploadAndWorker(PlanPageCase):
         self.assertEqual((self.status(1), self.conn.execute("SELECT COUNT(*) FROM plan_lines").fetchone()[0]),
                          ("imported", 2))
         listing = self.clients["employee"].get("/office/plans").text
-        for text in ("KHSX 12.11.xlsx", "Đã nhập", "cần xem lại"):
+        for text in ("KHSX 12.11.xlsx", "Cần xem lại", "1 khớp · 1 cần xem lại"):
             self.assertIn(text, listing)
         for zero in ("đã xử lý", "bỏ qua", "ok 0"):
             self.assertNotIn(zero, listing)
@@ -312,8 +313,7 @@ class UploadAndWorker(PlanPageCase):
         page = self.clients["employee"].get("/office/plans").text
         self.assertLess(page.index("KHSX 02.12.xlsx"), page.index("KHSX 01.12.xlsx"))
         self.assertIn("Tải lên từ web", page)
-        self.assertIn("(trong tệp)", page)  # said once in the column header, not under every date
-        self.assertNotIn("giờ lưu trong tệp", page)
+        self.assertIn('title="giờ lưu trong tệp"', page)  # said once in the column header tooltip, not under every date
         self.assertIn("theo giờ nhận", page)
         self.assertIn("· boss", page)
         self.assertIn(f'href="/office/plans/{first}"', page)
@@ -742,7 +742,7 @@ class Carbon(PlanPageCase):
 
     def test_the_actions_menu_offers_only_what_fits_the_state(self):
         file_id = self.imported(RULE_LINES[9])
-        menu = lambda role: re.findall(r'class="menu-item">([^<]+)<', self.page(file_id, role))
+        menu = lambda role: re.findall(r'<button[^>]*class="menu-item[^"]*"[^>]*>([^<]+)<', self.page(file_id, role))
         self.assertEqual(menu("employee"), ["Gỡ"])
         plan_store.withdraw(self.conn, file_id, self.ids["admin"], T0)
         self.conn.commit()
@@ -752,7 +752,7 @@ class Carbon(PlanPageCase):
             "INSERT INTO plan_files (sha256, content, display_name, source, received_at, status, error) "
             "VALUES ('f', x'00', 'f.xlsx', 'folder', '2026-12-11T03:00:00+00:00', 'failed', 'x')").lastrowid
         self.conn.commit()
-        self.assertEqual(menu_for := re.findall(r'class="menu-item">([^<]+)<', self.page(failed)), ["Thử lại", "Gỡ"])
+        self.assertEqual(menu_for := re.findall(r'<button[^>]*class="menu-item[^"]*"[^>]*>([^<]+)<', self.page(failed)), ["Thử lại", "Gỡ"])
 
     def test_every_radio_is_the_sites_own_drawn_one_never_the_browsers(self):
         file_id = self.imported(RULE_LINES[9], standard(numbers=OFF))
@@ -821,7 +821,8 @@ class EndToEnd(PlanPageCase):
         with mock.patch("sys.stdout", new=io.StringIO()):
             self.loop.step()
         listing = employee.get("/office/plans").text
-        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng · 1 khớp · 1 bỏ qua cần xem lại 3")
+        self.assertIn('title="1 khớp · 1 bỏ qua · 3 cần xem lại"', listing)
+        self.assertRegex(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", listing)), r"4 dòng Cần xem lại 3")
         detail_url = "/office/plans/1"
         page = employee.get(detail_url).text
         self.assertEqual(tiles(page)["Cần xem lại"][0], "3")
