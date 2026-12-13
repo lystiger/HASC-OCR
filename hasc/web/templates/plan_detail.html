@@ -8,6 +8,7 @@
 
 {% from "_badges.html" import status, text, counts, badge, file_state %}
 {% from "_icons.html" import icon %}
+{% from "_buttons.html" import button, icon_button, overflow_menu, menu_button %}
 
 {# One line's panel. Without a script it shows under the table for the line named in the URL (:target); with ui.js it is the
    side panel (a full-screen sheet on a phone). Its ids match the old "#line-ID" redirects. #}
@@ -36,7 +37,7 @@
     <div class="line-panel__heading">
       <h2 class="line-panel__title" id="line-title-{{ l.id }}">Dòng {{ l.row }}</h2>
       {{ line_state(l) }}
-      <a class="icon-btn line-panel__close" href="#plan-list" data-close aria-label="Đóng">{{ icon("close", 24) }}</a>
+      {{ icon_button("close", "Đóng", tooltip="Đóng", size="md", href="#plan-list", icon_size=20, tooltip_pos="bottom", tooltip_align="end", classes="line-panel__close", attrs="data-close") }}
     </div>
     <p class="line-panel__sub"><span class="num">{{ l.sheet }}</span> · Máy <span class="num">{{ l.machine }}</span> · {{ l.customer or "không ghi khách hàng" }}</p>
   </header>
@@ -80,7 +81,7 @@
       <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/keep" class="choice-form" data-choice="keep" data-loading="Đang lưu...">
         <input type="hidden" name="version" value="{{ l.version }}" />
         <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="keep" class="choice__radio" /><span class="choice__text">Giữ giá trị trong tệp — <strong class="num">{{ l.kl_shown }} kg</strong></span></label>
-        <button type="submit" class="btn btn--small btn--secondary choice__submit">Giữ số in</button>
+        {{ button("Giữ số in", variant="tertiary", size="sm", type="submit", classes="choice__submit") }}
       </form>
       {% endif %}
       {% if l.formula_text %}
@@ -88,14 +89,14 @@
         <input type="hidden" name="version" value="{{ l.version }}" />
         <input type="hidden" name="value" value="{{ l.formula_text }}" />
         <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="calc" class="choice__radio" /><span class="choice__text">Sử dụng giá trị tính toán — <span class="num">{{ l.formula_text }} kg</span></span></label>
-        <button type="submit" class="btn btn--small btn--secondary choice__submit">Dùng số tính</button>
+        {{ button("Dùng số tính", variant="tertiary", size="sm", type="submit", classes="choice__submit") }}
       </form>
       {% endif %}
       <form method="post" action="/office/plans/{{ file.id }}/lines/{{ l.id }}/correct" class="choice-form plan-correct" data-choice="custom" data-loading="Đang lưu...">
         <input type="hidden" name="version" value="{{ l.version }}" />
         <label class="choice"><input type="radio" name="choice-{{ l.id }}" value="custom" class="choice__radio" /><span class="choice__text">Nhập giá trị khác</span></label>
         <input type="text" inputmode="decimal" name="value" autocomplete="off" required placeholder="Khối lượng/cuộn (kg)" aria-label="KL/cuộn đúng (kg) của dòng {{ l.row }}, trang tính {{ l.sheet }}" />
-        <button type="submit" class="btn btn--small btn--secondary choice__submit">Lưu số sửa</button>
+        {{ button("Lưu số sửa", variant="tertiary", size="sm", type="submit", classes="choice__submit") }}
       </form>
     </div>
     {% elif l.open %}
@@ -107,8 +108,8 @@
 
   {% if l.editable %}
   <footer class="line-panel__foot" hidden>
-    <button type="button" class="btn btn--secondary" data-close>Hủy</button>
-    <button type="button" class="btn" data-save disabled>Lưu xác nhận</button>
+    {{ button("Hủy", variant="secondary", size="md", attrs="data-close") }}
+    {{ button("Lưu xác nhận", variant="primary", size="md", disabled=True, attrs="data-save") }}
   </footer>
   {% endif %}
 </section>
@@ -156,26 +157,20 @@
         </p>
       </div>
       <div class="plan-title__actions">
-        <details class="row-menu menu--ghost">
-          <summary aria-label="Thêm" title="Thêm">{{ icon("dots", 20) }}</summary>
-          <div class="row-menu__panel">
-            <a class="menu-item" href="/office/plans">Danh sách kế hoạch</a>
-          </div>
-        </details>
+        {% call overflow_menu(label="Thêm", tooltip="Thêm", size="md", tooltip_pos="bottom", tooltip_align="end") %}
+          <a class="menu-item" href="/office/plans" role="menuitem">Danh sách kế hoạch</a>
+        {% endcall %}
         {% if file.status != 'withdrawn' or user.role == 'admin' %}
-        <details class="row-menu menu--primary">
-          <summary class="btn" aria-label="Tác vụ">Tác vụ {{ icon("chevron-down", 18) }}</summary>
-          <div class="row-menu__panel">
-            {% if file.status == 'failed' %}
-            <form method="post" action="/office/plans/{{ file.id }}/retry"><button type="submit" class="menu-item">Thử lại</button></form>
-            {% endif %}
-            {% if file.status == 'withdrawn' %}
-            <form method="post" action="/office/plans/{{ file.id }}/restore"><button type="submit" class="menu-item">Khôi phục</button></form>
-            {% else %}
-            <form method="post" action="/office/plans/{{ file.id }}/withdraw"><button type="submit" class="menu-item">Gỡ</button></form>
-            {% endif %}
-          </div>
-        </details>
+        {% call menu_button("Tác vụ", variant="tertiary", size="md") %}
+          {% if file.status == 'failed' %}
+          <form method="post" action="/office/plans/{{ file.id }}/retry"><button type="submit" class="menu-item" role="menuitem">Thử lại</button></form>
+          {% endif %}
+          {% if file.status == 'withdrawn' %}
+          <form method="post" action="/office/plans/{{ file.id }}/restore"><button type="submit" class="menu-item" role="menuitem">Khôi phục</button></form>
+          {% else %}
+          <form method="post" action="/office/plans/{{ file.id }}/withdraw"><button type="submit" class="menu-item menu-item--danger" role="menuitem">Gỡ</button></form>
+          {% endif %}
+        {% endcall %}
         {% endif %}
       </div>
     </div>

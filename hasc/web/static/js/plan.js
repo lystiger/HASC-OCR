@@ -32,11 +32,15 @@
     right: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>'
   };
 
-  function pageButton(label, text, page, extra) {
+  function pageButton(label, text, page, extra, tooltip) {
     var b = document.createElement("button");
     b.type = "button";
     b.className = "pager__btn" + (extra ? " " + extra : "");
     if (label) b.setAttribute("aria-label", label);
+    if (tooltip) {
+      b.setAttribute("data-tooltip", tooltip);
+      b.setAttribute("data-tooltip-pos", "top");
+    }
     b.innerHTML = text;
     if (page === null) b.disabled = true;
     else b.addEventListener("click", function () { state.page = page; render(); });
@@ -67,7 +71,7 @@
     if (empty) empty.hidden = list.length > 0;
     if (!pager) return;
     pager.innerHTML = "";
-    pager.appendChild(pageButton("Trang trước", ICON.left, state.page > 1 ? state.page - 1 : null));
+    pager.appendChild(pageButton("Trang trước", ICON.left, state.page > 1 ? state.page - 1 : null, "", "Trang trước"));
     pageNumbers(pages, state.page).forEach(function (n) {
       if (!n) {
         var gap = document.createElement("span");
@@ -80,7 +84,7 @@
       if (n === state.page) b.setAttribute("aria-current", "page");
       pager.appendChild(b);
     });
-    pager.appendChild(pageButton("Trang sau", ICON.right, state.page < pages ? state.page + 1 : null));
+    pager.appendChild(pageButton("Trang sau", ICON.right, state.page < pages ? state.page + 1 : null, "", "Trang sau"));
   }
 
   function rowOf(id) { return root.querySelector('tr.plan-line[data-line="' + id + '"]'); }

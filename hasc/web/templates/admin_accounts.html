@@ -6,6 +6,7 @@
 
 {% block content %}
 {% from "_badges.html" import status, text, badge %}
+{% from "_buttons.html" import button %}
 <div id="accounts-content" class="page">
   <div class="page-header">
     <div>
@@ -54,7 +55,7 @@
               <form method="post" action="/admin/accounts" class="inline-form" onsubmit="return confirm(this.querySelector('[data-confirm]').dataset.confirm);">
                 <input type="hidden" name="action" value="reset" />
                 <input type="hidden" name="user_id" value="{{ r.id }}" />
-                <button type="submit" class="btn btn--small" data-confirm="Đặt lại mật khẩu cho tài khoản {{ r.username }}?">Đặt lại mật khẩu</button>
+                {{ button("Đặt lại mật khẩu", variant="ghost", size="sm", type="submit", attrs='data-confirm="Đặt lại mật khẩu cho tài khoản ' ~ r.username ~ '?"') }}
               </form>
               {% elif r.is_owner %}
               <span class="muted">Chủ sở hữu tự đặt lại trên máy chủ: <code>scripts/create_user.py --owner</code></span>
@@ -87,7 +88,7 @@
             {% endfor %}
           </select>
         </div>
-        <button type="submit" class="btn">Thêm tài khoản</button>
+        {{ button("Thêm tài khoản", variant="primary", size="md", type="submit") }}
       </div>
     </form>
   </div>

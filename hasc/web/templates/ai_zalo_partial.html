@@ -1,4 +1,5 @@
 {% from "_badges.html" import status, text, badge %}
+{% from "_buttons.html" import button %}
 {% set h = zalo.health %}
 {% set m = zalo.usage.month %}
 <h2 class="ai-section">Zalo Bot</h2>
@@ -116,7 +117,7 @@
             {% if z.has_photo %}<a href="/ai/zalo/{{ z.id }}/photo" target="_blank" rel="noopener">Xem ảnh</a>{% endif %}
             {% if z.status == "failed" and user.role == "admin" %}
             <form method="post" action="/ai/zalo/{{ z.id }}/retry" data-loading="Đang đưa lại vào hàng chờ...">
-              <button type="submit" class="btn btn--small btn--secondary">Thử tải lại</button>
+              {{ button("Thử tải lại", variant="ghost", size="sm", type="submit") }}
             </form>
             {% endif %}
           </td>
