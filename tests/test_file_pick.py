@@ -84,7 +84,8 @@ class TestFilePickPages(unittest.TestCase):
         self.assertIn('for="plan-file"', html)
         self.assertIn("Chọn tệp", html)
         self.assertIn("Một tệp .xlsx, tối đa", html)
-        self.assertRegex(html, r'<button[^>]*disabled[^>]*>Tải lên</button>')
+        self.assertIn("data-auto-submit", html)  # sent when picked; no disabled Tải lên waits (Lystiger 2026-12-13)
+        self.assertNotRegex(html, r'<button[^>]*disabled[^>]*>Tải lên</button>')
 
     def test_correction_form_has_a_styled_picker_with_the_same_field(self):
         html = self.emp.get(f"/office/sheets/{self.sheet_id}").text
