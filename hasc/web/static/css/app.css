@@ -888,6 +888,17 @@ input[type="checkbox"]:checked {
   align-items: stretch;
 }
 
+@media (max-width: 480px) {
+  .btn-group {
+    grid-auto-flow: row;
+    gap: var(--space-3);
+  }
+
+  .line-panel__foot .btn {
+    padding-right: 0.9375rem;
+  }
+}
+
 /* Carbon links (navigation, never .btn) */
 .cds-link {
   display: inline-flex;

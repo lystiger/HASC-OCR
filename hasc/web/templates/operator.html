@@ -91,30 +91,36 @@
       <div class="photo-pick">
         <div class="photo-pick__title">Ảnh 1 · mặt trước</div>
         <div class="file-pick" role="group" aria-label="Ảnh 1, mặt trước">
-          <label class="btn btn--secondary btn--small file-pick__option">
-            Chụp ảnh
-            <input type="file" name="file_front" aria-label="Ảnh 1, mặt trước: chụp ảnh" accept="image/*,.heic,.heif" capture="environment" />
-          </label>
-          <label class="btn btn--secondary btn--small file-pick__option">
-            Chọn ảnh có sẵn
-            <input type="file" name="file_front_saved" aria-label="Ảnh 1, mặt trước: chọn ảnh có sẵn" accept="image/*,.heic,.heif" />
-          </label>
-          <span class="file-pick__name" data-empty="Chưa chọn ảnh" aria-live="polite">Chưa chọn ảnh</span>
+          <div class="btn-group">
+            <label class="btn btn--tertiary btn--md file-pick__option">
+              Chụp ảnh
+              <input type="file" name="file_front" aria-label="Ảnh 1, mặt trước: chụp ảnh" accept="image/*,.heic,.heif" capture="environment" />
+            </label>
+            <label class="btn btn--tertiary btn--md file-pick__option">
+              Chọn ảnh có sẵn
+              <input type="file" name="file_front_saved" aria-label="Ảnh 1, mặt trước: chọn ảnh có sẵn" accept="image/*,.heic,.heif" />
+            </label>
+          </div>
+          <div class="cds-uploader__list" data-uploader-list aria-live="polite"></div>
+          <span class="file-pick__name sr-only" data-empty="Chưa chọn ảnh">Chưa chọn ảnh</span>
         </div>
       </div>
 
       <div class="photo-pick">
         <div class="photo-pick__title">Ảnh 2 · mặt sau <span class="photo-pick__hint">(bỏ trống nếu mặt sau không có số liệu)</span></div>
         <div class="file-pick" role="group" aria-label="Ảnh 2, mặt sau">
-          <label class="btn btn--secondary btn--small file-pick__option">
-            Chụp ảnh
-            <input type="file" name="file_back" aria-label="Ảnh 2, mặt sau: chụp ảnh" accept="image/*,.heic,.heif" capture="environment" />
-          </label>
-          <label class="btn btn--secondary btn--small file-pick__option">
-            Chọn ảnh có sẵn
-            <input type="file" name="file_back_saved" aria-label="Ảnh 2, mặt sau: chọn ảnh có sẵn" accept="image/*,.heic,.heif" />
-          </label>
-          <span class="file-pick__name" data-empty="Chưa chọn ảnh" aria-live="polite">Chưa chọn ảnh</span>
+          <div class="btn-group">
+            <label class="btn btn--tertiary btn--md file-pick__option">
+              Chụp ảnh
+              <input type="file" name="file_back" aria-label="Ảnh 2, mặt sau: chụp ảnh" accept="image/*,.heic,.heif" capture="environment" />
+            </label>
+            <label class="btn btn--tertiary btn--md file-pick__option">
+              Chọn ảnh có sẵn
+              <input type="file" name="file_back_saved" aria-label="Ảnh 2, mặt sau: chọn ảnh có sẵn" accept="image/*,.heic,.heif" />
+            </label>
+          </div>
+          <div class="cds-uploader__list" data-uploader-list aria-live="polite"></div>
+          <span class="file-pick__name sr-only" data-empty="Chưa chọn ảnh">Chưa chọn ảnh</span>
         </div>
         <div class="form-field" style="margin: 0.75rem 0 0;">
           <label for="back-machine-select">Máy của mặt sau</label>

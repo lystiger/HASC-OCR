@@ -25,9 +25,12 @@
     message.textContent = text;
     var close = document.createElement("button");
     close.type = "button";
-    close.className = "toast__close";
+    close.className = "icon-btn icon-btn--sm icon-btn--light toast__close";
     close.setAttribute("aria-label", "Đóng");
-    close.textContent = "×";
+    close.setAttribute("data-tooltip", "Đóng");
+    close.setAttribute("data-tooltip-pos", "bottom");
+    close.setAttribute("data-tooltip-align", "end");
+    close.innerHTML = CLOSE_ICON;
     close.addEventListener("click", function () { item.remove(); });
     item.appendChild(message);
     item.appendChild(close);
@@ -141,8 +144,10 @@
     return true;
   }
 
-  var EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
-  var EYE_OFF = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.1 10.1 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>';
+  var EYE = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var EYE_OFF = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.1 10.1 0 0 1 12 19c-6.5 0-10-7-10-7a18.4 18.4 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>';
+  var CLOSE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  var ERROR_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="currentColor" stroke="none"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7" stroke="#FFFFFF" stroke-width="2"/></svg>';
 
   // An eye button on each password field shows what was typed; pressed again, it hides it.
   function addEye(input) {
@@ -152,11 +157,15 @@
     box.appendChild(input);
     var button = document.createElement("button");
     button.type = "button";
-    button.className = "password-toggle";
+    button.className = "icon-btn icon-btn--sm icon-btn--light password-toggle";
+    button.setAttribute("data-tooltip-pos", "top");
+    button.setAttribute("data-tooltip-align", "end");
     function show(on) {
       input.type = on ? "text" : "password";
       button.innerHTML = on ? EYE_OFF : EYE;
-      button.setAttribute("aria-label", on ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+      var label = on ? "Ẩn mật khẩu" : "Hiện mật khẩu";
+      button.setAttribute("aria-label", label);
+      button.setAttribute("data-tooltip", label);
       button.setAttribute("aria-pressed", on ? "true" : "false");
     }
     button.addEventListener("click", function () { show(input.type === "password"); input.focus(); });
@@ -166,7 +175,7 @@
     box.appendChild(button);
   }
 
-  var CALENDAR = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
+  var CALENDAR = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
 
   function pad(n) { return (n < 10 ? "0" : "") + n; }
 
@@ -218,8 +227,11 @@
     if (iso.required) text.setAttribute("aria-required", "true");
     var button = document.createElement("button");
     button.type = "button";
-    button.className = "date-field__btn";
+    button.className = "icon-btn icon-btn--sm icon-btn--light date-field__btn";
     button.setAttribute("aria-label", "Mở lịch chọn ngày");
+    button.setAttribute("data-tooltip", "Mở lịch chọn ngày");
+    button.setAttribute("data-tooltip-pos", "top");
+    button.setAttribute("data-tooltip-align", "end");
     button.innerHTML = CALENDAR;
     iso.parentNode.insertBefore(box, iso);
     box.appendChild(text);
@@ -255,26 +267,130 @@
     fromIso();
   }
 
-  // Shows the chosen file's name in Vietnamese in place of the browser's "No file chosen". A group may
-  // hold two inputs for one file (the operator's camera and saved photo): choosing with one clears the
-  // other, so one file is sent, and a cancelled picker keeps what the other chose. A group marked
-  // file-pick--drop with one input also takes a file dropped on it (desktop).
+  // Carbon file uploader & photo picker (.file-pick).
+  // Renders the chosen file as a Carbon file item (truncated name + tooltip, × remove button, inline error when
+  // extension or size is invalid), enables/disables [data-uploader-submit], and supports drag-and-drop.
+  function validateFile(file, uploader) {
+    if (!file || !uploader) return "";
+    var extAttr = (uploader.getAttribute("data-extensions") || "").trim();
+    if (extAttr) {
+      var exts = extAttr.split(",").map(function (e) { return e.trim().toLowerCase(); }).filter(Boolean);
+      var lower = (file.name || "").toLowerCase();
+      var okExt = exts.some(function (ext) { return lower.endsWith(ext); });
+      if (!okExt) return "Chỉ nhận tệp " + exts.join(", ") + ".";
+    }
+    var maxMb = parseFloat(uploader.getAttribute("data-max-mb") || "");
+    if (maxMb > 0 && file.size > maxMb * 1024 * 1024) {
+      return "Tệp vượt quá giới hạn " + maxMb + " MB.";
+    }
+    if (file.size === 0) {
+      return "Tệp rỗng, vui lòng chọn tệp khác.";
+    }
+    return "";
+  }
+
+  function renderFileItem(list, file, errorText, onRemove) {
+    list.innerHTML = "";
+    if (!file) return;
+    var item = document.createElement("div");
+    item.className = "cds-file-item" + (errorText ? " cds-file-item--error" : "");
+    var row = document.createElement("div");
+    row.className = "cds-file-item__row";
+    var title = document.createElement("span");
+    title.className = "cds-file-item__name";
+    title.textContent = file.name;
+    title.title = file.name;
+    row.appendChild(title);
+    if (errorText) {
+      var statusIcon = document.createElement("span");
+      statusIcon.className = "cds-file-item__status";
+      statusIcon.setAttribute("aria-hidden", "true");
+      statusIcon.innerHTML = ERROR_ICON;
+      row.appendChild(statusIcon);
+    }
+    var remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-btn icon-btn--sm icon-btn--light cds-file-item__remove";
+    remove.setAttribute("aria-label", "Bỏ tệp " + file.name);
+    remove.setAttribute("data-tooltip", "Bỏ tệp");
+    remove.setAttribute("data-tooltip-pos", "top");
+    remove.setAttribute("data-tooltip-align", "end");
+    remove.innerHTML = CLOSE_ICON;
+    remove.addEventListener("click", onRemove);
+    row.appendChild(remove);
+    item.appendChild(row);
+    if (errorText) {
+      var err = document.createElement("div");
+      err.className = "cds-file-item__error";
+      err.setAttribute("role", "alert");
+      err.textContent = errorText;
+      item.appendChild(err);
+    }
+    list.appendChild(item);
+  }
+
   function setUpFilePick(group) {
     if (group.hascPick) return;
     group.hascPick = true;
+    var uploader = group.closest("[data-uploader]");
+    var form = group.closest("form");
     var inputs = group.querySelectorAll("input[type=file]");
     var name = group.querySelector(".file-pick__name");
+    var list = group.querySelector("[data-uploader-list]");
+    var submitBtn = uploader ? uploader.querySelector("[data-uploader-submit]") : null;
+    var trigger = group.querySelector("[data-uploader-trigger]");
+
+    function activeFile() {
+      var found = [].find.call(inputs, function (inp) { return inp.files && inp.files.length; });
+      return found ? { input: found, file: found.files[0] } : null;
+    }
+
+    function sync() {
+      var picked = activeFile();
+      var err = picked ? validateFile(picked.file, uploader) : "";
+      if (name) {
+        name.textContent = picked ? "Đã chọn: " + picked.file.name : (name.dataset.empty || "Chưa chọn tệp");
+      }
+      if (list) {
+        renderFileItem(list, picked ? picked.file : null, err, function () {
+          inputs.forEach(function (inp) { inp.value = ""; });
+          sync();
+          if (inputs[0]) inputs[0].focus();
+        });
+      }
+      if (submitBtn) {
+        var submitting = form && form.dataset.submitting === "1";
+        submitBtn.disabled = submitting || !picked || !!err;
+      }
+      group.hascFileError = err;
+    }
+
     inputs.forEach(function (input) {
       input.addEventListener("change", function () {
-        if (!input.files.length) {
-          var kept = [].find.call(inputs, function (other) { return other.files.length; });
-          name.textContent = kept ? "Đã chọn: " + kept.files[0].name : name.dataset.empty;
-          return;
+        if (input.files && input.files.length) {
+          inputs.forEach(function (other) { if (other !== input) other.value = ""; });
         }
-        inputs.forEach(function (other) { if (other !== input) other.value = ""; });
-        name.textContent = "Đã chọn: " + input.files[0].name;
+        sync();
       });
     });
+
+    if (trigger && inputs.length === 1) {
+      trigger.addEventListener("click", function () { inputs[0].click(); });
+    }
+
+    if (form && uploader && !form.hascUploaderCheck) {
+      var prevCheck = form.hascCheck;
+      form.hascUploaderCheck = true;
+      form.hascCheck = function () {
+        var picked = activeFile();
+        if (picked && group.hascFileError) return [group, group.hascFileError];
+        return typeof prevCheck === "function" ? prevCheck() : null;
+      };
+    }
+
+    group.hascSyncUploader = sync;
+    sync();
+
     if (!group.classList.contains("file-pick--drop") || inputs.length !== 1) return;
     var input = inputs[0];
     ["dragenter", "dragover"].forEach(function (type) {
@@ -294,6 +410,38 @@
       one.items.add(event.dataTransfer.files[0]);
       input.files = one.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+
+  function lockSubmit(form, submitter) {
+    if (form.hasAttribute("data-no-loading")) return;
+    form.dataset.submitting = "1";
+    var btn = (submitter && submitter.matches("button, input[type=submit]")) ? submitter
+      : form.querySelector("[data-uploader-submit], button[type=submit], button:not([type])");
+    if (btn) {
+      btn.classList.add("is-loading");
+      btn.setAttribute("aria-busy", "true");
+      // Defer disabling to next microtask only for named submit buttons (e.g. name="action" value="save")
+      // so the browser still includes the submitter's name/value in POST form data while blocking any second click.
+      if (btn.name) {
+        setTimeout(function () { btn.disabled = true; }, 0);
+      } else {
+        btn.disabled = true;
+      }
+    }
+  }
+
+  function unlockSubmits() {
+    document.querySelectorAll("form[data-submitting]").forEach(function (form) {
+      delete form.dataset.submitting;
+      form.querySelectorAll(".is-loading").forEach(function (btn) {
+        btn.classList.remove("is-loading");
+        btn.removeAttribute("aria-busy");
+        if (!btn.hasAttribute("data-uploader-submit")) btn.disabled = false;
+      });
+      form.querySelectorAll(".file-pick").forEach(function (group) {
+        if (typeof group.hascSyncUploader === "function") group.hascSyncUploader();
+      });
     });
   }
 
@@ -322,9 +470,17 @@
       form.addEventListener("input", clearFor);
       form.addEventListener("change", clearFor);
       form.addEventListener("submit", function (event) {
+        // Prevent duplicate submissions while a previous submit is still in flight.
+        if (form.dataset.submitting === "1") {
+          event.preventDefault();
+          return;
+        }
         // htmx has already sent (or, at htmx:confirm below, refused) its own forms by now.
         if (form.hasAttribute("hx-post")) {
-          if (!check(form) && !form.hasAttribute("data-no-loading")) showLoading(form.getAttribute("data-loading"));
+          if (!check(form) && !form.hasAttribute("data-no-loading")) {
+            lockSubmit(form, event.submitter);
+            showLoading(form.getAttribute("data-loading"));
+          }
           return;
         }
         // Cancel in an onsubmit confirm() stops the submit: no loading screen.
@@ -333,6 +489,7 @@
           event.preventDefault();
           return;
         }
+        lockSubmit(form, event.submitter);
         // A form that navigates gets the loading screen; a download (data-no-loading) does not.
         if (!form.hasAttribute("data-no-loading")) showLoading(form.getAttribute("data-loading"));
       });
@@ -348,8 +505,8 @@
     if (form.tagName === "FORM" && form.hascReady && refuse(form)) event.preventDefault();
   });
 
-  // Coming back with the browser's Back button must not leave the loading screen up.
-  window.addEventListener("pageshow", hideLoading);
+  // Coming back with the browser's Back button must not leave the loading screen or disabled submit lock up.
+  window.addEventListener("pageshow", function () { hideLoading(); unlockSubmits(); });
   // An htmx form (adding an account) swaps the page in place instead of navigating: hide it when that
   // post ends. Only a post: the pages' polling (GET) must not close the screen of a running upload.
   // (detail.elt is not reliably the form: htmx may name the swap target instead, so use requestConfig.)
@@ -358,7 +515,7 @@
     return !!config && config.verb === "post" && (!path || config.path === path);
   }
   document.addEventListener("htmx:afterRequest", function (event) {
-    if (htmxPost(event)) hideLoading();
+    if (htmxPost(event)) { hideLoading(); unlockSubmits(); }
   });
   // On the accounts screen a 400 is the page with the reason (a username already taken): show it.
   // htmx skips 4xx by default, which left the last temporary password on screen as if the new account

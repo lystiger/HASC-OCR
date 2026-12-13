@@ -6,6 +6,7 @@
 
 {% block content %}
 {% from "_badges.html" import status, text, badge %}
+{% from "_buttons.html" import file_uploader %}
 <div class="page">
   <div class="page-header">
     <div>
@@ -102,17 +103,23 @@
         <img src="/ai/zalo/qr-image" alt="Mã QR bot Zalo" class="zalo-qr-thumb" width="60" height="60" />
         {% endif %}
         <form method="post" action="/ai/zalo/qr-image" enctype="multipart/form-data" class="zalo-qr-form" data-loading="Đang lưu ảnh QR...">
-          <label for="zalo-qr-file" class="muted">Tải ảnh mã QR từ Zalo (PNG, JPG hoặc WEBP, tối đa 5 MB)</label>
-          <div class="correction-form__row">
-            <div class="file-pick" role="group" aria-label="Ảnh mã QR">
-              <label class="btn btn--secondary btn--small file-pick__option">
-                Chọn ảnh QR
-                <input type="file" id="zalo-qr-file" name="qr_image" accept="image/png,image/jpeg,image/webp" required />
-              </label>
-              <span class="file-pick__name" data-empty="Chưa chọn ảnh" aria-live="polite">Chưa chọn ảnh</span>
-            </div>
-            <button type="submit" class="btn btn--small btn--secondary">{{ "Đổi ảnh QR" if zalo_admin.has_qr_image else "Lưu ảnh QR" }}</button>
-          </div>
+          {{ file_uploader(
+            id="zalo-qr-file",
+            name="qr_image",
+            heading="",
+            description="Tải ảnh mã QR từ Zalo (PNG, JPG hoặc WEBP, tối đa 5 MB)",
+            accept="image/png,image/jpeg,image/webp",
+            picker_label="Chọn ảnh QR",
+            submit_label="Đổi ảnh QR" if zalo_admin.has_qr_image else "Lưu ảnh QR",
+            submit_variant="tertiary",
+            size="md",
+            max_mb=5,
+            extensions=".png,.jpg,.jpeg,.webp",
+            dropzone=False,
+            required=True,
+            empty_text="Chưa chọn ảnh",
+            aria_label="Ảnh mã QR"
+          ) }}
         </form>
       </div>
     </details>
