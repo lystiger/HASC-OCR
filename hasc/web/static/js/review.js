@@ -263,7 +263,7 @@
   }
   var save = document.querySelector("[data-review-save]");
   if (save) save.addEventListener("click", function () { send(false); });
-  // --- Weight check: the numbers behind a status, on hover (mouse) and tap (spec K16) -------------
+  // --- Weight check: details popover (spec K16) and auto-refresh while Đang kiểm… ----------------
   var weightOpen = null;
   function closeWeight() {
     if (!weightOpen) return;
@@ -285,7 +285,7 @@
     button.setAttribute("aria-expanded", "true");
     weightOpen = { button: button, panel: panel, pinned: pinned };
   }
-  root.querySelectorAll("[data-wc]").forEach(function (button) {
+  function bindWeightButton(button) {
     button.addEventListener("click", function (event) {
       event.stopPropagation();
       if (weightOpen && weightOpen.button === button && weightOpen.pinned) closeWeight(); else openWeight(button, true);
@@ -294,11 +294,126 @@
     button.addEventListener("pointerleave", function (event) {
       if (event.pointerType === "mouse" && weightOpen && weightOpen.button === button && !weightOpen.pinned) closeWeight();
     });
-  });
+  }
+  root.querySelectorAll("[data-wc]").forEach(bindWeightButton);
   document.addEventListener("click", closeWeight);
   document.addEventListener("keydown", function (event) { if (event.key === "Escape") closeWeight(); });
   var tableWrap = root.querySelector(".review-table-wrap");
   if (tableWrap) tableWrap.addEventListener("scroll", closeWeight);
+
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  function svgEl(tag, attrs) {
+    var el = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs).forEach(function (k) { el.setAttribute(k, attrs[k]); });
+    return el;
+  }
+  function buildStatusIcon(name) {
+    var svg = svgEl("svg", {
+      "class": "status-icon status-icon--" + name,
+      width: "16", height: "16", viewBox: "0 0 16 16", fill: "none",
+      stroke: "currentColor", "stroke-width": "1.5",
+      "stroke-linecap": "round", "stroke-linejoin": "round",
+      "aria-hidden": "true", focusable: "false"
+    });
+    if (name === "dashed") {
+      svg.appendChild(svgEl("circle", { cx: "8", cy: "8", r: "6.25", "stroke-dasharray": "2.5 2.4" }));
+    } else {
+      svg.appendChild(svgEl("circle", { cx: "8", cy: "8", r: "6.25" }));
+      if (name === "quarter") svg.appendChild(svgEl("path", { d: "M8 8V3.75A4.25 4.25 0 0 1 12.25 8Z", fill: "currentColor", stroke: "none" }));
+      else if (name === "half") svg.appendChild(svgEl("path", { d: "M8 3.75A4.25 4.25 0 0 1 8 12.25Z", fill: "currentColor", stroke: "none" }));
+      else if (name === "three-quarter") svg.appendChild(svgEl("path", { d: "M8 8V3.75A4.25 4.25 0 1 1 3.75 8Z", fill: "currentColor", stroke: "none" }));
+      else if (name === "check") svg.appendChild(svgEl("path", { d: "M5.25 8.15L7.15 10.05L10.85 6.15" }));
+      else if (name === "x") svg.appendChild(svgEl("path", { d: "M5.75 5.75L10.25 10.25M10.25 5.75L5.75 10.25" }));
+    }
+    return svg;
+  }
+  function buildStatusText(view) {
+    var span = document.createElement("span");
+    span.className = "status-text status-text--" + view.tone;
+    span.appendChild(buildStatusIcon(view.icon));
+    span.appendChild(document.createTextNode(view.label));
+    return span;
+  }
+  function renderWeightCell(td, view) {
+    td.setAttribute("data-weight", view.key);
+    while (td.firstChild) td.removeChild(td.firstChild);
+    var lines = view.lines || [];
+    if (lines.length || view.source) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "wc__btn";
+      btn.setAttribute("data-wc", "");
+      btn.setAttribute("aria-expanded", "false");
+      btn.appendChild(buildStatusText(view));
+      var pop = document.createElement("div");
+      pop.className = "wc__pop";
+      pop.setAttribute("role", "tooltip");
+      pop.hidden = true;
+      lines.forEach(function (line) {
+        var p = document.createElement("p");
+        p.textContent = line;
+        pop.appendChild(p);
+      });
+      if (view.source) {
+        var src = document.createElement("p");
+        src.className = "muted wc__src";
+        src.textContent = view.source;
+        pop.appendChild(src);
+      }
+      td.appendChild(btn);
+      td.appendChild(pop);
+      bindWeightButton(btn);
+    } else {
+      td.appendChild(buildStatusText(view));
+    }
+  }
+  var POLL_MS = 5000;
+  var POLL_MAX_MS = 120000;
+  var weightHint = root.querySelector("[data-wc-hint]");
+  if (root.querySelector('td.wc[data-weight="pending"]')) {
+    var sheetId = root.getAttribute("data-sheet-id");
+    var pollStarted = Date.now();
+    var schedulePoll = function () {
+      if (Date.now() - pollStarted >= POLL_MAX_MS) {
+        if (weightHint) weightHint.hidden = false;
+        return;
+      }
+      window.setTimeout(pollWeights, POLL_MS);
+    };
+    var pollWeights = function () {
+      fetch("/api/sheets/" + sheetId + "/weights", {
+        headers: { "Accept": "application/json" },
+        credentials: "same-origin",
+        cache: "no-store"
+      }).then(function (response) {
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403 || response.status === 404) {
+            if (weightHint) weightHint.hidden = false;
+            return null;
+          }
+          schedulePoll();
+          return null;
+        }
+        return response.json();
+      }).then(function (data) {
+        if (!data) return;
+        if (data.pending) {
+          schedulePoll();
+          return;
+        }
+        closeWeight();
+        if (weightHint) weightHint.hidden = true;
+        var rows = data.rows || {};
+        root.querySelectorAll("td.wc[data-row-id]").forEach(function (td) {
+          var view = rows[td.getAttribute("data-row-id")];
+          if (view) renderWeightCell(td, view);
+        });
+      }).catch(function () {
+        schedulePoll();
+      });
+    };
+    schedulePoll();
+  }
 
   var confirmForm = document.querySelector("[data-review-confirm-form]");
   if (confirmForm) confirmForm.addEventListener("submit", function (event) {
