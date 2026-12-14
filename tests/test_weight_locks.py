@@ -231,6 +231,34 @@ class Recheck(WeightDb):
         self.assertEqual((len(self.checks(first)), len(self.checks(second))), (1, 0))
 
 
+    def test_f4_a_save_during_a_drain_with_the_same_timestamp_keeps_its_recheck(self):
+        """TEST r2 F4: two saves can share a timestamp; the drain dequeues by generation, so the newer save stays."""
+        user = create_user(self.conn, "office", "x", "employee")
+        self.plan({"kl": 49.7}, plan_time=NOW - timedelta(days=60))
+        sheet_id, (row_id,) = self.sheet({"net_kg": "49.7"}, sent=NOW - timedelta(days=46))
+        saver = self.connect()
+
+        def save(net):
+            sheet = get_sheet_by_id(saver, sheet_id)
+            keys, values = save_values(saver, sheet_id, {0: {"net_kg": net}})
+            apply_values(saver, sheet, {"id": user}, sheet["version"], keys, values, finish=False, action="web_save")
+
+        real = weight_runner.check_sheet
+
+        def check_then_save(conn, *args, **kw):
+            counts = real(conn, *args, **kw)
+            save("65")  # commits after the check and before the dequeue, at the same clock value
+            return counts
+
+        with mock.patch("hasc.web.corrections.security.now", return_value=NOW):
+            save("50")
+            with mock.patch.object(weight_runner, "check_sheet", check_then_save):
+                self.drain()
+            self.assertEqual(self.queued(), [sheet_id])  # the newer save's recheck survived
+            self.drain()
+        self.assertEqual(self.queued(), [])
+        self.assertEqual((self.current(row_id)["status"], self.current(row_id)["net_kg"]), ("over_limit", 65.0))
+
 class ReadFinalization(WeightDb):
     """Acceptance 7 (K12): a crash before or after the finalization commit."""
 

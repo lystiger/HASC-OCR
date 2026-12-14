@@ -153,7 +153,8 @@ def apply_values(conn: sqlite3.Connection, sheet, user: dict, version: int, row_
         # K14 b: the worker rechecks the sheet; it holds the alias map the website lacks. Queued in the save's own
         # transaction, so a committed save always has its recheck waiting.
         conn.execute("""INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?)
-                        ON CONFLICT(sheet_id) DO UPDATE SET requested_at = excluded.requested_at""", (sheet_id, now))
+                        ON CONFLICT(sheet_id) DO UPDATE SET requested_at = excluded.requested_at,
+                                                            generation = generation + 1""", (sheet_id, now))
     return {"version": new_version, "status": status, "changed": len(changes)}
 
 

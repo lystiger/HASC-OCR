@@ -318,6 +318,19 @@ class ShadowFailure(WeightDb):
                          ("over_limit", "error", "OperationalError"))
 
 
+    def test_f5_a_shadow_error_on_an_unchanged_fingerprint_is_stored(self):
+        """TEST r2 F5: a shadow error after a good shadow is a changed result, not a duplicate."""
+        self.plan({"kl": 49.7})
+        sheet, (row,) = self.sheet({"net_kg": "40"})
+        self.conn.execute("UPDATE weight_formulas SET active = 0")  # no formula: the fingerprint has none to lose
+        self.conn.commit()
+        self.check(sheet)
+        self.assertNotEqual(self.current(row)["shadow_status"], "error")
+        with mock.patch.object(weight_check, "pick_formula", side_effect=ValueError("boom")):
+            self.assertEqual(self.check(sheet).written, 1)
+        found = self.current(row)
+        self.assertEqual((found["status"], found["shadow_status"]), ("over_limit", "error"))
+
 class Fingerprint(WeightDb):
     def test_a8_an_edit_of_the_previous_rows_dai_changes_the_next_rows_ditto_result(self):
         self.plan({"kl": 49.7})

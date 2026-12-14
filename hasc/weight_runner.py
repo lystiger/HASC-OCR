@@ -86,19 +86,19 @@ def drain(conn, now, aliases=None):
     """K14 b: check every queued sheet, whatever its age. A queue row goes once its check committed, even if one row
     in it failed (that row is logged and counted, and the sweep retries recent sheets), and only if no newer save
     re-queued the sheet meanwhile. A check that rolled back or never started leaves its row for the next pass."""
-    queued = conn.execute("SELECT sheet_id, requested_at FROM weight_recheck ORDER BY requested_at, sheet_id").fetchall()
+    queued = conn.execute("SELECT sheet_id, generation FROM weight_recheck ORDER BY requested_at, sheet_id").fetchall()
     counts = Counts()
     if not queued:
         return counts
     aliases = load_aliases() if aliases is None else aliases
-    for sheet_id, requested_at in queued:
+    for sheet_id, generation in queued:
         found = check_sheet(conn, sheet_id, now, aliases)
         counts.add(found)
         if found.aborted:
             continue
         try:
             with conn:
-                conn.execute("DELETE FROM weight_recheck WHERE sheet_id = ? AND requested_at = ?", (sheet_id, requested_at))
+                conn.execute("DELETE FROM weight_recheck WHERE sheet_id = ? AND generation = ?", (sheet_id, generation))
         except sqlite3.OperationalError as error:  # the check stays committed; the next pass finds nothing new to write
             log.warning("weight recheck of sheet %s not dequeued: %s", sheet_id, error)
             counts.failed += 1
@@ -229,7 +229,8 @@ def _store(conn, sheet_id, row_id, record, result, now):
     fingerprint = weight_check.fingerprint(record)
     current = conn.execute("SELECT * FROM weight_checks WHERE row_id = ? ORDER BY id DESC LIMIT 1", (row_id,)).fetchone()
     if (current is not None and current["fingerprint"] == fingerprint
-            and (current["shadow_status"] != "error" or all(current[c] == values[c] for c in RESULT_COLUMNS))):
+            and ("error" not in (current["shadow_status"], values["shadow_status"])
+                 or all(current[c] == values[c] for c in RESULT_COLUMNS))):
         return "unchanged"
     cells, tolerance = record["cells"], record["tolerance"]
     number = lambda field: _num(weight_check.parse_positive(cells[field][0]))
