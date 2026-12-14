@@ -4,7 +4,8 @@ Reads HASC_DB_PATH for the database and HASC_WORKER_ENV for the reader's setting
 --once it keeps polling for queued jobs. With --once it works the queue until it is empty and exits.
 With HASC_GATE_MINUTES set, it also gates delivered Zalo photos before reading (zalo-intake spec R1).
 Each loop runs the gate when due, the plan folder scan when due, imports at most one KHSX plan, then drains the reads
-(khsx-import spec R4). Without --once, a loop that did nothing sleeps POLL_SECONDS.
+(khsx-import spec R4). A weight check follows each read, and a sweep rechecks the last 45 days at start and then every
+10 minutes (weight-check spec K14). Without --once, a loop that did nothing sleeps POLL_SECONDS.
 """
 import argparse
 from datetime import date, datetime, time as clock, timedelta, timezone
@@ -12,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from hasc import plan_store
+from hasc import plan_store, weight_runner
 from hasc.console import make_output_safe
 from hasc.db import get_connection, get_default_photos_dir
 from hasc.intake import VN
@@ -44,15 +45,44 @@ class Loop:
         self.folder = plan_store.FolderScan()
         self.folder_noted = False
         self.reset_due = False
+        self.last_sweep = None
+        self.weight = weight_runner.Counts()
 
     def step(self):
         now = self.clock()
         self._gate(now)
         self._plan_folder(now)
         imported = self._plan_import()
+        self._weight_drain(now)
         reads = run_pending(self.conn, self.reader, self.scratch, photos_dir=self.photos_dir,
-                            plan_dir=self.settings.plan_dir)
+                            plan_dir=self.settings.plan_dir, clock=self.clock, weight=self.weight)
+        self._weight_sweep(now)
         return bool(imported or reads)
+
+    def _weight_drain(self, now):
+        try:
+            counts = weight_runner.drain(self.conn, now)
+        except Exception as error:  # reading must go on; the queue rows stay and the next pass retries them
+            self.weight.failed += 1
+            print(f"Weight recheck failed: {type(error).__name__}", flush=True)
+            return
+        self.weight.add(counts)
+        if counts.written or counts.failed:
+            print(f"Weight recheck: {counts.written} written, {counts.failed} failed", flush=True)
+
+    def _weight_sweep(self, now):
+        if self.last_sweep is not None and now - self.last_sweep < weight_runner.SWEEP_EVERY:
+            return
+        self.last_sweep = now
+        try:
+            counts = weight_runner.sweep(self.conn, now)
+        except Exception as error:  # reading must go on; the next sweep retries
+            self.weight.failed += 1
+            print(f"Weight sweep failed: {type(error).__name__}", flush=True)
+            return
+        self.weight.add(counts)
+        if counts.written or counts.failed:
+            print(f"Weight sweep: {counts.written} written, {counts.failed} failed", flush=True)
 
     def _gate(self, now):
         if not gate_due(self.last_batch, self.last_morning, now, self.settings.gate_minutes):

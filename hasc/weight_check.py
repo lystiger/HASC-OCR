@@ -1,0 +1,199 @@
+"""Weight check of one roll row (decision 013 part 2, spec r5 slice 1): a pure computation, no database.
+
+A roll whose net weight (`Sau trừ bì`) is far from its target is over the limit. The target is the printed KL/cuộn of
+the matching KHSX plan line (W1, K5). A deterministic shadow target (plan kg per metre x Dài, else a formula row) is
+computed beside it and read by nothing yet (W1s, K7). Everything a decision reads sits in one input record (K13);
+`compute` reads only that record and `fingerprint` hashes it, so the same record always gives the same result and a
+recheck with an unchanged fingerprint writes nothing. `hasc.weight_runner` gathers the record and stores the result.
+
+Statuses: `ok`, `over_limit` (slice 1 has no second read, so never `ng`), `no_rule` (reason `plan_conflict` or
+`no_plan`) and `incomplete` (reason: the field, `length_ditto` or `no_photo_time`).
+"""
+import hashlib
+import json
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from statistics import median
+
+CHECK_VERSION = 1
+AGREE = Decimal("1.01")  # candidates agree when max / min <= 1.01 (W1)
+DEFAULT_TOLERANCE = {"pct": "5", "floor_kg": "1", "source": "default"}  # Q4; overrides are slice 3 or later
+BLOCKING_FLAGS = ("unreadable", "doubt", "disputed")
+INPUT_FIELDS = ("customer", "thickness_mic", "width_mm", "length_mm", "net_kg")  # the order problems are named in
+NUMBER = re.compile(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*")
+DITTO = Decimal(11)  # a ditto mark the reader took for a number (C2)
+NO_PHOTO_TIME = "no_photo_time"
+
+
+def parse_positive(text):
+    """One positive number written with a comma or a dot, or None."""
+    found = NUMBER.fullmatch(text) if isinstance(text, str) else None
+    value = Decimal(found[1].replace(",", ".")) if found else None
+    return value if value is not None and value > 0 else None
+
+
+def fold(text):
+    """Case and accent folded, for matching a product word or a customer."""
+    text = unicodedata.normalize("NFD", (text or "").replace("đ", "d").replace("Đ", "D"))
+    return " ".join("".join(c for c in text if not unicodedata.combining(c)).casefold().split())
+
+
+def plan_key(cells):
+    """(customer, thickness, width) as the plan lookup takes them, or None when any is not usable. `cells` maps
+    a field to {"value", "flag"} as Hồ sơ shows it."""
+    customer = (cells["customer"].get("value") or "").strip()
+    thickness, width = (parse_positive(cells[f].get("value")) for f in ("thickness_mic", "width_mm"))
+    if not customer or thickness is None or width is None:
+        return None
+    return customer, float(thickness), float(width)
+
+
+def build_record(*, cells, film_type, machine, prev_length, photo, customer_canon, plan, formula,
+                 tolerance=DEFAULT_TOLERANCE):
+    """K13: every input of the decision in one JSON-able record. `cells` are the five input fields as displayed
+    (carry-down included); `prev_length` the row above's Dài text, kept only when this row's Dài is the ditto
+    artefact 11; `photo` is {"id", "time" (ISO UTC), "problem"}; `plan` is {"file_id", "lines": [{id, version, sheet,
+    row, kl, metres, code}]} or None; `formula` the chosen row's numbers or None."""
+    length = (cells["length_mm"].get("value") or "").strip()
+    return {
+        "v": CHECK_VERSION,
+        "cells": {f: [(cells[f].get("value") or "").strip() or None, cells[f].get("flag") or "none"]
+                  for f in INPUT_FIELDS},
+        "prev_length": prev_length if parse_positive(length) == DITTO else None,
+        "film_type": (film_type or "").strip(), "machine": (machine or "").strip(),
+        "customer_canon": customer_canon,
+        "photo": photo, "plan": plan, "formula": formula, "tolerance": tolerance,
+    }
+
+
+def fingerprint(record):
+    return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def pick_formula(formulas, film_type, customer_canon, machine, at):
+    """W2: the most specific active row whose match fits the roll (more match fields, then lower priority, then
+    lower id). A row is an object with the weight_formulas columns. None when no row fits."""
+    word, customer, code = fold(film_type), fold(customer_canon), fold(machine)
+
+    def fits(row):
+        if not row["active"] or (row["effective_from"] and _utc(row["effective_from"]) > at):
+            return False
+        return ((not row["match_product"] or fold(row["match_product"]) in word)
+                and (not row["match_customer"] or fold(row["match_customer"]) == customer)
+                and (not row["match_machine"] or code in {fold(m) for m in row["match_machine"].split(",")}))
+
+    def specificity(row):
+        return sum(bool(row[f]) for f in ("match_product", "match_customer", "match_machine"))
+
+    fitting = [row for row in formulas if fits(row)]
+    if not fitting:
+        return None
+    row = min(fitting, key=lambda r: (-specificity(r), r["priority"], r["id"]))
+    return {"id": row["id"], "version": row["version"], "shape": row["shape"], "density": repr(row["density"]),
+            "minus_one": int(row["minus_one"]), "multiplier": repr(row["multiplier"]),
+            "tolerance_pct": None if row["tolerance_pct"] is None else repr(row["tolerance_pct"])}
+
+
+def _utc(text):
+    when = datetime.fromisoformat(text)
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+@dataclass(frozen=True)
+class Result:
+    status: str
+    reason: str | None = None
+    target: Decimal | None = None
+    source: str | None = None
+    diff_kg: Decimal | None = None
+    diff_pct: Decimal | None = None
+    plan_file_id: int | None = None
+    line_ids: tuple = ()
+    codes: tuple = ()
+    shadow_status: str = "no_rule"
+    shadow_reason: str | None = None
+    shadow_target: Decimal | None = None
+    shadow_source: str | None = None
+
+
+def judge(net, target, pct, floor):
+    """W5: over the limit when |net - target| > max(floor, pct % x target), unrounded, the limit itself is ok."""
+    diff = net - target
+    over = abs(diff) > max(floor, pct / 100 * target)
+    return ("over_limit" if over else "ok"), diff, diff / target * 100
+
+
+def input_problem(record):
+    """C2, K15: the first input that stops a check, as an `incomplete` reason, or None."""
+    for field in INPUT_FIELDS:
+        value, flag = record["cells"][field]
+        if flag in BLOCKING_FLAGS or not value or (field != "customer" and parse_positive(value) is None):
+            return field
+    if parse_positive(record["cells"]["length_mm"][0]) == DITTO and record["prev_length"] is not None:
+        above = parse_positive(record["prev_length"])
+        if above is not None and above != DITTO:
+            return "length_ditto"
+    return record["photo"]["problem"] or (NO_PHOTO_TIME if record["photo"]["time"] is None else None)
+
+
+def compute(record):
+    problem = input_problem(record)
+    if problem:
+        return Result("incomplete", problem, shadow_status="incomplete")
+    net, length = (parse_positive(record["cells"][f][0]) for f in ("net_kg", "length_mm"))
+    tolerance = record["tolerance"]
+    pct, floor = Decimal(tolerance["pct"]), Decimal(tolerance["floor_kg"])
+    live = _live(record["plan"], net, pct, floor)
+    try:
+        shadow = _shadow(record, net, length, pct, floor)
+    except Exception as error:  # K7: the live result is still written
+        shadow = {"shadow_status": "error", "shadow_reason": type(error).__name__}
+    return Result(**live, **shadow)
+
+
+def _live(plan, net, pct, floor):
+    """W1, K5: the median KL/cuộn of the lines of the chosen plan file that agree within 1%."""
+    lines = (plan or {}).get("lines") or []
+    file_id = (plan or {}).get("file_id")
+    usable = [line for line in lines if line["kl"] and line["kl"] > 0]
+    if not usable:
+        return {"status": "no_rule", "reason": "no_plan", "plan_file_id": file_id}
+    values = [Decimal(repr(line["kl"])) for line in usable]
+    ids = tuple(line["id"] for line in usable)
+    codes = tuple(dict.fromkeys(line["code"] for line in usable if line.get("code")))
+    common = {"plan_file_id": file_id, "line_ids": ids, "codes": codes}
+    if max(values) / min(values) > AGREE:
+        return {"status": "no_rule", "reason": "plan_conflict", **common}
+    target = median(values)
+    status, diff, diff_pct = judge(net, target, pct, floor)
+    return {"status": status, "target": target, "source": "plan:" + ",".join(map(str, ids)), "diff_kg": diff,
+            "diff_pct": diff_pct, **common}
+
+
+def _shadow(record, net, length, pct, floor):
+    """W1s: (1) plan kg per metre x the roll's Dài, (2) else the formula row, (3) else none."""
+    rates = [(Decimal(repr(line["kl"])) / Decimal(repr(line["metres"])), line["id"])
+             for line in ((record["plan"] or {}).get("lines") or [])
+             if line["kl"] and line["kl"] > 0 and line["metres"] and line["metres"] > 0]
+    if rates and max(r for r, _ in rates) / min(r for r, _ in rates) <= AGREE:
+        target = median(r for r, _ in rates) * length
+        source = "plan_rate:" + ",".join(str(i) for _, i in rates)
+    elif (row := record["formula"]) is not None:
+        if row["shape"] == "bag":  # needs Hông, which form A does not carry
+            return {"shadow_status": "no_rule", "shadow_reason": "bag_needs_hong"}
+        flat = ((parse_positive(record["cells"]["thickness_mic"][0]) - row["minus_one"])
+                * parse_positive(record["cells"]["width_mm"][0]) * Decimal(row["density"]) * length
+                * Decimal("1e-6") * Decimal(row["multiplier"]))
+        target = flat * 2 if row["shape"] == "tube" else flat
+        source = f"formula:{row['id']}"
+        pct = Decimal(row["tolerance_pct"]) if row["tolerance_pct"] is not None else pct
+    else:
+        return {"shadow_status": "no_rule", "shadow_reason": "no_target"}
+    if target <= 0:
+        return {"shadow_status": "no_rule", "shadow_reason": "no_target"}
+    status = judge(net, target, pct, floor)[0]
+    return {"shadow_status": status, "shadow_target": target, "shadow_source": source}

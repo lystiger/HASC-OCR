@@ -150,6 +150,10 @@ def apply_values(conn: sqlite3.Connection, sheet, user: dict, version: int, row_
             INSERT INTO events (at, user_id, action, sheet_id, old_value, new_value, detail)
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (now, user["id"], action, sheet_id, str(sheet["version"]), str(new_version), f"changed={len(changes)}"))
+        # K14 b: the worker rechecks the sheet; it holds the alias map the website lacks. Queued in the save's own
+        # transaction, so a committed save always has its recheck waiting.
+        conn.execute("DELETE FROM weight_recheck WHERE sheet_id = ?", (sheet_id,))
+        conn.execute("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?)", (sheet_id, now))
     return {"version": new_version, "status": status, "changed": len(changes)}
 
 

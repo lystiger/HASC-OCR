@@ -17,6 +17,7 @@ from hasc.web.auth import get_db
 from hasc.web.corrections import _stale, apply_values
 from hasc.web.errors import AppError
 from hasc.web.roles import require_role
+from hasc.web.weight_view import NO_CHECK, row_views
 
 router = APIRouter()
 
@@ -72,6 +73,7 @@ def review_table(conn: sqlite3.Connection, sheet_id: int) -> dict:
             top.append({"text": column["group"], "colspan": 1, "rowspan": 1, "pinned": False})
             bottom.append(column)
     table, flagged = [], 0
+    weight = row_views(conn, sheet_id)  # joined by row id, never by roll code (K16)
     for number, row in enumerate(rows, start=1):
         cells = []
         for column in columns:
@@ -83,7 +85,8 @@ def review_table(conn: sqlite3.Connection, sheet_id: int) -> dict:
                           if column["numeric"] else str(value),
                           "inherited": bool(cell.get("inherited")), "flag": FLAG_CLASS.get(flag),
                           "flag_label": FLAG_LABELS.get(flag), "note": cell.get("note")})
-        table.append({"number": number, "row_key": str(row["row_key"]), "cells": cells})
+        table.append({"number": number, "row_key": str(row["row_key"]), "cells": cells,
+                      "weight": weight.get(row["id"], NO_CHECK)})
     return {"columns": columns, "top": top, "bottom": bottom, "rows": table, "flagged": flagged}
 
 

@@ -3,25 +3,21 @@
 The website queues a job in read_jobs. The worker claims one job at a time, turns the photo upright,
 reads it, copies down product details, and flags rule failures and doubtful cells. Flags never change
 a number. A failed attempt is queued again until MAX_ATTEMPTS, then the sheet is marked failed.
+The read's rows, cells, layout, version, event, the job's done status and the sheet's needs_review status commit in one
+transaction (spec K12), so a crash leaves nothing or a finished job; the weight check runs after that commit (K11).
 """
-from datetime import date
+from datetime import date, datetime, timezone
 import logging
 from pathlib import Path
 
-from hasc import intake, plans as production_plans, traces
+from hasc import intake, plans as production_plans, traces, weight_runner
 from hasc.db import (
     create_event,
-    create_row,
     get_default_photos_dir,
-    get_page_values,
     get_photo_by_id,
-    get_rows_for_sheet,
     get_sheet_by_id,
-    increment_sheet_version,
     update_read_job,
     update_sheet_status,
-    upsert_cell,
-    upsert_page_value,
 )
 from hasc.db.queries import now_iso
 from hasc.images import display_copy
@@ -81,16 +77,18 @@ def resolve_photo_path(photo_path_str: str | Path, photos_dir: Path | None = Non
     return p
 
 
-def run_pending(conn, reader, scratch_dir, photos_dir=None, plan_dir=None):
-    """Work the queue until no job is queued. Returns how many jobs were claimed."""
+def run_pending(conn, reader, scratch_dir, photos_dir=None, plan_dir=None, clock=None, weight=None):
+    """Work the queue until no job is queued. Returns how many jobs were claimed. `weight` (Counts) adds up the weight
+    checks run after each read."""
     count = 0
     while (job := claim_job(conn)) is not None:
-        process_job(conn, job, reader, scratch_dir, photos_dir=photos_dir, plan_dir=plan_dir)
+        process_job(conn, job, reader, scratch_dir, photos_dir=photos_dir, plan_dir=plan_dir, clock=clock,
+                    weight=weight)
         count += 1
     return count
 
 
-def process_job(conn, job, reader, scratch_dir, photos_dir=None, plan_dir=None):
+def process_job(conn, job, reader, scratch_dir, photos_dir=None, plan_dir=None, clock=None, weight=None):
     """Run one claimed job. Returns 'done', 'queued' (to retry) or 'failed'."""
     photo = get_photo_by_id(conn, job["photo_id"])
     update_sheet_status(conn, photo["sheet_id"], "reading")
@@ -121,12 +119,13 @@ def process_job(conn, job, reader, scratch_dir, photos_dir=None, plan_dir=None):
     _add_usage(conn, job["id"], result.get("usage"))
     carry_down(result["rows"])
     _set_row_machines(conn, photo["sheet_id"], result["rows"], plan_dir)
-    _write_result(conn, photo, result)
-    with conn:
-        conn.execute("UPDATE read_jobs SET reader_name = ? WHERE id = ?", (result["reader_name"], job["id"]))
-    update_read_job(conn, job["id"], status="done", finished_at=now_iso(),
-                    last_error=result.get("fallback_reason"))
-    update_sheet_status(conn, photo["sheet_id"], "needs_review")
+    try:
+        _finalize_read(conn, job, photo, result)
+    except Exception as error:  # nothing was written: the attempt fails, so the sheet is not left reading
+        return _record_failure(conn, job, f"saving the read failed: {type(error).__name__}")
+    counts = weight_runner.check_sheet(conn, photo["sheet_id"], (clock or (lambda: datetime.now(timezone.utc)))())
+    if weight is not None:
+        weight.add(counts)
     return "done"
 
 
@@ -203,32 +202,58 @@ def _record_failure(conn, job, error, not_retryable=False):
     return "queued"
 
 
-def _write_result(conn, photo, result):
+def _finalize_read(conn, job, photo, result):
+    """K12: one transaction for everything a finished read changes. The helpers in hasc.db commit on their own, so
+    this writes with direct SQL."""
+    now = now_iso()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        _write_result(conn, photo, result, now)
+        conn.execute("""UPDATE read_jobs SET reader_name = ?, status = 'done', finished_at = ?,
+                        last_error = COALESCE(?, last_error) WHERE id = ?""",
+                     (result["reader_name"], now, result.get("fallback_reason"), job["id"]))
+        conn.execute("UPDATE sheets SET status = 'needs_review', picked_up_by = NULL, status_since = ? WHERE id = ?",
+                     (now, photo["sheet_id"]))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+def _write_result(conn, photo, result, now):
     sheet_id, photo_id, layout = photo["sheet_id"], photo["id"], result["layout"]
-    known_page = {row["field"] for row in get_page_values(conn, sheet_id)}
+    known_page = {row["field"] for row in conn.execute("SELECT field FROM page_values WHERE sheet_id = ?", (sheet_id,))}
     for field, cell in result["page"].items():
         if cell["value"] is not None and field not in known_page:
-            upsert_page_value(conn, sheet_id, field, cell["value"], source_photo_id=photo_id,
-                              flag="doubt" if cell["doubt"] else None)
-    start = len(get_rows_for_sheet(conn, sheet_id, include_invalid=True))
+            conn.execute("""
+                INSERT INTO page_values (sheet_id, field, value, source_photo_id, flag) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(sheet_id, field) DO UPDATE SET value = excluded.value,
+                    source_photo_id = excluded.source_photo_id, flag = excluded.flag
+            """, (sheet_id, field, cell["value"], photo_id, "doubt" if cell["doubt"] else None))
+    start = conn.execute("SELECT COUNT(*) FROM rows WHERE sheet_id = ?", (sheet_id,)).fetchone()[0]
     fill_roll_codes(result["rows"], start)
     flagged = 0
     for offset, row in enumerate(result["rows"]):
         roll = row["cells"].get("roll_code", {}).get("value")
         position = start + offset
-        row_id = create_row(conn, sheet_id, str(roll) if roll is not None else str(offset + 1), position)
+        row_id = conn.execute("INSERT INTO rows (sheet_id, row_key, position, reviewed, invalid) VALUES (?, ?, ?, 0, 0)",
+                              (sheet_id, str(roll) if roll is not None else str(offset + 1), position)).lastrowid
         flags = _cell_flags(row, layout)
         flagged += any(flag != "none" for flag, _ in flags.values())
         for field, cell in row["cells"].items():
             flag, note = flags[field]
-            upsert_cell(conn, row_id, field, _text(cell["value"]), inherited=int(bool(cell.get("inherited"))),
-                        source="ai", source_photo_id=photo_id, flag=flag, note=note)
-    with conn:
-        conn.execute("UPDATE sheets SET layout = ? WHERE id = ?", (layout, sheet_id))
+            conn.execute("""
+                INSERT INTO cells (row_id, field, value, inherited, source, source_photo_id, flag, note)
+                VALUES (?, ?, ?, ?, 'ai', ?, ?, ?)
+                ON CONFLICT(row_id, field) DO UPDATE SET value = excluded.value, inherited = excluded.inherited,
+                    source = excluded.source, source_photo_id = excluded.source_photo_id, flag = excluded.flag,
+                    note = excluded.note
+            """, (row_id, field, _text(cell["value"]), int(bool(cell.get("inherited"))), photo_id, flag, note))
+    conn.execute("UPDATE sheets SET layout = ? WHERE id = ?", (layout, sheet_id))
     if result["rows"]:
-        increment_sheet_version(conn, sheet_id)
-    create_event(conn, None, "read_done", sheet_id=sheet_id,
-                 detail=f"{result['reader_name']} rows={len(result['rows'])} flagged={flagged}")
+        conn.execute("UPDATE sheets SET version = version + 1 WHERE id = ?", (sheet_id,))
+    conn.execute("INSERT INTO events (at, user_id, action, sheet_id, detail) VALUES (?, NULL, 'read_done', ?, ?)",
+                 (now, sheet_id, f"{result['reader_name']} rows={len(result['rows'])} flagged={flagged}"))
 
 
 def _cell_flags(row, layout):
