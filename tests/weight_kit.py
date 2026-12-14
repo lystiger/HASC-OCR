@@ -104,6 +104,12 @@ class WeightDb(unittest.TestCase):
     def check(self, sheet_id, now=NOW, conn=None):
         return weight_runner.check_sheet(conn or self.conn, sheet_id, now, aliases={})
 
+    def drain(self, now=NOW, conn=None):
+        return weight_runner.drain(conn or self.conn, now, aliases={})
+
+    def queued(self):
+        return [r[0] for r in self.conn.execute("SELECT sheet_id FROM weight_recheck ORDER BY sheet_id")]
+
     def checks(self, row_id):
         return self.conn.execute("SELECT * FROM weight_checks WHERE row_id = ? ORDER BY id", (row_id,)).fetchall()
 

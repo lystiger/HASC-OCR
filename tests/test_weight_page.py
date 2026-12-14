@@ -1,9 +1,10 @@
-"""Weight check, slice 1: saves trigger checks, Hồ sơ detail shows them, and the whole path end to end
+"""Weight check, slice 1: saves queue checks, Hồ sơ detail shows them, and the whole path end to end
 (spec K14 b, K16; acceptance 9, 11 and the end-to-end row).
 
 A file-backed database, a fake clock, a fake reader, the FastAPI test client: no network and no paid call.
 """
 import io
+import json
 import os
 import re
 import unittest
@@ -20,7 +21,8 @@ from hasc.excel.page import COLUMNS, FIRST_DATA_ROW
 from hasc.web.app import create_app
 from hasc.web.security import hash_password
 from hasc.worker import config
-from hasc.worker.__main__ import main
+from hasc.worker.__main__ import Loop, main
+from hasc.worker.config import WorkerSettings
 from tests.test_weight_locks import save_values
 from tests.test_worker import FakeReader, result, row
 from tests.weight_kit import NOW, PLAN_TIME, SENT, WeightDb
@@ -83,7 +85,7 @@ class PageDb(WeightDb):
 
 
 class SavesCheck(PageDb):
-    """Acceptance 9 (K14 b): a save checks every row of its sheet, whatever the sheet's age."""
+    """Acceptance 9 (K14 b): a save queues its sheet; the worker's drain checks every row, whatever the sheet's age."""
 
     def old_sheet(self):
         self.plan({"kl": 49.7}, plan_time=SENT - timedelta(days=200))
@@ -97,6 +99,9 @@ class SavesCheck(PageDb):
             "version": 1, "row_keys": keys, "confirm": False,
             "rows": [{k: (None if v is None else str(v)) for k, v in r.items()} for r in values]})
         self.assertEqual((res.status_code, res.json()["changed"]), (200, 1), res.text)
+        self.assertEqual((self.queued(), self.count_checks()), ([sheet], 0))  # the website checks nothing itself
+        self.assertEqual(self.drain().written, 2)
+        self.assertEqual(self.queued(), [])
         self.assertEqual((self.current(first)["status"], self.current(first)["net_kg"]), ("ok", 49.5))
         self.assertEqual((self.current(second)["status"], self.current(second)["net_kg"]), ("over_limit", 30.0))
         self.assertEqual((len(self.checks(first)), len(self.checks(second))), (1, 1))
@@ -109,6 +114,8 @@ class SavesCheck(PageDb):
         wb.save(buf)
         res = self.client.post(f"/api/sheets/{sheet}/excel", files={"file": ("sua.xlsx", buf.getvalue(), XLSX)})
         self.assertEqual((res.status_code, res.json()["changed"]), (200, 1), res.text)
+        self.assertEqual((self.queued(), self.count_checks()), ([sheet], 0))
+        self.assertEqual(self.drain().written, 2)
         self.assertEqual((self.current(first)["status"], self.current(second)["status"]), ("ok", "ok"))
         self.assertEqual(self.current(second)["net_kg"], 49.9)
 
@@ -120,19 +127,51 @@ class SavesCheck(PageDb):
         res = self.client.post(f"/api/sheets/{sheet}/review", json={
             "version": 1, "row_keys": keys, "confirm": False,
             "rows": [{k: (None if v is None else str(v)) for k, v in r.items()} for r in values]})
-        self.assertEqual((res.status_code, res.json()["changed"], self.count_checks()), (200, 0, before))
+        self.assertEqual((res.status_code, res.json()["changed"]), (200, 0))
+        self.assertEqual((self.drain().written, self.count_checks()), (0, before))
 
-    def test_a9_a_check_that_fails_after_the_save_does_not_undo_it(self):
+    def test_a9_a_check_that_fails_after_the_save_does_not_undo_it_and_stays_queued(self):
         sheet, (first, _) = self.old_sheet()
         keys, values = save_values(self.conn, sheet, {0: {"net_kg": "49.5"}})
+        res = self.client.post(f"/api/sheets/{sheet}/review", json={
+            "version": 1, "row_keys": keys, "confirm": False,
+            "rows": [{k: (None if v is None else str(v)) for k, v in r.items()} for r in values]})
+        self.assertEqual((res.status_code, res.json()["changed"]), (200, 1))
         with mock.patch("hasc.weight_runner._check_rows", side_effect=RuntimeError("boom")), \
                 self.assertLogs("hasc.weight_runner", "WARNING"):
+            self.assertEqual(self.drain().failed, 1)
+        self.assertEqual(self.conn.execute("SELECT value FROM cells WHERE row_id = ? AND field = 'net_kg'", (first,)).fetchone()[0], "49.5")
+        self.assertEqual((self.count_checks(), self.queued()), (0, [sheet]))  # no check, and the next pass retries it
+        self.assertEqual(self.drain().written, 2)
+        self.assertEqual(self.queued(), [])
+
+
+class Aliases(PageDb):
+    """F1 (K14 b as amended): the website has no alias map; the worker's recheck of a web save uses its own."""
+
+    def test_f1_a_web_save_is_checked_by_the_worker_with_the_alias_plan_not_the_one_the_website_would_pick(self):
+        sent = NOW - timedelta(days=60)
+        older, _ = self.plan({"kl": 49.7}, plan_time=sent - timedelta(days=10))
+        newer, _ = self.plan({"kl": 40, "customer": "ACME LTD"}, plan_time=sent - timedelta(days=5))
+        sheet, (row,) = self.sheet({"net_kg": "30"}, sent=sent)
+        names = self.root / "names.json"
+        names.write_text(json.dumps({"customers": {"ACME": ["ACME LTD"]}}), encoding="utf-8")
+        worker_env = self.root / "worker.env"
+        worker_env.write_text(f"HASC_KNOWN_NAMES={names}\n", encoding="utf-8")
+        bare = {k: v for k, v in os.environ.items() if k not in (config.ENV_VAR, "HASC_KNOWN_NAMES")}
+        keys, values = save_values(self.conn, sheet, {0: {"net_kg": "49.7"}})
+        with mock.patch.dict(os.environ, bare, clear=True):  # the hasc-web service has no HASC_WORKER_ENV
             res = self.client.post(f"/api/sheets/{sheet}/review", json={
                 "version": 1, "row_keys": keys, "confirm": False,
                 "rows": [{k: (None if v is None else str(v)) for k, v in r.items()} for r in values]})
-        self.assertEqual((res.status_code, res.json()["changed"]), (200, 1))
-        self.assertEqual(self.conn.execute("SELECT value FROM cells WHERE row_id = ? AND field = 'net_kg'", (first,)).fetchone()[0], "49.5")
-        self.assertEqual(self.count_checks(), 0)  # no check, and the sweep will write one
+        self.assertEqual((res.status_code, res.json()["changed"]), (200, 1), res.text)
+        self.assertEqual(self.count_checks(), 0)  # the website did not decide the plan itself
+        loop = Loop(self.conn, FakeReader(), self.root, self.photos, WorkerSettings(), lambda: NOW)
+        with mock.patch.dict(os.environ, {**bare, config.ENV_VAR: str(worker_env)}, clear=True):
+            loop.step()
+        found = self.current(row)
+        self.assertEqual((found["status"], found["target_kg"], found["plan_file_id"]), ("over_limit", 40.0, newer))
+        self.assertNotEqual(found["plan_file_id"], older)
 
 
 class Display(PageDb):

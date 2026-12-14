@@ -292,6 +292,32 @@ class Shadow(WeightDb):
         self.assertEqual(weight_runner.sweep(self.conn, NOW + timedelta(minutes=30), aliases={}).written, 0)
 
 
+class ShadowFailure(WeightDb):
+    """F2 (K7): a failure on the shadow side, formula selection included, never costs the live result."""
+
+    def test_f2_a_formula_selection_exception_stores_error_and_the_live_over_limit(self):
+        self.plan({"kl": 49.7})
+        sheet, (row,) = self.sheet({"net_kg": "40"})
+        with mock.patch.object(weight_check, "pick_formula", side_effect=ValueError("boom")):
+            counts = self.check(sheet)
+        self.assertEqual((counts.written, counts.failed), (1, 0))
+        found = self.current(row)
+        self.assertEqual((found["status"], found["target_kg"], found["shadow_status"], found["shadow_reason"]),
+                         ("over_limit", 49.7, "error", "ValueError"))
+        self.assertEqual(weight_runner.sweep(self.conn, NOW + timedelta(minutes=10), aliases={}).written, 1)
+        self.assertNotEqual(self.current(row)["shadow_status"], "error")  # a later sweep repairs it
+
+    def test_f2_an_unreadable_formula_table_stores_error_and_the_live_result(self):
+        self.plan({"kl": 49.7})
+        sheet, (row,) = self.sheet({"net_kg": "40"})
+        self.conn.execute("DROP TABLE weight_formulas")
+        self.conn.commit()
+        self.assertEqual(self.check(sheet).written, 1)
+        found = self.current(row)
+        self.assertEqual((found["status"], found["shadow_status"], found["shadow_reason"]),
+                         ("over_limit", "error", "OperationalError"))
+
+
 class Fingerprint(WeightDb):
     def test_a8_an_edit_of_the_previous_rows_dai_changes_the_next_rows_ditto_result(self):
         self.plan({"kl": 49.7})

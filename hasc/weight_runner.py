@@ -5,12 +5,15 @@ A check never runs inside a caller's transaction. A caller commits its own work 
 `BEGIN IMMEDIATE`, reads with plain SELECTs, writes with direct SQL and commits once, so no edit or import can
 interleave and no stale result is published. Each row's check runs in a savepoint: a row that fails is logged,
 counted and left without a new check, and the other rows of the sheet still commit. A lock timeout or any other error
-rolls the whole check back and is counted; the caller's save is never undone and the next sweep retries.
+rolls the whole check back and is counted as aborted; the caller's save is never undone and the next sweep retries.
+
+A save does not check: it queues its sheet in `weight_recheck` inside its own transaction and the worker's `drain`
+checks it, with the alias map only the worker has (K14 b).
 """
 import json
 import logging
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from hasc import plan_targets, weight_check
@@ -34,12 +37,14 @@ class Counts:
     unchanged: int = 0
     skipped: int = 0
     failed: int = 0
+    aborted: int = 0  # whole checks that rolled back or never started; a failed row alone is not one
 
     def add(self, other):
         self.written += other.written
         self.unchanged += other.unchanged
         self.skipped += other.skipped
         self.failed += other.failed
+        self.aborted += other.aborted
         return self
 
 
@@ -58,24 +63,45 @@ def check_sheet(conn, sheet_id, now, aliases=None, not_before=None):
     counts = Counts()
     if conn.in_transaction:
         log.error("weight check refused: the connection is inside a transaction (sheet %s)", sheet_id)
-        counts.failed += 1
-        return counts
+        return Counts(failed=1, aborted=1)
     try:
         conn.execute("BEGIN IMMEDIATE")
     except sqlite3.OperationalError as error:  # K11: a lock timeout rolls back the check only
         log.warning("weight check of sheet %s not run: %s", sheet_id, error)
-        counts.failed += 1
-        return counts
+        return Counts(failed=1, aborted=1)
     try:
         counts = _check_rows(conn, sheet_id, now, load_aliases() if aliases is None else aliases, not_before)
         conn.commit()
     except Exception as error:
         conn.rollback()
         log.warning("weight check of sheet %s rolled back: %s", sheet_id, type(error).__name__)
-        counts = Counts(failed=1)
+        counts = Counts(failed=1, aborted=1)
     except BaseException:
         conn.rollback()
         raise
+    return counts
+
+
+def drain(conn, now, aliases=None):
+    """K14 b: check every queued sheet, whatever its age. A queue row goes once its check committed, even if one row
+    in it failed (that row is logged and counted, and the sweep retries recent sheets), and only if no newer save
+    re-queued the sheet meanwhile. A check that rolled back or never started leaves its row for the next pass."""
+    queued = conn.execute("SELECT sheet_id, requested_at FROM weight_recheck ORDER BY requested_at, sheet_id").fetchall()
+    counts = Counts()
+    if not queued:
+        return counts
+    aliases = load_aliases() if aliases is None else aliases
+    for sheet_id, requested_at in queued:
+        found = check_sheet(conn, sheet_id, now, aliases)
+        counts.add(found)
+        if found.aborted:
+            continue
+        try:
+            with conn:
+                conn.execute("DELETE FROM weight_recheck WHERE sheet_id = ? AND requested_at = ?", (sheet_id, requested_at))
+        except sqlite3.OperationalError as error:  # the check stays committed; the next pass finds nothing new to write
+            log.warning("weight recheck of sheet %s not dequeued: %s", sheet_id, error)
+            counts.failed += 1
     return counts
 
 
@@ -114,11 +140,14 @@ def _check_rows(conn, sheet_id, now, aliases, not_before):
         return counts
     raw = get_sheet_data(conn, sheet_id)
     shown = _prepare_rows(raw)
-    formulas = conn.execute("SELECT * FROM weight_formulas").fetchall()
+    try:
+        formulas, formula_error = conn.execute("SELECT * FROM weight_formulas").fetchall(), None
+    except Exception as error:  # shadow only (K7): the live results are still written
+        formulas, formula_error = [], type(error).__name__
     for index, row in enumerate(raw):
         conn.execute("SAVEPOINT row_check")
         try:
-            outcome = _check_row(conn, sheet, raw[index], shown, index, now, aliases, formulas, not_before)
+            outcome = _check_row(conn, sheet, raw[index], shown, index, now, aliases, formulas, formula_error, not_before)
             conn.execute("RELEASE row_check")
             setattr(counts, outcome, getattr(counts, outcome) + 1)
         except Exception as error:
@@ -129,7 +158,7 @@ def _check_rows(conn, sheet_id, now, aliases, not_before):
     return counts
 
 
-def _check_row(conn, sheet, raw_row, shown, index, now, aliases, formulas, not_before):
+def _check_row(conn, sheet, raw_row, shown, index, now, aliases, formulas, formula_error, not_before):
     cells = shown[index]["cells"]
     display = {field: {"value": (cells.get(field) or {}).get("value"), "flag": (cells.get(field) or {}).get("flag")}
                for field in (*weight_check.INPUT_FIELDS, "film_type", "machine")}
@@ -142,6 +171,7 @@ def _check_row(conn, sheet, raw_row, shown, index, now, aliases, formulas, not_b
                   photo={"id": photo_id, "time": photo_time and photo_time.isoformat(), "problem": problem},
                   customer_canon=None, plan=None, formula=None)
     record = weight_check.build_record(**common)
+    shadow_error = None
     if weight_check.input_problem(record) is None:
         customer, thickness, width = weight_check.plan_key(display)
         lines = plan_targets.candidate_lines(conn, customer, thickness, width, photo_time, aliases)
@@ -149,10 +179,19 @@ def _check_row(conn, sheet, raw_row, shown, index, now, aliases, formulas, not_b
         common["plan"] = {"file_id": lines[0]["file_id"] if lines else None, "lines": [
             {"id": l["id"], "version": l["version"], "sheet": l["sheet"], "row": l["row"], "kl": l["target"],
              "metres": l["metres"], "code": l["code"]} for l in lines]}
-        common["formula"] = weight_check.pick_formula(formulas, common["film_type"], common["customer_canon"],
-                                                      common["machine"], now)
+        shadow_error = formula_error
+        if not shadow_error:
+            try:
+                common["formula"] = weight_check.pick_formula(formulas, common["film_type"], common["customer_canon"],
+                                                              common["machine"], now)
+            except Exception as error:  # K7: a shadow failure never costs the live result
+                shadow_error = type(error).__name__
         record = weight_check.build_record(**common)
-    return _store(conn, sheet["id"], raw_row["id"], record, weight_check.compute(record), now)
+    result = weight_check.compute(record)
+    if shadow_error:
+        result = replace(result, shadow_status="error", shadow_reason=shadow_error, shadow_target=None,
+                         shadow_source=None)
+    return _store(conn, sheet["id"], raw_row["id"], record, result, now)
 
 
 def _photo(conn, raw_row):

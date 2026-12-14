@@ -53,10 +53,22 @@ class Loop:
         self._gate(now)
         self._plan_folder(now)
         imported = self._plan_import()
+        self._weight_drain(now)
         reads = run_pending(self.conn, self.reader, self.scratch, photos_dir=self.photos_dir,
                             plan_dir=self.settings.plan_dir, clock=self.clock, weight=self.weight)
         self._weight_sweep(now)
         return bool(imported or reads)
+
+    def _weight_drain(self, now):
+        try:
+            counts = weight_runner.drain(self.conn, now)
+        except Exception as error:  # reading must go on; the queue rows stay and the next pass retries them
+            self.weight.failed += 1
+            print(f"Weight recheck failed: {type(error).__name__}", flush=True)
+            return
+        self.weight.add(counts)
+        if counts.written or counts.failed:
+            print(f"Weight recheck: {counts.written} written, {counts.failed} failed", flush=True)
 
     def _weight_sweep(self, now):
         if self.last_sweep is not None and now - self.last_sweep < weight_runner.SWEEP_EVERY:

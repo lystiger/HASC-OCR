@@ -116,6 +116,7 @@ class Locks(WeightDb):
         self.assertEqual(outcome["check"].written, 1)
         self.assertEqual(outcome["save"]["changed"], 1)
         self.assertEqual(self.net(), "40")
+        self.assertEqual(self.drain().written, 1)  # the save queued its recheck; the worker's pass writes it
         checks = self.checks(self.row_id)
         self.assertEqual([c["net_kg"] for c in checks], [49.7, 40.0])  # the old check, then the save's own
         self.assertEqual([c["status"] for c in checks], ["ok", "over_limit"])
@@ -144,7 +145,9 @@ class Locks(WeightDb):
         save.join(10)
         self.assertEqual(outcome["save"]["changed"], 1)  # the save was not undone
         self.assertEqual(self.net(), "40")
-        self.assertEqual([c["status"] for c in self.checks(self.row_id)], ["over_limit"])  # its own trailing check
+        self.assertEqual(self.queued(), [self.sheet_id])  # the save's recheck waits for the worker
+        self.assertEqual(self.drain().written, 1)
+        self.assertEqual([c["status"] for c in self.checks(self.row_id)], ["over_limit"])
 
     def test_a6_the_check_refuses_to_run_inside_a_callers_transaction(self):
         self.conn.execute("BEGIN IMMEDIATE")
@@ -168,6 +171,64 @@ class Locks(WeightDb):
         self.assertEqual((counts.written, counts.failed), (1, 1))
         self.assertEqual((self.current(good)["status"], self.current(bad)), ("ok", None))
         self.assertFalse(self.conn.in_transaction)
+
+
+class Recheck(WeightDb):
+    """F3 (K14 b as amended): a save queues its recheck in its own transaction; only a committed check dequeues it."""
+
+    def test_f3_a_post_save_lock_timeout_keeps_the_queue_row_and_the_next_drain_checks_a_46_day_old_sheet(self):
+        user = create_user(self.conn, "office", "x", "employee")
+        self.plan({"kl": 49.7}, plan_time=NOW - timedelta(days=60))
+        sheet_id, (row_id,) = self.sheet({"net_kg": "49.7"}, sent=NOW - timedelta(days=46))
+        self.check(sheet_id)
+        saver, holder, worker = (self.connect(check_same_thread=False) for _ in range(3))
+        for conn in (saver, worker):
+            conn.execute("PRAGMA busy_timeout = 150")
+        armed = []
+
+        def take_lock_after_commit(sql):
+            if sql.lstrip().startswith("COMMIT"):
+                armed.append(1)
+            elif armed and not holder.in_transaction:
+                holder.execute("BEGIN IMMEDIATE")
+
+        saver.set_trace_callback(take_lock_after_commit)
+        sheet = get_sheet_by_id(saver, sheet_id)
+        keys, values = save_values(saver, sheet_id, {0: {"net_kg": "40"}})
+        saved = apply_values(saver, sheet, {"id": user}, sheet["version"], keys, values, finish=False, action="web_save")
+        saver.set_trace_callback(None)
+        if not holder.in_transaction:
+            holder.execute("BEGIN IMMEDIATE")  # the lock is still there when the worker comes by
+        self.assertEqual(saved["changed"], 1)
+        net = self.conn.execute("SELECT value FROM cells WHERE row_id = ? AND field = 'net_kg'", (row_id,)).fetchone()[0]
+        self.assertEqual(net, "40")
+        self.assertEqual(self.queued(), [sheet_id])  # the save's recheck committed with the save
+        loop = Loop(worker, FakeReader(), self.root, self.root, WorkerSettings(), lambda: NOW)
+        with self.assertLogs("hasc.weight_runner", "WARNING"):
+            loop._weight_drain(NOW)  # the drain hits the lock timeout; the read pass would too, and is not what is tested
+        self.assertEqual((self.queued(), len(self.checks(row_id))), ([sheet_id], 1))
+        holder.rollback()
+        loop.step()  # the sweep is not due and would skip a 46-day-old sheet anyway: only the drain can write this
+        self.assertEqual(self.queued(), [])
+        self.assertEqual((self.current(row_id)["status"], self.current(row_id)["net_kg"]), ("over_limit", 40.0))
+
+    def test_f3_a_committed_check_dequeues_its_sheet_even_when_one_row_failed(self):
+        self.plan({"kl": 49.7})
+        sheet_id, (first, second) = self.sheet({"net_kg": "49.7"}, {"net_kg": "30"})
+        self.conn.execute("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?)", (sheet_id, NOW.isoformat()))
+        self.conn.commit()
+        real = weight_runner._check_row
+
+        def fail_second(conn, sheet, raw_row, *args):
+            if raw_row["id"] == second:
+                raise ValueError("boom")
+            return real(conn, sheet, raw_row, *args)
+
+        with mock.patch.object(weight_runner, "_check_row", fail_second), self.assertLogs("hasc.weight_runner", "WARNING"):
+            counts = self.drain()
+        self.assertEqual((counts.written, counts.failed, counts.aborted), (1, 1, 0))
+        self.assertEqual(self.queued(), [])  # the transaction committed; the 45-day sweep retries the failed row
+        self.assertEqual((len(self.checks(first)), len(self.checks(second))), (1, 0))
 
 
 class ReadFinalization(WeightDb):
