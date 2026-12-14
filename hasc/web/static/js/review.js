@@ -373,6 +373,10 @@
   if (root.querySelector('td.wc[data-weight="pending"]')) {
     var sheetId = root.getAttribute("data-sheet-id");
     var pollStarted = Date.now();
+    // The hint shows at the deadline even if a poll request never settles (TEST W3).
+    window.setTimeout(function () {
+      if (weightHint && root.querySelector('td.wc[data-weight="pending"]')) weightHint.hidden = false;
+    }, POLL_MAX_MS);
     var schedulePoll = function () {
       if (Date.now() - pollStarted >= POLL_MAX_MS) {
         if (weightHint) weightHint.hidden = false;
