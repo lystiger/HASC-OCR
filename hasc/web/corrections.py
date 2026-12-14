@@ -11,6 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 from fastapi.responses import RedirectResponse
 
+from hasc import weight_runner
 from hasc.db import get_sheet_by_id, get_sheet_data
 from hasc.excel.correction import MAX_FILE_BYTES, LayoutError, normalise, read_correction, stored_text
 from hasc.excel.page import CARRIED_FIELDS, COLUMNS, _prepare_rows
@@ -150,6 +151,8 @@ def apply_values(conn: sqlite3.Connection, sheet, user: dict, version: int, row_
             INSERT INTO events (at, user_id, action, sheet_id, old_value, new_value, detail)
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """, (now, user["id"], action, sheet_id, str(sheet["version"]), str(new_version), f"changed={len(changes)}"))
+    # The save is committed. The weight check (K11, K14 b) runs after it, on its own transaction, and never undoes it.
+    weight_runner.check_sheet(conn, sheet_id, security.now())
     return {"version": new_version, "status": status, "changed": len(changes)}
 
 

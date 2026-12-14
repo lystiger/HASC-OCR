@@ -30,8 +30,8 @@ class WeightDb(unittest.TestCase):
         self.db_path = self.root / "hasc.db"
         self.conn = self.connect()
 
-    def connect(self):
-        conn = get_connection(self.db_path)
+    def connect(self, **kw):
+        conn = get_connection(self.db_path, **kw)
         self.addCleanup(conn.close)
         return conn
 
