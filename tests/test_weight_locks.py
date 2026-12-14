@@ -232,7 +232,7 @@ class Recheck(WeightDb):
 
 
     def test_f4_a_save_during_a_drain_with_the_same_timestamp_keeps_its_recheck(self):
-        """TEST r2 F4: two saves can share a timestamp; the drain dequeues by generation, so the newer save stays."""
+        """TEST r2 F4: two saves can share a timestamp; the drain dequeues by request id, so the newer save stays."""
         user = create_user(self.conn, "office", "x", "employee")
         self.plan({"kl": 49.7}, plan_time=NOW - timedelta(days=60))
         sheet_id, (row_id,) = self.sheet({"net_kg": "49.7"}, sent=NOW - timedelta(days=46))
@@ -256,6 +256,36 @@ class Recheck(WeightDb):
                 self.drain()
             self.assertEqual(self.queued(), [sheet_id])  # the newer save's recheck survived
             self.drain()
+        self.assertEqual(self.queued(), [])
+        self.assertEqual((self.current(row_id)["status"], self.current(row_id)["net_kg"]), ("over_limit", 65.0))
+
+    def test_f7_a_drain_that_overlaps_another_does_not_delete_a_save_queued_after_it(self):
+        """TEST r3 F7: drain B clears the row, a save queues the sheet again, then drain A dequeues: the save stays."""
+        user = create_user(self.conn, "office", "x", "employee")
+        self.plan({"kl": 49.7}, plan_time=NOW - timedelta(days=60))
+        sheet_id, (row_id,) = self.sheet({"net_kg": "49.7"}, sent=NOW - timedelta(days=46))
+        saver, other = self.connect(), self.connect()
+
+        def save(net):
+            sheet = get_sheet_by_id(saver, sheet_id)
+            keys, values = save_values(saver, sheet_id, {0: {"net_kg": net}})
+            apply_values(saver, sheet, {"id": user}, sheet["version"], keys, values, finish=False, action="web_save")
+
+        real, inside = weight_runner.check_sheet, []
+
+        def overlap(conn, *args, **kw):
+            counts = real(conn, *args, **kw)
+            if not inside:
+                inside.append(1)
+                weight_runner.drain(other, NOW, aliases={})  # drain B checks and clears the same request
+                save("65")  # a new request for the sheet, after B and before A dequeues
+            return counts
+
+        save("50")
+        with mock.patch.object(weight_runner, "check_sheet", overlap):
+            self.drain()
+        self.assertEqual(self.queued(), [sheet_id])
+        self.drain()
         self.assertEqual(self.queued(), [])
         self.assertEqual((self.current(row_id)["status"], self.current(row_id)["net_kg"]), ("over_limit", 65.0))
 

@@ -86,19 +86,19 @@ def drain(conn, now, aliases=None):
     """K14 b: check every queued sheet, whatever its age. A queue row goes once its check committed, even if one row
     in it failed (that row is logged and counted, and the sweep retries recent sheets), and only if no newer save
     re-queued the sheet meanwhile. A check that rolled back or never started leaves its row for the next pass."""
-    queued = conn.execute("SELECT sheet_id, generation FROM weight_recheck ORDER BY requested_at, sheet_id").fetchall()
+    queued = conn.execute("SELECT id, sheet_id FROM weight_recheck ORDER BY id").fetchall()
     counts = Counts()
     if not queued:
         return counts
     aliases = load_aliases() if aliases is None else aliases
-    for sheet_id, generation in queued:
+    for request_id, sheet_id in queued:
         found = check_sheet(conn, sheet_id, now, aliases)
         counts.add(found)
         if found.aborted:
             continue
         try:
             with conn:
-                conn.execute("DELETE FROM weight_recheck WHERE sheet_id = ? AND generation = ?", (sheet_id, generation))
+                conn.execute("DELETE FROM weight_recheck WHERE id = ?", (request_id,))
         except sqlite3.OperationalError as error:  # the check stays committed; the next pass finds nothing new to write
             log.warning("weight recheck of sheet %s not dequeued: %s", sheet_id, error)
             counts.failed += 1
