@@ -1,0 +1,218 @@
+"""Runs weight checks and stores them (decision 013 part 2, spec r5 K1, K3, K11, K13-K15).
+
+A check never runs inside a caller's transaction. A caller commits its own work first (a read finalizing its rows,
+`apply_values`, the worker's sweep) and then calls `check_sheet` on an idle connection. `check_sheet` opens one
+`BEGIN IMMEDIATE`, reads with plain SELECTs, writes with direct SQL and commits once, so no edit or import can
+interleave and no stale result is published. Each row's check runs in a savepoint: a row that fails is logged,
+counted and left without a new check, and the other rows of the sheet still commit. A lock timeout or any other error
+rolls the whole check back and is counted; the caller's save is never undone and the next sweep retries.
+"""
+import json
+import logging
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from hasc import plan_targets, weight_check
+from hasc.db.queries import get_sheet_data
+from hasc.excel.page import _prepare_rows
+from hasc.plans import _aliases, _canon, _read_known_names
+
+log = logging.getLogger(__name__)
+WINDOW = timedelta(days=45)  # K3: rows with an older photo time are never checked automatically
+SWEEP_EVERY = timedelta(minutes=10)
+CHECKED_LAYOUTS = ("form_a", "back")  # and NULL, older form A sheets (K15); daily and pellet sheets are never checked
+
+# The columns a result is compared on, to tell whether a recheck found something new.
+RESULT_COLUMNS = ("status", "reason", "target_kg", "source", "plan_file_id", "plan_line_ids", "plan_product_codes",
+                  "diff_kg", "diff_pct", "shadow_target", "shadow_source", "shadow_status", "shadow_reason")
+
+
+@dataclass
+class Counts:
+    written: int = 0
+    unchanged: int = 0
+    skipped: int = 0
+    failed: int = 0
+
+    def add(self, other):
+        self.written += other.written
+        self.unchanged += other.unchanged
+        self.skipped += other.skipped
+        self.failed += other.failed
+        return self
+
+
+def load_aliases():
+    """The customer alias map of the known-names file. Without one the plan lookup matches written names only."""
+    try:
+        return _aliases(_read_known_names())
+    except Exception as error:
+        log.warning("customer aliases not loaded: %s", type(error).__name__)
+        return {}
+
+
+def check_sheet(conn, sheet_id, now, aliases=None, not_before=None):
+    """Check every row of one sheet (K14 a, b). `not_before` leaves out rows whose photo time is older (the sweep's
+    45 days). Returns Counts; a failure is logged and counted, never raised."""
+    counts = Counts()
+    if conn.in_transaction:
+        log.error("weight check refused: the connection is inside a transaction (sheet %s)", sheet_id)
+        counts.failed += 1
+        return counts
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError as error:  # K11: a lock timeout rolls back the check only
+        log.warning("weight check of sheet %s not run: %s", sheet_id, error)
+        counts.failed += 1
+        return counts
+    try:
+        counts = _check_rows(conn, sheet_id, now, load_aliases() if aliases is None else aliases, not_before)
+        conn.commit()
+    except Exception as error:
+        conn.rollback()
+        log.warning("weight check of sheet %s rolled back: %s", sheet_id, type(error).__name__)
+        counts = Counts(failed=1)
+    except BaseException:
+        conn.rollback()
+        raise
+    return counts
+
+
+def sweep(conn, now, aliases=None):
+    """K14 d: every non-invalid row of a checkable sheet with a photo time in the last 45 days. Writes a check only
+    when the fingerprint or the result changed."""
+    since = now - WINDOW
+    sheet_ids = [row[0] for row in conn.execute(f"""
+        SELECT DISTINCT r.sheet_id FROM rows r JOIN sheets s ON s.id = r.sheet_id
+        WHERE r.invalid = 0 AND {_CHECKED_SHEET}
+            AND EXISTS (SELECT 1 FROM photos p WHERE p.sheet_id = s.id AND p.uploaded_at >= ?)
+        ORDER BY r.sheet_id
+    """, (since.astimezone(timezone.utc).isoformat(),))]
+    aliases = load_aliases() if aliases is None else aliases
+    counts = Counts()
+    for sheet_id in sheet_ids:
+        counts.add(check_sheet(conn, sheet_id, now, aliases, not_before=since))
+    return counts
+
+
+def current_checks(conn, sheet_id):
+    """The newest check of each row of a sheet, by row id (K16)."""
+    return {row["row_id"]: row for row in conn.execute("""
+        SELECT c.* FROM weight_checks c
+        WHERE c.sheet_id = ? AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)
+    """, (sheet_id,))}
+
+
+_CHECKED_SHEET = f"(s.layout IS NULL OR s.layout IN ({', '.join(repr(l) for l in CHECKED_LAYOUTS)}))"
+
+
+def _check_rows(conn, sheet_id, now, aliases, not_before):
+    counts = Counts()
+    sheet = conn.execute(f"SELECT * FROM sheets s WHERE s.id = ? AND {_CHECKED_SHEET}", (sheet_id,)).fetchone()
+    if sheet is None:
+        return counts
+    raw = get_sheet_data(conn, sheet_id)
+    shown = _prepare_rows(raw)
+    formulas = conn.execute("SELECT * FROM weight_formulas").fetchall()
+    for index, row in enumerate(raw):
+        conn.execute("SAVEPOINT row_check")
+        try:
+            outcome = _check_row(conn, sheet, raw[index], shown, index, now, aliases, formulas, not_before)
+            conn.execute("RELEASE row_check")
+            setattr(counts, outcome, getattr(counts, outcome) + 1)
+        except Exception as error:
+            conn.execute("ROLLBACK TO row_check")
+            conn.execute("RELEASE row_check")
+            log.warning("weight check of row %s failed: %s", row["id"], type(error).__name__)
+            counts.failed += 1
+    return counts
+
+
+def _check_row(conn, sheet, raw_row, shown, index, now, aliases, formulas, not_before):
+    cells = shown[index]["cells"]
+    display = {field: {"value": (cells.get(field) or {}).get("value"), "flag": (cells.get(field) or {}).get("flag")}
+               for field in (*weight_check.INPUT_FIELDS, "film_type", "machine")}
+    photo_id, photo_time, problem = _photo(conn, raw_row)
+    if not_before is not None and photo_time is not None and photo_time < not_before:
+        return "skipped"
+    prev_length = shown[index - 1]["cells"].get("length_mm", {}).get("value") if index else None
+    common = dict(cells=display, film_type=display["film_type"]["value"],
+                  machine=display["machine"]["value"] or sheet["machine"], prev_length=prev_length,
+                  photo={"id": photo_id, "time": photo_time and photo_time.isoformat(), "problem": problem},
+                  customer_canon=None, plan=None, formula=None)
+    record = weight_check.build_record(**common)
+    if weight_check.input_problem(record) is None:
+        customer, thickness, width = weight_check.plan_key(display)
+        lines = plan_targets.candidate_lines(conn, customer, thickness, width, photo_time, aliases)
+        common["customer_canon"] = _canon(aliases, customer)
+        common["plan"] = {"file_id": lines[0]["file_id"] if lines else None, "lines": [
+            {"id": l["id"], "version": l["version"], "sheet": l["sheet"], "row": l["row"], "kl": l["target"],
+             "metres": l["metres"], "code": l["code"]} for l in lines]}
+        common["formula"] = weight_check.pick_formula(formulas, common["film_type"], common["customer_canon"],
+                                                      common["machine"], now)
+        record = weight_check.build_record(**common)
+    return _store(conn, sheet["id"], raw_row["id"], record, weight_check.compute(record), now)
+
+
+def _photo(conn, raw_row):
+    """K15: (photo id, photo time, problem). The time is the Zalo send time of the photo that filed the row's net
+    weight, else the photos.uploaded_at; never the sheet's latest photo."""
+    cells = raw_row["cells"]
+    net = cells.get("net_kg") or {}
+    found = {net["source_photo_id"]} if net.get("source_photo_id") is not None else {
+        c["source_photo_id"] for c in cells.values() if c["source"] == "ai" and c["source_photo_id"] is not None}
+    if len(found) != 1:
+        return None, None, weight_check.NO_PHOTO_TIME
+    photo_id = found.pop()
+    row = conn.execute("""
+        SELECT p.uploaded_at, (SELECT COALESCE(z.sent_at, z.received_at) FROM zalo_inbox z
+                               WHERE z.photo_id = p.id ORDER BY z.id LIMIT 1) AS sent
+        FROM photos p WHERE p.id = ?
+    """, (photo_id,)).fetchone()
+    try:
+        when = datetime.fromisoformat((row["sent"] or row["uploaded_at"]) if row else "")
+    except ValueError:
+        return photo_id, None, weight_check.NO_PHOTO_TIME
+    return photo_id, (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).astimezone(timezone.utc), None
+
+
+def _store(conn, sheet_id, row_id, record, result, now):
+    """Write the check unless the row's newest check has the same fingerprint and result (K2, K13)."""
+    values = {
+        "status": result.status, "reason": result.reason, "target_kg": _num(result.target), "source": result.source,
+        "plan_file_id": result.plan_file_id, "plan_line_ids": json.dumps(list(result.line_ids)) if result.line_ids else None,
+        "plan_product_codes": ", ".join(result.codes) or None, "diff_kg": _num(result.diff_kg),
+        "diff_pct": _num(result.diff_pct), "shadow_target": _num(result.shadow_target),
+        "shadow_source": result.shadow_source, "shadow_status": result.shadow_status,
+        "shadow_reason": result.shadow_reason,
+    }
+    fingerprint = weight_check.fingerprint(record)
+    current = conn.execute("SELECT * FROM weight_checks WHERE row_id = ? ORDER BY id DESC LIMIT 1", (row_id,)).fetchone()
+    if (current is not None and current["fingerprint"] == fingerprint
+            and (current["shadow_status"] != "error" or all(current[c] == values[c] for c in RESULT_COLUMNS))):
+        return "unchanged"
+    cells, tolerance = record["cells"], record["tolerance"]
+    number = lambda field: _num(weight_check.parse_positive(cells[field][0]))
+    conn.execute("""
+        INSERT INTO weight_checks (row_id, sheet_id, checked_at, check_version, fingerprint, inputs, photo_id, photo_time,
+            customer, product_word, machine, thickness, width, length, net_kg, status, reason, target_kg, source,
+            plan_file_id, plan_line_ids, plan_product_codes, tolerance_pct, tolerance_floor_kg, tolerance_source,
+            diff_kg, diff_pct, shadow_target, shadow_source, shadow_status, shadow_reason)
+        VALUES (:row_id, :sheet_id, :checked_at, :check_version, :fingerprint, :inputs, :photo_id, :photo_time,
+            :customer, :product_word, :machine, :thickness, :width, :length, :net_kg, :status, :reason, :target_kg,
+            :source, :plan_file_id, :plan_line_ids, :plan_product_codes, :tolerance_pct, :tolerance_floor_kg,
+            :tolerance_source, :diff_kg, :diff_pct, :shadow_target, :shadow_source, :shadow_status, :shadow_reason)
+    """, {**values, "row_id": row_id, "sheet_id": sheet_id, "checked_at": now.astimezone(timezone.utc).isoformat(),
+          "check_version": record["v"], "fingerprint": fingerprint,
+          "inputs": json.dumps(record, sort_keys=True, ensure_ascii=False),
+          "photo_id": record["photo"]["id"], "photo_time": record["photo"]["time"], "customer": cells["customer"][0],
+          "product_word": record["film_type"] or None, "machine": record["machine"] or None,
+          "thickness": number("thickness_mic"), "width": number("width_mm"), "length": number("length_mm"),
+          "net_kg": number("net_kg"), "tolerance_pct": float(tolerance["pct"]),
+          "tolerance_floor_kg": float(tolerance["floor_kg"]), "tolerance_source": tolerance["source"]})
+    return "written"
+
+
+def _num(value):
+    return None if value is None else float(value)

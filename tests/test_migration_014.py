@@ -66,6 +66,11 @@ class Migration014(unittest.TestCase):
         conn = get_connection(self.root / "full.db", auto_migrate=False)
         self.addCleanup(conn.close)
         migrate(conn, old)
+        through_014 = self.root / "upto014"  # later migrations are not this test's business
+        through_014.mkdir()
+        for sql in get_migrations_dir().glob("*.sql"):
+            if sql.name < "015":
+                shutil.copy(sql, through_014)
         for statement in ROWS:
             conn.execute(statement % {"now": NOW})
         conn.commit()
@@ -74,7 +79,7 @@ class Migration014(unittest.TestCase):
         self.assertEqual(empty, [], "every table at 013 must hold a row before 014 applies")
         snapshot = {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2")] for t in before}
 
-        self.assertEqual(migrate(conn), ["014_plan_import.sql"])
+        self.assertEqual(migrate(conn, through_014), ["014_plan_import.sql"])
 
         self.assertEqual(self.tables(conn) - {"sqlite_sequence", "schema_migrations"}, before | NEW_TABLES)
         after = {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2")] for t in before}
