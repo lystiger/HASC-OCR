@@ -292,7 +292,7 @@ class WalkEnv:
         )
         create_read_job(self.conn, photo_id=self.photo1_id)
 
-        # 3) Sheet 2: T6, Ca 2, Trang 1, 50 days old (outside 45-day sweep window -> all rows `chưa kiểm` initially)
+        # 3) Sheet 2: T6, Ca 2, Trang 1, 50 days old (outside 45-day sweep window -> all rows `—` initially)
         sent2 = self.now - timedelta(days=50)
         prod_date2 = sent2.astimezone(VN).date().isoformat()
         self.sheet2_id = create_sheet(
@@ -331,7 +331,7 @@ class WalkEnv:
                                        (self.sheet2_id,)).fetchone()[0]
         assert old_checks == 0, f"expected 0 checks on 50-day-old sheet, got {old_checks}"
 
-        # 5) Add row 19 (no_photo_time -> checked once) and row 20 (unchecked -> `chưa kiểm` in Step 3)
+        # 5) Add row 19 (no_photo_time -> checked once) and row 20 (unchecked -> `—` in Step 3)
         insert_manual_row(self.conn, self.sheet1_id, 18, "19", None,
                           CUST_OK, "PE trắng sữa", "60", "1250", "1000", "69.3", "71.6")
         self.conn.commit()
@@ -497,7 +497,9 @@ async function readWeightRows(page) {
     trs.map((tr, i) => {
       const wc = tr.querySelector("td.wc");
       const label = wc?.querySelector(".status-text")?.textContent?.replace(/\s+/g, " ").trim() || "";
-      const pop = wc?.querySelector(".wc__pop")?.textContent?.replace(/\s+/g, " ").trim() || "";
+      const popLines = wc
+        ? Array.from(wc.querySelectorAll(".wc__pop p")).map((p) => p.textContent.replace(/\s+/g, " ").trim())
+        : [];
       const rollCode = tr.querySelector('input[data-field="roll_code"]')?.value || "";
       const customer = tr.querySelector('input[data-field="customer"]')?.value || "";
       const netKg = tr.querySelector('input[data-field="net_kg"]')?.value || "";
@@ -507,8 +509,10 @@ async function readWeightRows(page) {
         customer,
         net_kg: netKg,
         key: wc?.getAttribute("data-weight") || "",
+        has_button: Boolean(wc?.querySelector("[data-wc]")),
         label,
-        pop,
+        pop_lines: popLines,
+        pop: popLines.join(" / "),
       };
     })
   );
@@ -520,12 +524,15 @@ async function openWeightPopover(page, rowIndexZeroBased) {
   if (isMobile) await btn.tap();
   else await btn.click();
   await page.waitForSelector(".wc__pop:not([hidden])");
-  const popText = await page.$eval(".wc__pop:not([hidden])", (el) => el.textContent.replace(/\s+/g, " ").trim());
+  const popLines = await page.$$eval(".wc__pop:not([hidden]) p", (els) =>
+    els.map((el) => el.textContent.replace(/\s+/g, " ").trim())
+  );
+  const popText = popLines.join(" / ");
   const rect = await page.$eval(".wc__pop:not([hidden])", (el) => {
     const r = el.getBoundingClientRect();
     return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height };
   });
-  return { popText, rect };
+  return { popLines, popText, rect };
 }
 
 async function readToasts(page) {
@@ -579,12 +586,20 @@ async function readToasts(page) {
   const detailHeading = await page.$eval("h1", (el) => el.textContent.trim());
   const wcColumnHeader = await page.$eval("th.wc-head", (el) => el.textContent.trim());
   const step3Rows = await readWeightRows(page);
-  const tableOverflow = await page.$eval(".review-table-wrap", (el) => ({
-    clientWidth: el.clientWidth,
-    scrollWidth: el.scrollWidth,
-  }));
+  const tableOverflow = await page.$eval(".review-table-wrap", (el) => {
+    const wc = el.querySelector("th.wc-head")?.getBoundingClientRect();
+    const cust = el.querySelector('tbody input[data-field="customer"]')?.getBoundingClientRect();
+    const wrap = el.getBoundingClientRect();
+    return {
+      clientWidth: el.clientWidth,
+      scrollWidth: el.scrollWidth,
+      wcWidth: wc ? Math.round(wc.width) : 0,
+      customerVisiblePx: cust ? Math.max(0, Math.round(Math.min(cust.right, wrap.right) - Math.max(cust.left, wrap.left))) : 0,
+    };
+  });
+  if (wcColumnHeader !== "Cân") throw new Error(`expected column header 'Cân', got ${wcColumnHeader}`);
   const s02 = await shot(page, "02-step3-sheet-detail", true);
-  // Also scroll the last row into view so rows 15-20 (incomplete reasons + chưa kiểm) are visible at both 1440px and 375px
+  // Also scroll the last row into view so rows 15-20 (incomplete reasons + —) are visible at both 1440px and 375px
   await page.locator("tbody tr[data-row-key]").last().scrollIntoViewIfNeeded();
   const s02b = await shot(page, "02b-step3-sheet-detail-bottom", false);
   await page.locator("tbody tr[data-row-key]").first().scrollIntoViewIfNeeded();
@@ -605,6 +620,7 @@ async function readToasts(page) {
   const s03 = await shot(page, "03-step4-popover-over-limit", false);
   report.steps.step4 = {
     row_clicked: step3Rows[2],
+    popover_lines: pop4.popLines,
     popover_text: pop4.popText,
     popover_rect: pop4.rect,
     in_viewport: pop4.rect.left >= 0 && pop4.rect.right <= width && pop4.rect.top >= 0 && pop4.rect.bottom <= height,
@@ -627,29 +643,59 @@ async function readToasts(page) {
   const step5Toasts = await readToasts(page);
   const step5Rows = await readWeightRows(page);
   const queueAfterStep5 = await ctrlGet("/queue");
-  // Open row 3 popover right after save (before drain) to capture the exact stale text too
-  const pop5BeforeDrain = await openWeightPopover(page, 2);
+  if (!step5Rows.every((r) => r.key === "pending" && r.label === "Đang kiểm…" && !r.has_button)) {
+    throw new Error(`expected all rows pending after Lưu, got ${JSON.stringify(step5Rows.map((r) => [r.key, r.label]))}`);
+  }
   const s04 = await shot(page, "04-step5-after-save-before-drain", false);
   report.steps.step5_before_drain = {
     url: page.url(),
     toasts: step5Toasts,
     queue: queueAfterStep5.queued,
     row3_after_save_before_drain: step5Rows[2],
-    row3_popover_before_drain: pop5BeforeDrain.popText,
     row20_before_drain: step5Rows[19],
+    all_pending: true,
     screenshot: s04,
   };
 
-  // --- STEP 6: Worker drains queue (with aliases) + reload Sheet 1 ---
+  // --- STEP 6: Worker drains queue (with aliases) -> cells turn OK by themselves WITHOUT reload ---
+  // Mark the window and leave an unsaved edit + focus in row 1 to prove polling never reloads or clobbers edits/focus.
+  await page.evaluate(() => { window.__walkNoReload = true; });
+  const row1Net = page.locator("tbody tr[data-row-key]").nth(0).locator('input[data-field="net_kg"]');
+  const origRow1Net = await row1Net.inputValue();
+  await row1Net.focus();
+  await row1Net.fill("49,65");
+  const scrollBefore = await page.$eval(".review-table-wrap", (el) => ({ top: el.scrollTop, left: el.scrollLeft }));
+
   const drain6 = await ctrlPost("/worker/drain");
-  await page.goto(`${base}/office/sheets/${sheet1}`);
-  await page.waitForSelector("td.wc");
+  await page.waitForFunction(
+    () => document.querySelectorAll("tbody tr[data-row-key]")[2]?.querySelector("td.wc")?.getAttribute("data-weight") === "ok",
+    { timeout: 12000 }
+  );
+  const preserved = await page.evaluate(() => {
+    const wrap = document.querySelector(".review-table-wrap");
+    const firstNet = document.querySelectorAll("tbody tr[data-row-key]")[0]?.querySelector('input[data-field="net_kg"]');
+    return {
+      no_reload: window.__walkNoReload === true,
+      unsaved_value: firstNet?.value || "",
+      focus_kept: document.activeElement === firstNet,
+      scroll_top: wrap?.scrollTop || 0,
+      scroll_left: wrap?.scrollLeft || 0,
+    };
+  });
+  if (!preserved.no_reload || preserved.unsaved_value !== "49,65" || !preserved.focus_kept) {
+    throw new Error(`auto-refresh disrupted page state: ${JSON.stringify(preserved)}`);
+  }
+  // Restore row 1's untouched input value and scroll back to left so row 3's Cân cell + popover show cleanly in screenshot.
+  await row1Net.fill(origRow1Net);
+  await page.$eval(".review-table-wrap", (el) => { el.scrollLeft = 0; el.scrollTop = 0; });
   const step6Rows = await readWeightRows(page);
   const pop6 = await openWeightPopover(page, 2);
-  const s05 = await shot(page, "05-step6-after-drain-reload", false);
+  const s05 = await shot(page, "05-step6-after-drain-auto", false);
   report.steps.step6_after_drain = {
     worker_drain: drain6,
+    preserved: { ...preserved, scroll_before: scrollBefore },
     row3_after_drain: step6Rows[2],
+    row3_popover_lines_after_drain: pop6.popLines,
     row3_popover_after_drain: pop6.popText,
     row20_after_drain: step6Rows[19],
     rows: step6Rows,
@@ -687,17 +733,25 @@ async function readToasts(page) {
   const step7Toasts = await readToasts(page);
   const step7AfterUploadRows = await readWeightRows(page);
   const queueAfterStep7 = await ctrlGet("/queue");
+  if (!step7AfterUploadRows.every((r) => r.key === "pending" && r.label === "Đang kiểm…" && !r.has_button)) {
+    throw new Error(`expected all rows pending after Excel upload, got ${JSON.stringify(step7AfterUploadRows.map((r) => [r.key, r.label]))}`);
+  }
   const s07 = await shot(page, "07-step7-old-sheet-after-upload-before-drain", false);
 
-  // Worker drains queue (no 45-day limit on drain) + reload Sheet 2
+  // Worker drains queue (no 45-day limit on drain) -> Sheet 2 cells auto-refresh WITHOUT reload
+  await page.evaluate(() => { window.__walkNoReload7 = true; });
   const drain7 = await ctrlPost("/worker/drain");
-  await page.goto(`${base}/office/sheets/${sheet2}`);
-  await page.waitForSelector("td.wc");
+  await page.waitForFunction(
+    () => document.querySelectorAll("tbody tr[data-row-key]")[0]?.querySelector("td.wc")?.getAttribute("data-weight") === "ok",
+    { timeout: 12000 }
+  );
+  const noReload7 = await page.evaluate(() => window.__walkNoReload7 === true);
+  if (!noReload7) throw new Error("Sheet 2 reloaded unexpectedly during auto-refresh");
   const step7AfterDrainRows = await readWeightRows(page);
-  // Read row 1 popover text for verification, then close it so all 4 rows (3 OK + 1 over_limit) show cleanly
+  // Read row 1 popover text for verification, then close it so all 4 rows (3 OK + 1 Lệch cân) show cleanly
   const pop7 = await openWeightPopover(page, 0);
   await page.keyboard.press("Escape");
-  const s08 = await shot(page, "08-step7-old-sheet-after-drain-reload", false);
+  const s08 = await shot(page, "08-step7-old-sheet-after-drain-auto", false);
   report.steps.step7 = {
     heading: step7Heading,
     excel_form_heading: excelFormHeading,
@@ -708,7 +762,9 @@ async function readToasts(page) {
     after_upload_before_drain_rows: step7AfterUploadRows,
     screenshot_after_upload_before_drain: s07,
     worker_drain: drain7,
+    no_reload: noReload7,
     after_drain_rows: step7AfterDrainRows,
+    row1_popover_lines_after_drain: pop7.popLines,
     row1_popover_after_drain: pop7.popText,
     screenshot_after_drain: s08,
   };
