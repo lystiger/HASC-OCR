@@ -263,6 +263,43 @@
   }
   var save = document.querySelector("[data-review-save]");
   if (save) save.addEventListener("click", function () { send(false); });
+  // --- Weight check: the numbers behind a status, on hover (mouse) and tap (spec K16) -------------
+  var weightOpen = null;
+  function closeWeight() {
+    if (!weightOpen) return;
+    weightOpen.panel.hidden = true;
+    weightOpen.button.setAttribute("aria-expanded", "false");
+    weightOpen = null;
+  }
+  function openWeight(button, pinned) {
+    closeWeight();
+    var panel = button.nextElementSibling;
+    if (!panel) return;
+    panel.hidden = false;
+    var rect = button.getBoundingClientRect();
+    var top = rect.bottom + 4;
+    var left = Math.min(rect.left, window.innerWidth - panel.offsetWidth - 8);
+    if (top + panel.offsetHeight > window.innerHeight - 8) top = Math.max(8, rect.top - panel.offsetHeight - 4);
+    panel.style.top = top + "px";
+    panel.style.left = Math.max(8, left) + "px";
+    button.setAttribute("aria-expanded", "true");
+    weightOpen = { button: button, panel: panel, pinned: pinned };
+  }
+  root.querySelectorAll("[data-wc]").forEach(function (button) {
+    button.addEventListener("click", function (event) {
+      event.stopPropagation();
+      if (weightOpen && weightOpen.button === button && weightOpen.pinned) closeWeight(); else openWeight(button, true);
+    });
+    button.addEventListener("pointerenter", function (event) { if (event.pointerType === "mouse") openWeight(button, false); });
+    button.addEventListener("pointerleave", function (event) {
+      if (event.pointerType === "mouse" && weightOpen && weightOpen.button === button && !weightOpen.pinned) closeWeight();
+    });
+  });
+  document.addEventListener("click", closeWeight);
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape") closeWeight(); });
+  var tableWrap = root.querySelector(".review-table-wrap");
+  if (tableWrap) tableWrap.addEventListener("scroll", closeWeight);
+
   var confirmForm = document.querySelector("[data-review-confirm-form]");
   if (confirmForm) confirmForm.addEventListener("submit", function (event) {
     // Edited or not, Xác nhận goes through the same save-and-confirm; the plain form is the no-script fallback.

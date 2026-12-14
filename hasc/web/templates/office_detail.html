@@ -138,6 +138,7 @@
             <thead>
               <tr>
                 <th rowspan="2" class="is-pinned is-pinned--number" scope="col">#</th>
+                <th rowspan="2" class="wc-head" scope="col">Kiểm tra trọng lượng</th>
                 {% for h in table.top %}
                 <th {% if h.rowspan > 1 %}rowspan="2" scope="col"{% else %}colspan="{{ h.colspan }}" scope="colgroup"{% endif %}{% if h.pinned %} class="is-pinned is-pinned--code"{% endif %}>{{ h.text }}</th>
                 {% endfor %}
@@ -152,6 +153,16 @@
               {% for row in table.rows %}
               <tr data-row-key="{{ row.row_key }}">
                 <th scope="row" class="is-pinned is-pinned--number num">{{ row.number }}</th>
+                {% set w = row.weight %}
+                <td class="wc" data-weight="{{ w.key }}">
+                  {% if w.checked_at %}
+                  <button type="button" class="wc__btn" data-wc aria-expanded="false">{{ text(w.tone, w.label, w.icon) }}</button>
+                  <div class="wc__pop" role="tooltip" hidden>
+                    {% for line in w.lines %}<p>{{ line }}</p>{% endfor %}
+                    <p class="muted">Kiểm lúc <span class="num">{{ w.checked_at|vntime }}</span></p>
+                  </div>
+                  {% else %}{{ text(w.tone, w.label, w.icon) }}{% endif %}
+                </td>
                 {% for cell in row.cells %}
                 <td class="{% if cell.pinned %}is-pinned is-pinned--code{% endif %}{% if cell.flag %} flag--{{ cell.flag }}{% endif %}">
                   <input class="cell{% if cell.numeric %} num{% endif %}{% if cell.inherited %} is-inherited{% endif %}"

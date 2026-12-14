@@ -81,6 +81,8 @@ class WeightDb(unittest.TestCase):
     def row(self, sheet_id, position, photo_id, spec):
         spec = {**ROW, **spec}
         photo_for = spec.pop("photo_for", {})  # field -> photo id, for cells that came from another photo
+        if spec.pop("no_photo", False):  # cells with no photo behind them, as a person typed them
+            photo_id = None
         row_id = self.conn.execute("INSERT INTO rows (sheet_id, row_key, position) VALUES (?, ?, ?)",
                                    (sheet_id, spec["roll_code"] or str(position + 1), position)).lastrowid
         for field, value in spec.items():
