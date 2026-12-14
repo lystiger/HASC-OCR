@@ -18,9 +18,7 @@ CREATE TABLE weight_formulas (
     priority INTEGER NOT NULL DEFAULT 100,    -- lower wins among equally specific rows
     effective_from TEXT,                      -- UTC; NULL: always
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
-    version INTEGER NOT NULL DEFAULT 1,
-    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    updated_at TEXT
+    version INTEGER NOT NULL DEFAULT 1  -- who changed a row and when, with its old values, comes with the editing UI (slice 3)
 );
 
 -- K7 seed rows. Q1: 0.92 without the minus one for standard film. T2,3 needs Hông, which form A does not carry, so
