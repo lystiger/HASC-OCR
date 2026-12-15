@@ -24,8 +24,9 @@
 .hat tbody td { height: 4.9mm; }
 .hat tr.tall td { height: 7.2mm; }
 .hat tr.low td { height: 5mm; }
-.hat .sumcell { vertical-align: top; text-align: center; font-weight: 700; font-size: 6.8pt; padding-top: 1.4mm; }
-.hat .sumcell .rule2 { display: block; margin: 7mm 2mm 0; border-bottom: .2mm solid var(--ink); }
+.hat .boxlab { font-weight: 700; font-size: 7.8pt; white-space: nowrap; vertical-align: bottom; padding: 0 .6mm .5mm; }
+.hat .fillrow { vertical-align: bottom; }
+.hat .fillline { display: block; margin: 0 1.6mm 1.8mm 3.4mm; border-bottom: .2mm solid var(--ink); }
 .hat .sumrow td { white-space: pre-wrap; text-align: left; font-weight: 700; font-size: 8pt; height: 6.6mm; padding-left: 1.5mm; }
 {% endblock %}
 {% macro hat_table(subtitle, logo) %}
@@ -44,11 +45,13 @@
   <tbody>
     {% for r in range(15) %}<tr><td></td>{% for i in range(9) %}<td></td>{% endfor %}<td></td></tr>{% endfor %}
     <tr class="low"><td class="lab n">Hạt Tái Trong</td>{% for i in range(9) %}<td></td>{% endfor %}<td></td></tr>
-    <tr class="low"><td class="lab n">Phế Băm Trong</td>{% for i in range(9) %}<td></td>{% endfor %}<td rowspan="5" class="sumcell">TỔNG LƯỢNG HẠT DÙNG<span class="rule2"></span></td></tr>
-    <tr class="tall"><td class="lab">TRỘN ĐẦU :</td>{% for i in range(9) %}<td></td>{% endfor %}</tr>
-    <tr class="tall"><td class="lab">MÃ CT :</td>{% for i in range(9) %}<td></td>{% endfor %}</tr>
-    <tr class="tall"><td class="lab">MÁY TRỘN SỐ</td>{% for i in range(9) %}<td></td>{% endfor %}</tr>
-    <tr class="tall"><td class="lab">KHÁCH HÀNG</td>{% for i in range(9) %}<td></td>{% endfor %}</tr>
+    {# The paper's box starts at the left edge of column 9: column 9 and Tổng Lượng Dùng are one cell per row from Phế Băm Trong
+       down, so its lines are the rows on the left. Label row, a writing row for the value, a row with the short fill line, two empty rows. #}
+    <tr class="low"><td class="lab n">Phế Băm Trong</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2" class="boxlab">TỔNG LƯỢNG HẠT DÙNG</td></tr>
+    <tr class="tall"><td class="lab">TRỘN ĐẦU :</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2"></td></tr>
+    <tr class="tall"><td class="lab">MÃ CT :</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2" class="fillrow"><span class="fillline"></span></td></tr>
+    <tr class="tall"><td class="lab">MÁY TRỘN SỐ</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2"></td></tr>
+    <tr class="tall"><td class="lab">KHÁCH HÀNG</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2"></td></tr>
     <tr class="sumrow"><td colspan="11">TỔNG KHỐI LƯỢNG  PHẾ HASC BĂM TẠO THÀNH HẠT</td></tr>
   </tbody>
 </table>

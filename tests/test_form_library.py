@@ -167,7 +167,23 @@ class PrintPages(LibraryCase):
                       "TỔNG SẢN LƯỢNG NGÀY:", "TỔNG KHỐI CUỘN MÀNG:", "TỔNG SỐ CUỘN:", "TỔNG SẢN LƯỢNG TÚI :", "Xác nhận QLSX"):
             self.assertIn(words, html)
         self.assertEqual(html.count("Ca sản xuất:"), 2)
-        self.assertEqual(re.findall(r'<td class="mc">([^<]+)<', html), ["T1", "T6", "T2", "T3", "M1", "M2", "M3"] * 2)
+        self.assertEqual(re.findall(r'<td class="mc" rowspan="\d+">([^<]+)<', html), ["T1", "T6", "T2", "T3", "M1", "M2", "M3"] * 2)
+
+    def test_a2_daily_report_machine_blocks_hold_the_papers_writing_lines_in_both_shifts(self):
+        html = self.clients["employee"].get("/office/forms/bao-cao-san-xuat-ngay").text
+        blocks = re.findall(r'<table class="blk".*?</table>', html, re.S)
+        self.assertEqual(len(blocks), 2)
+        for block in blocks:
+            spans = [int(n) for n in re.findall(r'<td class="mc" rowspan="(\d+)"', block)]
+            self.assertEqual(spans, [6, 3, 3, 2, 3, 2, 1])  # sub-rows per machine: T1 has 5 dotted lines, T6/T2/T3/M1/M2 fewer, M3 none
+            rows = re.findall(r"<tr>(.*?)</tr>", block.split("<tbody>")[1], re.S)
+            self.assertEqual(len(rows), sum(spans))
+            for row in rows:  # four writing cells per row, a dotted line under all but the last row of a machine
+                self.assertEqual(len(re.findall(r'<td class="ln[ "]', row)), 4)
+            self.assertEqual(sum(1 for row in rows if 'class="ln end"' in row or 'class="ln nx end"' in row), 7)
+            self.assertEqual(len(re.findall(r'<td rowspan="\d+"></td>', block)), 4 * 7)  # right-hand columns: one merged cell per machine
+        self.assertIn("border-bottom: .2mm dotted var(--ink)", html)
+        self.assertNotIn("repeating-linear-gradient", html)  # the old blurred grey band
 
     def test_a2_grain_input_page_has_two_tables_of_fifteen_rows_with_the_papers_labels(self):
         html = self.clients["employee"].get("/office/forms/thong-tin-hat-dau-vao").text
@@ -178,6 +194,27 @@ class PrintPages(LibraryCase):
         self.assertIn("số lượng pha hạt", html)
         self.assertIn("số lần, số lượng pha hạt", html)
         self.assertIn("TỔNG KHỐI LƯỢNG  PHẾ HASC BĂM TẠO THÀNH HẠT", html)
+
+    def test_a2_grain_input_total_box_spans_column_nine_and_the_total_column_on_the_rows_at_its_left(self):
+        html = self.clients["employee"].get("/office/forms/thong-tin-hat-dau-vao").text
+        tables = re.findall(r'<table class="hat">.*?</table>', html, re.S)
+        self.assertEqual(len(tables), 2)  # the corner is the same in both blocks
+        for table in tables:
+            body = table.split("<tbody>")[1]
+            rows = re.findall(r"<tr[^>]*>(.*?)</tr>", body, re.S)
+            self.assertEqual(len(rows), 15 + 2 + 4 + 1)
+            box_rows = rows[16:21]  # Phế Băm Trong, then Trộn đầu, Mã CT, Máy trộn số, Khách hàng
+            for row in box_rows:
+                self.assertEqual(len(re.findall(r"<td[ >]", row)), 1 + 8 + 1)  # label, columns 1-8, one cell over column 9 and the total
+                self.assertRegex(row, r'<td colspan="2"[^>]*>(?:<span class="fillline"></span>)?(?:TỔNG LƯỢNG HẠT DÙNG)?</td>$')
+            labels = [re.search(r"<td[^>]*>([^<]*)</td>", row).group(1) for row in box_rows]
+            self.assertEqual(labels, ["Phế Băm Trong", "TRỘN ĐẦU :", "MÃ CT :", "MÁY TRỘN SỐ", "KHÁCH HÀNG"])
+            self.assertEqual(table.count("TỔNG LƯỢNG HẠT DÙNG"), 1)  # one line, in the first box row
+            self.assertIn('class="boxlab">TỔNG LƯỢNG HẠT DÙNG</td>', box_rows[0])
+            self.assertEqual(table.count('class="fillline"'), 1)  # the short fill line, in the row under the writing row
+            self.assertIn('class="fillline"', box_rows[2])
+            self.assertNotIn('rowspan="5"', table)
+        self.assertRegex(html, r"\.hat \.boxlab \{[^}]*font-weight: 700;[^}]*white-space: nowrap")
 
     def test_a2_old_blower_form_keeps_the_code_dates_and_both_sides(self):
         html = self.clients["employee"].get("/office/forms/bao-cao-may-thoi-cu").text

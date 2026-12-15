@@ -5,7 +5,7 @@
 {% block intro %}Một tờ A4 dọc, hai ca. Trong hộp thoại in chọn khổ A4, tỉ lệ 100% (Mặc định), in một mặt.{% endblock %}
 {% block page_size %}A4 portrait{% endblock %}
 {% block style %}
-.sheet { --w: 210mm; --h: 297mm; --pad: 9mm 10mm 8mm; --u: 5.5mm; font-size: 8.5pt; }
+.sheet { --w: 210mm; --h: 297mm; --pad: 9mm 10mm 8mm; --u: 4.9mm; font-size: 8.5pt; }
 .top { display: flex; justify-content: space-between; align-items: flex-end; gap: 4mm; }
 .top .small { font-size: 8pt; }
 .top .made { font-size: 8pt; font-weight: 500; }
@@ -20,10 +20,10 @@
 .blk .cap .tc { padding-left: 38%; }
 .blk th.m { font-weight: 500; font-size: 7pt; }
 .blk td.mc { font-size: 7.5pt; font-weight: 500; }
-.blk tbody tr { height: calc(var(--n) * var(--u)); }
-.blk td.ruled {
-  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--u) - .2mm), #666 calc(var(--u) - .2mm), #666 var(--u));
-}
+.blk tbody tr { height: var(--u); }
+.blk td.ln { border-bottom: .2mm dotted var(--ink); }
+.blk td.ln.nx { border-top: .2mm dotted var(--ink); }
+.blk td.ln.end { border-bottom: .25mm solid var(--ink); }
 .sum { margin-top: 1mm; display: grid; gap: 1.6mm; font-size: 8.5pt; font-weight: 700; }
 .sum .row { display: flex; align-items: baseline; gap: 1mm; }
 .sum .dots { display: inline-block; width: 52mm; border-bottom: .2mm dotted var(--ink); }
@@ -43,9 +43,17 @@
     </tr>
   </thead>
   <tbody>
-    {% for machine, n in [("T1", 5), ("T6", 3), ("T2", 3), ("T3", 3), ("M1", 1.3), ("M2", 1.3), ("M3", 1.3)] %}
-    {% set ruled = ' class="ruled"' if n > 2 else '' %}
-    <tr style="--n: {{ n }}"><td class="mc">{{ machine }}</td><td{{ ruled|safe }}></td><td{{ ruled|safe }}></td><td{{ ruled|safe }}></td><td{{ ruled|safe }}></td><td></td><td></td><td></td><td></td></tr>
+    {# One table row per writing line: the paper holds lines+1 rows per machine (T1 6, T6 3, T2 3, T3 2, M1 3, M2 2, M3 1),
+       dotted between them and solid under the last. The right-hand columns are one merged cell per machine. #}
+    {% for machine, n in [("T1", 6), ("T6", 3), ("T2", 3), ("T3", 2), ("M1", 3), ("M2", 2), ("M3", 1)] %}
+    {% for k in range(n) %}
+    {% set edge = (' nx' if k > 0 else '') ~ (' end' if k == n - 1 else '') %}
+    <tr>
+      {% if k == 0 %}<td class="mc" rowspan="{{ n }}">{{ machine }}</td>{% endif %}
+      <td class="ln{{ edge }}"></td><td class="ln{{ edge }}"></td><td class="ln{{ edge }}"></td><td class="ln{{ edge }}"></td>
+      {% if k == 0 %}<td rowspan="{{ n }}"></td><td rowspan="{{ n }}"></td><td rowspan="{{ n }}"></td><td rowspan="{{ n }}"></td>{% endif %}
+    </tr>
+    {% endfor %}
     {% endfor %}
   </tbody>
 </table>
