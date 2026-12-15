@@ -1,0 +1,35 @@
+{% extends "office_base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_buttons.html" import link_button %}
+
+{% block nav_office_active %}is-active{% endblock %}
+
+{% block title %}Báo cáo sạch – HASC VN{% endblock %}
+
+{% block content %}
+<div class="page office-page book-result">
+  <a href="/office" class="back-link">&larr; Quay lại Hồ sơ</a>
+  <header class="page-header">
+    <div>
+      <h1>Báo cáo sạch</h1>
+      <p class="page-header__sub">{{ period_label }} · <span class="num">{{ first|vndate }}{% if last != first %} – {{ last|vndate }}{% endif %}</span></p>
+    </div>
+  </header>
+
+  {% if waiting %}
+  <div class="alert alert--warn book-result__count" role="status">
+    <strong class="num">{{ waiting }} biểu mẫu chưa xác nhận</strong>
+    <a href="{{ hoso }}" class="cds-link cds-link--md">Xem trong Hồ sơ</a>
+  </div>
+  {% endif %}
+
+  {% if has_days %}
+  <p class="book-result__note">Báo cáo chỉ gồm biểu mẫu đã xác nhận.</p>
+  <div class="book-result__actions">
+    {{ link_button("Tải về", download, variant="primary", icon_name="download", download=True) }}
+  </div>
+  {% else %}
+  <p class="book-result__empty" role="status">{{ empty_message }}</p>
+  {% endif %}
+</div>
+{% endblock %}
