@@ -55,6 +55,7 @@ from hasc.web.roles import require_role
 from hasc.web import security
 from hasc.web.ai_stats import budget_alert, vnd
 from hasc.web.backup_status import read_backup_status
+from hasc.web.tour import tour_config
 from hasc.web.update_status import read_update_status
 from hasc.web.security import (
     generate_session_id,
@@ -165,7 +166,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(templates_dir))
     templates.env.filters["vntime"] = vn_time
     # Phones keep the stylesheet and script cached; a new version in their URL makes them fetch changed ones.
-    assets = [static_dir / "css" / "app.css", static_dir / "js" / "ui.js"]
+    assets = [static_dir / "css" / "app.css", static_dir / "js" / "ui.js", static_dir / "js" / "tour.js"]
     digest = hashlib.sha256(b"".join(a.read_bytes() for a in assets if a.is_file()))
     templates.env.globals["css_version"] = digest.hexdigest()[:10]
     templates.env.filters["vndate"] = vn_date
@@ -173,6 +174,7 @@ def create_app(
     templates.env.filters["vndate_short"] = lambda value: year_apart(vn_date(value))
     # Admin pages: the installed version and, when the daily check found one, a newer release.
     templates.env.globals["update_status"] = read_update_status
+    templates.env.globals["tour_config"] = tour_config
     templates.env.globals["ai_budget"] = budget_alert
     templates.env.globals["backup_status"] = read_backup_status
     templates.env.filters["vnd"] = vnd
@@ -574,6 +576,7 @@ def create_app(
     from hasc.web.zalo_inbox import router as zalo_router
     from hasc.web.forms import router as forms_router
     from hasc.web.plans_page import router as plans_router
+    from hasc.web.tour import router as tour_router
 
     app.include_router(operator_router)
     app.include_router(office_router)
@@ -586,6 +589,7 @@ def create_app(
     app.include_router(ai_calls_router)
     app.include_router(forms_router)
     app.include_router(plans_router)
+    app.include_router(tour_router)
 
     # -------------------------------------------------------------------------
     # API Routes: Section 4 Role Table Endpoints

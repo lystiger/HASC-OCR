@@ -4,6 +4,7 @@
 
 {% block body %}
 {% from "_buttons.html" import icon_button %}
+{% from "_icons.html" import icon as ui_icon %}
 {# Line icons for the sidebar, so the collapsed rail still shows each item. #}
 {% macro icon(name) -%}
 <svg class="nav-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -36,10 +37,19 @@
       <img src="/static/img/logo.webp" alt="HASC" width="240" height="119" />
       <span class="brand__text"><span class="brand__name">HASC</span><span class="brand__sub">Vietnam Co., Ltd.</span></span>
     </a>
-    {# Planned header actions, shown but locked until Lystiger decides what they do (2026-12-13). #}
-    <div class="topbar-actions" aria-label="Chức năng sắp có">
+    {# Search, bell and apps are shown but locked until Lystiger decides what they do (2026-12-13). Trợ giúp is live: it replays the tour. #}
+    <div class="topbar-actions" role="group" aria-label="Chức năng trên thanh trên">
       {% for name, label in [("search", "Tìm kiếm"), ("bell", "Thông báo"), ("help", "Trợ giúp"), ("apps", "Ứng dụng")] %}
+      {% if name == "help" %}
+      <details class="row-menu cds-menu cds-menu--overflow topbar-help">
+        <summary class="icon-btn icon-btn--lg icon-btn--dark topbar-action topbar-action--live" id="tour-help" aria-label="Trợ giúp" data-tooltip="Trợ giúp" data-tooltip-pos="bottom" data-tooltip-align="end">{{ ui_icon("help", 20) }}</summary>
+        <div class="row-menu__panel cds-menu__panel" role="menu">
+          <button type="button" class="menu-item" role="menuitem" data-tour-start>Xem hướng dẫn</button>
+        </div>
+      </details>
+      {% else %}
       {{ icon_button(name, label ~ " (sắp có)", tooltip=label ~ " · sắp có", size="lg", tone="dark", icon_size=20, aria_disabled=True, tooltip_pos="bottom", tooltip_align="end", classes="topbar-action") }}
+      {% endif %}
       {% endfor %}
     </div>
     <span class="user-name">{{ user.username }}</span>
@@ -112,4 +122,5 @@
     </main>
   </div>
 </div>
+{% include "_tour.html" %}
 {% endblock %}

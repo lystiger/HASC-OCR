@@ -493,11 +493,12 @@ class Layout(PagesCase):
             self.assertEqual(words, "HASC Vietnam Co., Ltd.", path)
             self.assertNotIn("IBM", html, path)
 
-    def test_the_planned_header_actions_are_shown_locked(self):
+    def test_the_planned_header_actions_are_shown_locked_except_the_live_help_icon(self):
         html = self.adm.get("/office").text
         bar = html[html.index('<header class="app-topbar">'):html.index("</header>")]
         actions = re.findall(r'<button type="button"[^>]*class="icon-btn icon-btn--lg icon-btn--dark topbar-action"[^>]*data-tooltip="([^"]+)"[^>]*aria-disabled="true"', bar)
-        self.assertEqual(actions, ["Tìm kiếm · sắp có", "Thông báo · sắp có", "Trợ giúp · sắp có", "Ứng dụng · sắp có"])
+        self.assertEqual(actions, ["Tìm kiếm · sắp có", "Thông báo · sắp có", "Ứng dụng · sắp có"])  # v2.1.1: Trợ giúp is live
+        self.assertIn('id="tour-help"', bar)
         self.assertIsNone(re.search(r"<svg[^>]*></svg>", bar))  # every icon drawn
 
     def test_the_upload_page_puts_the_form_and_the_sent_list_side_by_side_on_a_wide_screen(self):
