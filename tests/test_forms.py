@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 from hasc.db import create_user, get_connection
 from hasc.web.app import create_app
 from hasc.web.forms import FORMS
+
+LANDSCAPE = {"bao-cao-may-thoi", "bao-cao-may-thoi-cu"}  # the others print A4 portrait
 from hasc.web.security import hash_password
 
 STATIC = Path(__file__).resolve().parent.parent / "hasc" / "web" / "static"
@@ -38,15 +40,20 @@ class TestFormsCollection(unittest.TestCase):
             res = self.clients[role].get("/office/forms")
             self.assertEqual(res.status_code, 200, role)
             for form in FORMS:
-                self.assertIn(f'href="/office/forms/{form["slug"]}"', res.text)
+                if "roles" in form and role not in form["roles"]:
+                    continue
+                self.assertIn(f'href="{form.get("href") or "/office/forms/" + form["slug"]}"', res.text)
                 self.assertIn(form["title"], res.text)
                 self.assertTrue((STATIC / "img" / "forms" / f'{form["slug"]}.webp').is_file(), form["slug"])
 
     def test_each_form_page_prints_on_a4(self):
         for form in FORMS:
+            if form.get("href"):  # the QR poster card opens a page that is not a print page of the library
+                continue
             res = self.clients["employee"].get(f'/office/forms/{form["slug"]}')
             self.assertEqual(res.status_code, 200, form["slug"])
-            self.assertIn("@page { size: A4 landscape; margin: 0; }", res.text)
+            paper = "landscape" if form["slug"] in LANDSCAPE else "portrait"
+            self.assertIn("@page { size: A4 %s; margin: 0; }" % paper, res.text, form["slug"])
             self.assertIn('onclick="window.print()"', res.text)
             self.assertIn('href="/office/forms"', res.text)  # back to the collection
             self.assertNotIn("googleapis", res.text)  # the factory LAN has no internet

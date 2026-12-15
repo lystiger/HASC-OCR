@@ -1925,6 +1925,27 @@ body.app-body {
   font-size: 1.05rem;
 }
 
+.form-group + .form-group {
+  margin-top: 2rem;
+}
+
+.form-group__title {
+  margin: 0 0 0.75rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.form-card__status {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.form-card__origin {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+}
+
 .form-card__meta,
 .form-card__summary {
   margin: 0;

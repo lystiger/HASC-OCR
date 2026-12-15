@@ -14,3 +14,5 @@ known_names.json
 *.db
 *.db-wal
 *.db-shm
+!evidence/v2.1.1/tour/*.png
+evidence/v2.1.1/compare/

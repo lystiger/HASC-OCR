@@ -5,7 +5,7 @@
 {% block title %}Biểu mẫu in – HASC VN{% endblock %}
 
 {% block content %}
-{% from "_badges.html" import status, text, badge %}
+{% from "_badges.html" import text %}
 {% from "_icons.html" import icon %}
 <div class="page">
   <div class="page-header">
@@ -15,18 +15,25 @@
     </div>
   </div>
 
-  <div class="form-gallery">
-    {% for form in forms %}
-    <a class="form-card" href="/office/forms/{{ form.slug }}">
-      <img class="form-card__preview" src="/static/img/forms/{{ form.slug }}.webp" alt="" width="900" height="636" loading="lazy" />
-      <div class="form-card__body">
-        <h2 class="form-card__title">{{ form.title }}</h2>
-        <p class="form-card__meta"><span class="form-card__code">{{ form.code }}</span> · {{ form.paper }}</p>
-        <p class="form-card__summary">{{ form.summary }}</p>
-        <span class="cds-link form-card__action">Mở để in {{ icon("arrow-right", 16) }}</span>
-      </div>
-    </a>
-    {% endfor %}
-  </div>
+  {% for group in groups %}
+  <section class="form-group" aria-labelledby="form-group-{{ group.status }}">
+    <h2 class="form-group__title" id="form-group-{{ group.status }}">{{ group.heading }}</h2>
+    <div class="form-gallery">
+      {% for form in group.forms %}
+      <a class="form-card" href="{{ form.href }}" data-form="{{ form.slug }}">
+        <img class="form-card__preview" src="/static/img/forms/{{ form.slug }}.webp" alt="" width="900" height="636" loading="lazy" />
+        <div class="form-card__body">
+          <h3 class="form-card__title">{{ form.title }}</h3>
+          <p class="form-card__status">{{ text(STATUS_TONES[form.status], group.heading, STATUS_ICONS[form.status]) }}</p>
+          <p class="form-card__meta">{% if form.code %}<span class="form-card__code">{{ form.code }}</span> · {% endif %}{{ form.version if form.version != '—' else 'không số bản' }} · {{ form.paper }}</p>
+          <p class="form-card__summary">{{ form.summary }}</p>
+          {% if form.origin == 'rebuilt' %}<p class="form-card__origin">Dựng lại từ ảnh</p>{% endif %}
+          <span class="cds-link form-card__action">Mở để in {{ icon("arrow-right", 16) }}</span>
+        </div>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
 </div>
 {% endblock %}

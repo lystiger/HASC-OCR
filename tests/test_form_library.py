@@ -1,0 +1,186 @@
+"""v2.1.1 R1 and R2: the form library page (groups, badges, role filtering) and the five new print pages."""
+import gc
+import re
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from fastapi.testclient import TestClient
+from pypdf import PdfReader
+
+from hasc.db import create_user, get_connection
+from hasc.web import forms
+from hasc.web.app import create_app
+from hasc.web.security import hash_password
+from hasc.zalo.replies import receipt_text
+
+ROOT = Path(__file__).resolve().parent.parent
+PAPER = {  # slug: (sheets, width mm, height mm); one blank A4 per side
+    "bao-cao-may-thoi": (2, 297, 210), "bao-cao-san-xuat-ngay": (1, 210, 297), "thong-tin-hat-dau-vao": (1, 210, 297),
+    "bao-cao-may-thoi-cu": (2, 297, 210), "gui-anh-zalo": (1, 210, 297),
+}
+
+
+def library(html):
+    """[(heading, [(title, href, status words, has status icon, note), ...]), ...] in page order."""
+    out = []
+    for group in re.findall(r'(?s)<section class="form-group".*?</section>', html):
+        heading = re.search(r'class="form-group__title"[^>]*>([^<]+)<', group)[1]
+        cards = []
+        for card in re.findall(r'(?s)<a class="form-card".*?</a>', group):
+            status = re.search(r'(?s)<p class="form-card__status">(.*?)</p>', card)[1]
+            cards.append((
+                re.search(r'class="form-card__title">([^<]+)<', card)[1],
+                re.search(r'href="([^"]+)"', card)[1],
+                re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", status)).strip(),
+                "<svg" in status,
+                "Dựng lại từ ảnh" in card,
+            ))
+        out.append((heading, cards))
+    return out
+
+
+class LibraryCase(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        root = Path(self.temp_dir.name)
+        (root / "photos").mkdir()
+        self.app = create_app(db_path=root / "test.db", photos_dir=root / "photos")
+        conn = get_connection(root / "test.db")
+        self.clients = {}
+        for role in ("operator", "employee", "boss", "admin"):
+            create_user(conn, f"{role}_u", hash_password("pass"), role=role, active=1)
+            client = TestClient(self.app)
+            self.assertEqual(client.post("/api/login", json={"username": f"{role}_u", "password": "pass"}).status_code, 200)
+            self.clients[role] = client
+        conn.close()
+
+    def tearDown(self):
+        gc.collect()
+        self.temp_dir.cleanup()
+
+
+class Library(LibraryCase):
+    def test_a1_employee_sees_four_in_dang_dung_and_one_in_mau_cu_each_with_its_status(self):
+        for role in ("employee", "boss"):
+            groups = library(self.clients[role].get("/office/forms").text)
+            self.assertEqual([(h, len(c)) for h, c in groups], [("Đang dùng", 4), ("Mẫu cũ", 1)], role)
+            for heading, cards in groups:
+                for title, href, status, icon, _ in cards:
+                    self.assertEqual(status, heading, title)
+                    self.assertTrue(icon, f"{title}: the status has a progress-circle icon, not colour alone")
+
+    def test_a1_admin_sees_the_qr_poster_card_in_dang_dung_and_nobody_else_does(self):
+        groups = library(self.clients["admin"].get("/office/forms").text)
+        self.assertEqual([(h, len(c)) for h, c in groups], [("Đang dùng", 5), ("Mẫu cũ", 1)])
+        hrefs = [card[1] for card in groups[0][1]]
+        self.assertIn("/ai/zalo/qr-poster", hrefs)
+        for role in ("employee", "boss"):
+            self.assertNotIn("/ai/zalo/qr-poster", self.clients[role].get("/office/forms").text, role)
+
+    def test_a1_cards_open_their_print_pages_and_rebuilt_forms_say_so(self):
+        groups = library(self.clients["employee"].get("/office/forms").text)
+        cards = {title: card for _, cs in groups for title, *card in [(c[0], c[1], c[2], c[3], c[4]) for c in cs]}
+        rebuilt = sorted(title for title, (_, _, _, note) in cards.items() if note)
+        self.assertEqual(rebuilt, ["Báo cáo chi tiết máy thổi T1, T6, T2, T3", "Báo cáo sản xuất ngày", "Thông tin hạt đầu vào"])
+        self.assertEqual(cards["Gửi ảnh qua Zalo"][0], "/office/forms/gui-anh-zalo")
+        self.assertEqual(cards["Báo cáo chi tiết máy thổi"][3], False)  # HASC's own form: no "rebuilt" note
+
+    def test_a1_headings_follow_dang_dung_sap_dung_mau_cu_and_an_empty_group_is_left_out(self):
+        extra = {"slug": "sap", "title": "Biểu mẫu sắp có", "code": "", "version": "—", "summary": "x", "paper": "A4",
+                 "status": "sap_dung", "origin": "hasc"}
+        with mock.patch.object(forms, "FORMS", [*forms.FORMS, extra]):
+            self.assertEqual([g["heading"] for g in forms.form_groups("employee")], ["Đang dùng", "Sắp dùng", "Mẫu cũ"])
+        self.assertEqual([g["heading"] for g in forms.form_groups("employee")], ["Đang dùng", "Mẫu cũ"])
+        only_old = [f for f in forms.FORMS if f["status"] == "mau_cu"]
+        with mock.patch.object(forms, "FORMS", only_old):
+            self.assertEqual([g["heading"] for g in forms.form_groups("employee")], ["Mẫu cũ"])
+
+    def test_a1_status_icons_are_check_empty_circle_and_dashed(self):
+        self.assertEqual(forms.STATUS_ICONS, {"dang_dung": "check", "sap_dung": "empty", "mau_cu": "dashed"})
+        html = self.clients["employee"].get("/office/forms").text
+        self.assertIn("status-icon--check", html)
+        self.assertIn("status-icon--dashed", html)
+
+    def test_a1_the_card_roles_default_to_whoever_may_open_the_page(self):
+        self.assertTrue(all(forms.visible_to(f, "employee") for f in forms.FORMS if "roles" not in f))
+        self.assertEqual([f["slug"] for f in forms.FORMS if not forms.visible_to(f, "employee")], ["zalo-qr-poster"])
+        self.assertFalse(any(forms.visible_to(f, "operator") for f in forms.FORMS))
+
+    def test_a1_the_qr_poster_has_no_print_page_here_and_operators_see_nothing(self):
+        self.assertEqual(self.clients["admin"].get("/office/forms/zalo-qr-poster").status_code, 404)
+        self.assertIn(self.clients["operator"].get("/office/forms", follow_redirects=False).status_code, (302, 303, 403))
+
+    def test_a1_every_card_has_a_preview_made_from_the_blank_page_not_a_photo(self):
+        previews = ROOT / "hasc" / "web" / "static" / "img" / "forms"
+        for form in forms.FORMS:
+            self.assertTrue((previews / f'{form["slug"]}.webp').is_file(), form["slug"])
+        self.assertEqual(sorted(p.suffix for p in previews.iterdir()), [".webp"] * len(forms.FORMS))
+
+
+class PrintPages(LibraryCase):
+    def test_a2_each_new_page_has_one_blank_sheet_per_side_and_its_own_page_rule(self):
+        for slug, (sheets, width, height) in PAPER.items():
+            html = self.clients["employee"].get(f"/office/forms/{slug}").text
+            self.assertEqual(len(re.findall(r'<section class="sheet', html)), sheets, slug)
+            rule = "@page { size: A4 %s; margin: 0; }" % ("landscape" if width > height else "portrait")
+            self.assertIn(rule, html, slug)
+
+    def test_a2_the_committed_print_previews_are_one_a4_page_per_side(self):
+        for slug, (sheets, width, height) in PAPER.items():
+            pdf = PdfReader(ROOT / "evidence" / "v2.1.1" / "forms" / f"{slug}.pdf")
+            self.assertEqual(len(pdf.pages), sheets, slug)
+            for page in pdf.pages:
+                self.assertEqual((round(float(page.mediabox.width) / 72 * 25.4), round(float(page.mediabox.height) / 72 * 25.4)),
+                                 (width, height), slug)
+
+    def test_a2_the_zalo_card_has_the_four_steps_in_the_given_words_and_the_bots_own_receipt(self):
+        html = self.clients["employee"].get("/office/forms/gui-anh-zalo").text
+        words = [("Kết bạn bot", "Quét mã QR ở xưởng."), ("Chụp thẳng", "Cả tờ, đủ sáng, không che."),
+                 ("Gửi ảnh", "Gửi vào chat với bot."), ("Chờ trả lời", "Bot nhắn")]
+        positions = []
+        for title, line in words:
+            self.assertIn(f">{title}<", html)
+            self.assertIn(line, html)
+            positions.append(html.index(f">{title}<"))
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn(f">{receipt_text(1)}<", html)  # the text the bot sends for one photo, not a copy of it
+        self.assertEqual(receipt_text(1), "Đã nhận ảnh ✓")
+        self.assertIn("Gửi cả mặt sau nếu có ghi.", html)
+
+    def test_a2_daily_report_keeps_the_papers_words_machines_and_footer(self):
+        html = self.clients["employee"].get("/office/forms/bao-cao-san-xuat-ngay").text
+        for words in ("CÔNG TY TNHH HASC (VIỆT NAM)", "BÁO CÁO SẢN XUẤT NGÀY", "No: HASC281224", "Ngày sản xuất :",
+                      "Khách hàng", "Khối lượng (kg)", "Hàng chờ xử lý(kg) số cuộn", "Phế phát sinh (kg)", "Ghi chú", "Ký xác nhận",
+                      "TỔNG SẢN LƯỢNG NGÀY:", "TỔNG KHỐI CUỘN MÀNG:", "TỔNG SỐ CUỘN:", "TỔNG SẢN LƯỢNG TÚI :", "Xác nhận QLSX"):
+            self.assertIn(words, html)
+        self.assertEqual(html.count("Ca sản xuất:"), 2)
+        self.assertEqual(re.findall(r'<td class="mc">([^<]+)<', html), ["T1", "T6", "T2", "T3", "M1", "M2", "M3"] * 2)
+
+    def test_a2_grain_input_page_has_two_tables_of_fifteen_rows_with_the_papers_labels(self):
+        html = self.clients["employee"].get("/office/forms/thong-tin-hat-dau-vao").text
+        self.assertEqual(html.count("Thông Tin Hạt Đầu Vào"), 2)  # one title per table
+        for label in ("Mã Hạt", "Hạt Tái Trong", "Phế Băm Trong", "TRỘN ĐẦU :", "MÃ CT :", "MÁY TRỘN SỐ", "KHÁCH HÀNG",
+                      "TỔNG LƯỢNG HẠT DÙNG", "Ngày sản xuất :", "Tên Nhân Viên :"):
+            self.assertGreaterEqual(html.count(label), 2, label)
+        self.assertIn("số lượng pha hạt", html)
+        self.assertIn("số lần, số lượng pha hạt", html)
+        self.assertIn("TỔNG KHỐI LƯỢNG  PHẾ HASC BĂM TẠO THÀNH HẠT", html)
+
+    def test_a2_old_blower_form_keeps_the_code_dates_and_both_sides(self):
+        html = self.clients["employee"].get("/office/forms/bao-cao-may-thoi-cu").text
+        for words in ("BÁO CÁO CHI TIẾT MÁY THỔI T1,T6,T2,T3", "Mã số: BMMT01-2022/HASC", "Ngày ban hành: 13/6/2023",
+                      "Ngày hiệu lực: 15/6/2023", "Lần thứ: 02", "Tên Nhân Viên Trong Ca Sản Xuất", "Công thức hạt",
+                      "Ca/ngày trộn hạt", "Cà bì", "Sau trừ bì", "Đầu thu 1(A)", "Đầu thu 2(B)", "MÀNG ỐNG", "BÁO CÁO XÉN HÀNG",
+                      "Thời gian sản xuất", "Định lượng", "KL đã trừ", "Hàng xén", "Hàng OK"):
+            self.assertIn(words, html)
+
+    def test_a3_the_side_by_side_images_stay_out_of_git(self):
+        self.assertIn("evidence/v2.1.1/compare/", (ROOT / ".gitignore").read_text().splitlines())
+        photos = [p for p in (ROOT / "hasc").rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic")]
+        self.assertEqual(photos, [])  # no reference photo or crop of one inside the application
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,68 @@
+{# Báo cáo sản xuất ngày, rebuilt from photos of the paper form (No: HASC281224). Words and layout as on the paper. #}
+{% extends "forms/_print_base.html" %}
+{% block title %}Báo cáo sản xuất ngày{% endblock %}
+{% block heading %}Báo cáo sản xuất ngày{% endblock %}
+{% block intro %}Một tờ A4 dọc, hai ca. Trong hộp thoại in chọn khổ A4, tỉ lệ 100% (Mặc định), in một mặt.{% endblock %}
+{% block page_size %}A4 portrait{% endblock %}
+{% block style %}
+.sheet { --w: 210mm; --h: 297mm; --pad: 9mm 10mm 8mm; --u: 5.5mm; font-size: 8.5pt; }
+.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 4mm; }
+.top .small { font-size: 8pt; }
+.top .made { font-size: 8pt; font-weight: 500; }
+.top .no { font-size: 8pt; font-weight: 700; font-style: italic; }
+.title { text-align: center; font-size: 13pt; font-weight: 700; margin: 1mm 0 2mm; letter-spacing: .2pt; }
+.when { text-align: right; font-size: 8pt; font-weight: 500; margin-bottom: 1mm; }
+.blk { margin-bottom: 3mm; }
+.blk th { font-size: 7.6pt; font-weight: 600; line-height: 1.15; }
+.blk th small { font-size: 5.8pt; font-weight: 600; }
+.blk .cap td { text-align: left; height: 6mm; padding: 0 1.2mm; font-weight: 700; font-style: italic; font-size: 8pt; }
+.blk .cap u { text-decoration-thickness: .2mm; text-underline-offset: .5mm; }
+.blk .cap .tc { padding-left: 38%; }
+.blk th.m { font-weight: 500; font-size: 7pt; }
+.blk td.mc { font-size: 7.5pt; font-weight: 500; }
+.blk tbody tr { height: calc(var(--n) * var(--u)); }
+.blk td.ruled {
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--u) - .2mm), #666 calc(var(--u) - .2mm), #666 var(--u));
+}
+.sum { margin-top: 1mm; display: grid; gap: 1.6mm; font-size: 8.5pt; font-weight: 700; }
+.sum .row { display: flex; align-items: baseline; gap: 1mm; }
+.sum .dots { display: inline-block; width: 52mm; border-bottom: .2mm dotted var(--ink); }
+.sum .confirm { margin-left: auto; text-decoration: underline; text-decoration-thickness: .2mm; }
+.sum .indent { padding-left: 14mm; }
+{% endblock %}
+{% macro shift_table(shift_label) %}
+<table class="blk" aria-label="{{ shift_label }}">
+  <colgroup><col style="width:4%"><col style="width:9%"><col style="width:20%"><col style="width:19%"><col style="width:11.5%"><col style="width:7.5%"><col style="width:10%"><col style="width:9.5%"><col style="width:9.5%"></colgroup>
+  <thead>
+    <tr class="cap"><td colspan="9"><u>Ca sản xuất:</u><span class="tc"><u>Trưởng Ca:</u></span></td></tr>
+    <tr>
+      <th class="m">Máy</th><th>Khách hàng</th>
+      <th>Loại hàng <small>(HCK,GHÉP, ĐB ...), Màu</small></th>
+      <th>Mã hàng<br>(Khổ x Dày x Gh x dài)</th>
+      <th>Khối lượng (kg)</th><th>Hàng chờ xử lý(kg) số cuộn</th><th>Phế phát sinh (kg)</th><th>Ghi chú</th><th>Ký xác nhận</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for machine, n in [("T1", 5), ("T6", 3), ("T2", 3), ("T3", 3), ("M1", 1.3), ("M2", 1.3), ("M3", 1.3)] %}
+    {% set ruled = ' class="ruled"' if n > 2 else '' %}
+    <tr style="--n: {{ n }}"><td class="mc">{{ machine }}</td><td{{ ruled|safe }}></td><td{{ ruled|safe }}></td><td{{ ruled|safe }}></td><td{{ ruled|safe }}></td><td></td><td></td><td></td><td></td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+{% block sheets %}
+<section class="sheet" aria-label="Báo cáo sản xuất ngày">
+  <div class="top"><span class="made">Ngày sản xuất : <span class="rule" style="width:34mm"></span></span></div>
+  <div class="top"><span class="small">CÔNG TY TNHH HASC (VIỆT NAM)</span><span class="no">No: HASC281224</span></div>
+  <div class="title">BÁO CÁO SẢN XUẤT NGÀY</div>
+  <div class="when">NGÀY <span class="rule" style="width:9mm"></span>/<span class="rule" style="width:9mm"></span>/ 2026</div>
+  {{ shift_table("Ca thứ nhất") }}
+  {{ shift_table("Ca thứ hai") }}
+  <div class="sum">
+    <div class="row"><span>TỔNG SẢN LƯỢNG NGÀY:</span><span class="confirm">Xác nhận QLSX</span></div>
+    <div class="row"><span>TỔNG KHỐI CUỘN MÀNG:</span><span class="dots"></span><span>(KG),</span></div>
+    <div class="row indent"><span>TỔNG SỐ CUỘN:</span><span class="dots"></span><span>(Cuộn)</span></div>
+    <div class="row"><span>TỔNG SẢN LƯỢNG TÚI :</span><span class="dots"></span><span>(KG)</span></div>
+  </div>
+</section>
+{% endblock %}
