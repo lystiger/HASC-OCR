@@ -10,11 +10,12 @@ from openpyxl import load_workbook
 from pypdf import PdfReader
 
 from hasc.excel import build_daily_report, daily_report_filename
-from hasc.excel.book import EmptyPeriod, build_book, month_of, week_of
+from hasc.db import create_photo, create_sheet
+from hasc.excel.book import EmptyPeriod, build_book, month_of, unconfirmed_count, week_of
 from hasc.excel.daily_report import OVER_LIMIT_NOTE, PENDING_NOTE, UNCONFIRMED_WARNING
 from tests import daily_golden
 from tests import test_daily_report as daily
-from tests.book_kit import Days, alpha, lines_of
+from tests.book_kit import FORM, Days, alpha, lines_of
 
 WARNING = UNCONFIRMED_WARNING.format
 GOLDEN = Path(__file__).parent / "golden" / "daily_report_1923b76.json"
@@ -214,6 +215,20 @@ class A4A5Book(Days, unittest.TestCase):
         sheet, photo = self.sheet(date(2026, 12, 4), status="needs_review", invalid_photo=True)
         self.roll(sheet, photo, 5)
         self.assertIsNone(self.warning_of(self.book(date(2026, 12, 1), date(2026, 12, 31))["03-12"]))
+
+    def test_a4_f04_a_sheet_with_no_photo_counts_as_unconfirmed(self):
+        self.reviewed_day(date(2026, 12, 3))
+        create_sheet(self.conn, form=FORM, machine="T1", production_date="2026-12-04", shift=1, page_no=1, status="received")
+        self.sheet(date(2026, 12, 5), status="needs_review", invalid_photo=True)
+        self.sheet(date(2026, 12, 6), status="needs_review")
+        wb = self.book(date(2026, 12, 1), date(2026, 12, 31))
+        self.assertEqual(self.warning_of(wb["03-12"]), WARNING(2))
+
+    def test_a4_f04_a_sheet_with_one_valid_and_one_invalid_photo_counts_once(self):
+        self.reviewed_day(date(2026, 12, 3))
+        sheet, photo = self.sheet(date(2026, 12, 4), status="needs_review", invalid_photo=True)
+        create_photo(self.conn, sheet_id=sheet, path="extra.jpg", sha256="extra", uploaded_by=self.an)
+        self.assertEqual(unconfirmed_count(self.conn, date(2026, 12, 1), date(2026, 12, 31)), 1)
 
     def test_a4_a_period_with_nothing_unconfirmed_has_no_warning_line(self):
         self.reviewed_day(date(2026, 12, 3))

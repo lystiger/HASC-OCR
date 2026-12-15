@@ -42,10 +42,11 @@ def month_of(year: int, month: int) -> Period:
 
 
 def unconfirmed_sql(alias: str = "sheets") -> str:
-    """A sheet that waits for confirmation: not Reviewed, and with at least one photo that is not invalid. One rule
-    for the count in the book and for the Hồ sơ list the office screen links to."""
-    return (f"({alias}.status != 'reviewed' AND EXISTS "
-            f"(SELECT 1 FROM photos p WHERE p.sheet_id = {alias}.id AND p.invalid = 0))")
+    """A sheet that waits for confirmation: not Reviewed, and not made only of invalid photos. A sheet with no photo yet
+    waits too. One rule for the count in the book, the screen and the Hồ sơ list the office screen links to."""
+    photos = f"SELECT 1 FROM photos p WHERE p.sheet_id = {alias}.id"
+    return (f"({alias}.status != 'reviewed' AND "
+            f"(NOT EXISTS ({photos}) OR EXISTS ({photos} AND p.invalid = 0)))")
 
 
 def unconfirmed_count(conn, first: date, last: date) -> int:
