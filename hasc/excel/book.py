@@ -65,13 +65,27 @@ def confirmed_days(conn, first: date, last: date) -> list[date]:
     return [date.fromisoformat(row[0]) for row in found]
 
 
+def skipped_days(conn, first: date, last: date) -> list[date]:
+    """Days with a sheet that waits but no Reviewed sheet, so they get no worksheet (D10). A day with no sheet at all
+    (weekend, holiday, no machine running) is not listed."""
+    found = conn.execute(
+        f"SELECT DISTINCT production_date FROM sheets WHERE production_date BETWEEN ? AND ? AND {unconfirmed_sql()} "
+        "AND production_date NOT IN (SELECT production_date FROM sheets WHERE status = 'reviewed') "
+        "ORDER BY production_date",
+        (first.isoformat(), last.isoformat()),
+    )
+    return [date.fromisoformat(row[0]) for row in found]
+
+
 def build_book(conn, first_day: date, last_day: date) -> Workbook:
     days = confirmed_days(conn, first_day, last_day)
     if not days:
         raise EmptyPeriod(NO_CONFIRMED_DAYS)
     unconfirmed = unconfirmed_count(conn, first_day, last_day)
+    skipped = skipped_days(conn, first_day, last_day)
     wb = Workbook()
     wb.remove(wb.active)
     for day in days:
-        write_day(wb.create_sheet(f"{day:%d-%m}"), conn, day, clean=True, unconfirmed=unconfirmed, one_page=True)
+        write_day(wb.create_sheet(f"{day:%d-%m}"), conn, day, clean=True, unconfirmed=unconfirmed, one_page=True,
+                  skipped=skipped)
     return wb

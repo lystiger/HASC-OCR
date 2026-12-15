@@ -660,6 +660,10 @@ The first full run (`Ran 1300 tests`, `FAILED (failures=3)`) found three guards 
 - `test_ui_polish.NoBrowserDefaults.test_every_date_field_posts_iso_and_gets_the_dd_mm_yyyy_box_from_ui_js` counted the date fields on the pages: `/office` now has three (the daily report, the clean period, the filter). Expected list and the "+ 2" updated.
 - `test_ui_polish.NoBrowserDefaults.test_checkboxes_and_radios_on_the_site_are_only_the_hidden_menu_switch` (renamed `..._and_the_period_choices`) now also allows the three `period` radios on `/office`, and only there.
 
+## v2.1.2 skipped-day line (D10, Lystiger 2026-12-15)
+
+Under the warning, each book page lists the days of the period that have a waiting sheet but no Reviewed sheet, so they have no worksheet: `Ngày chưa có báo cáo đã xác nhận: 03/12, 10/12`, in the same merged row 4 (wrapped, 40 pt tall), so no table row moves. A day with no sheet at all (weekend, holiday, no machine running) is never listed; a day with any Reviewed sheet has its own page and is not listed. Proof: `test_book.py` `A4A5Book.test_a4_d10_days_with_sheets_but_none_confirmed_are_listed_in_date_order` (red before) and `test_a4_d10_no_production_days_and_partly_confirmed_days_are_not_listed`; a 5-page sample book rendered with LibreOffice headless and viewed (weekend 5-7/12 not listed). Related tests: 95 OK.
+
 ## v2.1.2 UI work (ui-work skill)
 
 - **Read:** `ui-work/SKILL.md` and `LysOmarchy/design/carbon-interaction.md`. **Not available here:** `~/Projects/agent-stack/LysOmarchy/design/taste.md` is missing in this sandbox (the `ui-ux-pro-max` skill exists but was not run: the brief says to match the existing office pages and add no new design system), so the direction is **UNPROVEN against taste.md**. The page follows the Carbon look already in `app.css`.

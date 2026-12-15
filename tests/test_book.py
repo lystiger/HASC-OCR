@@ -196,9 +196,27 @@ class A4A5Book(Days, unittest.TestCase):
         wb = self.book(date(2026, 12, 1), date(2026, 12, 31))
         self.assertEqual(wb.sheetnames, ["03-12", "09-12", "17-12"])
         for ws in wb:
-            self.assertEqual(self.warning_of(ws), "2 biểu mẫu chưa xác nhận trên hệ thống, hãy xác nhận trước khi in")
+            self.assertEqual(self.warning_of(ws), "2 biểu mẫu chưa xác nhận trên hệ thống, hãy xác nhận trước khi in\n"
+                                                  "Ngày chưa có báo cáo đã xác nhận: 12/12")
         self.assertEqual(wb["09-12"]["A3"].value, "Ngày sản xuất: 09/12/2026")
         self.assertEqual(wb["03-12"]["A1"].value, "BÁO CÁO SẢN XUẤT NGÀY")
+
+    def test_a4_d10_days_with_sheets_but_none_confirmed_are_listed_in_date_order(self):
+        self.reviewed_day(date(2026, 12, 3))
+        self.sheet(date(2026, 12, 20), status="needs_review")
+        create_sheet(self.conn, form=FORM, machine="T1", production_date="2026-12-05", shift=1, page_no=1,
+                     status="received")  # no photo yet: still waiting (F04)
+        self.sheet(date(2026, 12, 10), status="failed")
+        self.sheet(date(2026, 12, 10), status="needs_review", page_no=2)  # two on one day: listed once
+        ws = self.book(date(2026, 12, 1), date(2026, 12, 31))["03-12"]
+        self.assertEqual(ws["A4"].value, WARNING(4) + "\nNgày chưa có báo cáo đã xác nhận: 05/12, 10/12, 20/12")
+
+    def test_a4_d10_no_production_days_and_partly_confirmed_days_are_not_listed(self):
+        self.reviewed_day(date(2026, 12, 3))
+        self.sheet(date(2026, 12, 3), status="needs_review", page_no=2)  # the 3rd has a page: not skipped
+        self.sheet(date(2026, 12, 7), status="needs_review", invalid_photo=True)  # invalid only: not waiting
+        ws = self.book(date(2026, 12, 1), date(2026, 12, 31))["03-12"]
+        self.assertEqual(ws["A4"].value, WARNING(1))
 
     def test_a4_the_count_covers_the_whole_period_not_one_day(self):
         self.reviewed_day(date(2026, 12, 3))
@@ -208,7 +226,7 @@ class A4A5Book(Days, unittest.TestCase):
         self.roll(sheet, photo, 5)
         sheet, photo = self.sheet(date(2026, 12, 21), status="received")
         wb = self.book(date(2026, 12, 1), date(2026, 12, 31))
-        self.assertEqual(self.warning_of(wb["03-12"]), WARNING(3))
+        self.assertEqual(self.warning_of(wb["03-12"]), WARNING(3) + "\nNgày chưa có báo cáo đã xác nhận: 20/12, 21/12")
 
     def test_a4_an_unconfirmed_sheet_with_only_invalid_photos_is_not_counted(self):
         self.reviewed_day(date(2026, 12, 3))
@@ -222,7 +240,7 @@ class A4A5Book(Days, unittest.TestCase):
         self.sheet(date(2026, 12, 5), status="needs_review", invalid_photo=True)
         self.sheet(date(2026, 12, 6), status="needs_review")
         wb = self.book(date(2026, 12, 1), date(2026, 12, 31))
-        self.assertEqual(self.warning_of(wb["03-12"]), WARNING(2))
+        self.assertEqual(self.warning_of(wb["03-12"]), WARNING(2) + "\nNgày chưa có báo cáo đã xác nhận: 04/12, 06/12")
 
     def test_a4_f04_a_sheet_with_one_valid_and_one_invalid_photo_counts_once(self):
         self.reviewed_day(date(2026, 12, 3))

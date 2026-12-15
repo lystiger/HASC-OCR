@@ -49,6 +49,7 @@ UNREAD_NOTE = "Có khối lượng chưa đọc được, chưa cộng"
 UNCLEAR_MACHINE_NOTE = "Máy ghi không rõ: {}"
 OVER_LIMIT_NOTE = "{} cuộn lệch cân"
 UNCONFIRMED_WARNING = "{} biểu mẫu chưa xác nhận trên hệ thống, hãy xác nhận trước khi in"
+SKIPPED_DAYS_LINE = "Ngày chưa có báo cáo đã xác nhận: {}"
 WARNING_ROW = 4
 NET_COLUMN = 5
 ROLLS_COLUMN = 7
@@ -174,16 +175,22 @@ def build_daily_report(conn, production_date: date, clean: bool = False) -> Work
     return wb
 
 
-def write_day(ws, conn, production_date: date, clean: bool = False, unconfirmed: int = 0, one_page: bool = False) -> None:
-    """Fill `ws` with the day's report. `unconfirmed` (the book) adds the warning line under the date;
-    `one_page` fits the sheet to one A4 page, wide and tall."""
+def write_day(ws, conn, production_date: date, clean: bool = False, unconfirmed: int = 0, one_page: bool = False,
+              skipped: list[date] = ()) -> None:
+    """Fill `ws` with the day's report. `unconfirmed` (the book) adds the warning line under the date, and `skipped`
+    (days of the period with no worksheet because nothing on them is confirmed) a second line in the same cell; a
+    skipped day always has a waiting sheet, so it never comes without the warning. `one_page` fits the sheet to one
+    A4 page, wide and tall."""
     lines, leaders = _collect(conn, production_date.isoformat(), clean)
     last_column = len(HEADINGS)
     ws["A1"] = TITLE
     ws["A2"] = f"No: {FORM_NO}"
     ws["A3"] = f"Ngày sản xuất: {production_date.strftime('%d/%m/%Y')}"
     if unconfirmed:
-        ws.cell(row=WARNING_ROW, column=1, value=UNCONFIRMED_WARNING.format(unconfirmed))
+        warning = UNCONFIRMED_WARNING.format(unconfirmed)
+        if skipped:
+            warning += "\n" + SKIPPED_DAYS_LINE.format(", ".join(f"{day:%d/%m}" for day in skipped))
+        ws.cell(row=WARNING_ROW, column=1, value=warning)
 
     row = 5
     for shift in SHIFTS:
@@ -292,5 +299,6 @@ def _warning_line(ws, last_column: int) -> None:
     ws.merge_cells(start_row=WARNING_ROW, start_column=1, end_row=WARNING_ROW, end_column=last_column)
     cell = ws.cell(row=WARNING_ROW, column=1)
     cell.font = style.font(cell, bold=True)
-    cell.alignment = Alignment(vertical="center")
-    ws.row_dimensions[WARNING_ROW].height = 20
+    lines = str(cell.value).count("\n") + 1
+    cell.alignment = Alignment(vertical="center", wrap_text=lines > 1)
+    ws.row_dimensions[WARNING_ROW].height = 20 * lines
