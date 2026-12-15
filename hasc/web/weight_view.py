@@ -1,25 +1,24 @@
-"""How Hồ sơ shows a roll row's weight check (weight-check spec K16): status text, and the numbers behind it.
+"""How Hồ sơ shows a roll row's weight check (weight-check spec K16): short labels and 2-3 line popovers.
 
-Results join to rows by row id, never by roll code. A row with no check shows `chưa kiểm`, so an unchecked roll never
-looks clean (C7).
+Results join to rows by row id, never by roll code. A row with no check shows `—`, and a sheet waiting in
+`weight_recheck` shows `Đang tính…` on every row until the worker drains it.
 """
 import json
 import sqlite3
 
 from hasc.weight_runner import current_checks
 
-NO_CHECK = {"key": "none", "tone": "neutral", "icon": "empty", "label": "chưa kiểm", "lines": [], "checked_at": None}
-FIELD_NAMES = {"customer": "khách hàng", "thickness_mic": "Dày", "width_mm": "Rộng", "length_mm": "Dài",
+NO_CHECK = {"key": "none", "tone": "neutral", "icon": "empty", "label": "—", "lines": [], "source": None}
+PENDING = {"key": "pending", "tone": "neutral", "icon": "quarter", "label": "Đang tính…", "lines": [], "source": None}
+FIELD_NAMES = {"customer": "Khách hàng", "thickness_mic": "Dày", "width_mm": "Rộng", "length_mm": "Dài",
                "net_kg": "Sau trừ bì"}
-REASONS = {
-    "plan_conflict": "kế hoạch lệch nhau",
-    "no_plan": "chưa có kế hoạch",
-    "no_photo_time": "không rõ ảnh",
-    "length_ditto": "Dài có thể là dấu chép xuống",
+INCOMPLETE_REASONS = {
+    "length_ditto": "Dài",
+    "no_photo_time": "ảnh rõ",
 }
 STATUS = {  # key: (tone, progress-circle icon, label)
     "ok": ("success", "check", "OK"),
-    "over_limit": ("warning", "half", "vượt ngưỡng · chưa đọc lại"),
+    "over_limit": ("warning", "half", "Lệch cân"),
 }
 
 
@@ -27,8 +26,9 @@ def kg(value):
     return f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
-def signed(value, digits):
-    return f"{value:+.{digits}f}".replace(".", ",").replace("-", "−")
+def is_pending(conn: sqlite3.Connection, sheet_id: int) -> bool:
+    """True while a recheck request for this sheet is waiting in `weight_recheck`."""
+    return conn.execute("SELECT 1 FROM weight_recheck WHERE sheet_id = ?", (sheet_id,)).fetchone() is not None
 
 
 def row_views(conn: sqlite3.Connection, sheet_id: int) -> dict:
@@ -37,34 +37,76 @@ def row_views(conn: sqlite3.Connection, sheet_id: int) -> dict:
     return {row_id: _view(conn, check) for row_id, check in checks.items()}
 
 
+def sheet_weights(conn: sqlite3.Connection, sheet_id: int, row_ids=None) -> tuple[bool, dict]:
+    """(pending, {row id: view}) for every non-invalid row of a sheet. Pending overrides stored checks."""
+    if row_ids is None:
+        row_ids = [r[0] for r in conn.execute(
+            "SELECT id FROM rows WHERE sheet_id = ? AND invalid = 0 ORDER BY position, id", (sheet_id,))]
+    if is_pending(conn, sheet_id):
+        return True, {row_id: dict(PENDING) for row_id in row_ids}
+    views = row_views(conn, sheet_id)
+    return False, {row_id: views.get(row_id, dict(NO_CHECK)) for row_id in row_ids}
+
+
 def _view(conn, check):
     status, reason = check["status"], check["reason"]
+    lines = []
+    source = None
     if status in STATUS:
         tone, icon, label = STATUS[status]
+        if check["target_kg"] is not None:
+            lines.append(f"Kế hoạch {kg(check['target_kg'])} kg")
+            lines.append(f"Thực tế {kg(check['net_kg'])} kg")
+            if status == "over_limit" and check["diff_kg"] is not None:
+                word = "Dư" if check["diff_kg"] > 0 else "Thiếu"
+                lines.append(f"{word} {kg(abs(check['diff_kg']))} kg")
+        if check["plan_file_id"] is not None:
+            source = _source(conn, check)
     elif status == "no_rule":
-        tone, icon, label = "neutral", "dashed", f"không kiểm được: {REASONS.get(reason, reason)}"
+        tone, icon = "neutral", "dashed"
+        if reason == "plan_conflict":
+            tone, icon, label = "info", "half", "KH chưa rõ"
+            conflict = _conflict_line(conn, check)
+            if conflict:
+                lines.append(conflict)
+            if check["plan_file_id"] is not None:
+                source = _plan_name(conn, check["plan_file_id"])
+        else:
+            label = "Chưa có KH"
+            if check["plan_file_id"] is not None:
+                source = _source(conn, check)
     else:
-        tone, icon = "warning", "dashed"
-        label = f"chưa kiểm được: {REASONS[reason]}" if reason in REASONS else (
-            f"chưa kiểm được: thiếu {FIELD_NAMES.get(reason, reason)}")
-    lines = []
-    if check["target_kg"] is not None:
-        lines.append(f"Mục tiêu {kg(check['target_kg'])} kg · thực tế {kg(check['net_kg'])} kg "
-                     f"({signed(check['diff_kg'], 2)} kg, {signed(check['diff_pct'], 1)}%)")
-        lines.append(f"Ngưỡng: {kg(check['tolerance_pct'])}% hoặc {kg(check['tolerance_floor_kg'])} kg, "
-                     "lấy số lớn hơn")
-    if check["plan_file_id"] is not None:
-        lines.append(_source(conn, check))
-    return {"key": status, "tone": tone, "icon": icon, "label": label, "lines": lines,
-            "checked_at": check["checked_at"]}
+        tone, icon, label = "warning", "dashed", "Thiếu số"
+        what = INCOMPLETE_REASONS.get(reason) or FIELD_NAMES.get(reason, reason)
+        if what:
+            lines.append(f"Thiếu: {what}")
+    return {"key": status, "tone": tone, "icon": icon, "label": label, "lines": lines, "source": source}
+
+
+def _conflict_line(conn, check):
+    ids = json.loads(check["plan_line_ids"] or "[]")
+    if not ids:
+        return None
+    placeholders = ", ".join("?" * len(ids))
+    rows = conn.execute(
+        f"SELECT id, sheet, row FROM plan_lines WHERE id IN ({placeholders}) ORDER BY row, id", ids
+    ).fetchall()
+    if not rows:
+        return None
+    nums = ", ".join(str(r["row"]) for r in rows)
+    return f"{len(rows)} dòng KH khác nhau: dòng {nums}"
+
+
+def _plan_name(conn, file_id):
+    row = conn.execute("SELECT display_name FROM plan_files WHERE id = ?", (file_id,)).fetchone()
+    return _file_name(row["display_name"]) if row else f"KHSX #{file_id}"
 
 
 def _source(conn, check):
     """`KHSX <file> · dòng <n>` for one line, `KHSX <file> · <k> dòng` for several (K5); the worksheet name joins the
     one-line form when the file has more than one worksheet with that row number (K16)."""
     ids = json.loads(check["plan_line_ids"] or "[]")
-    name = conn.execute("SELECT display_name FROM plan_files WHERE id = ?", (check["plan_file_id"],)).fetchone()
-    name = _file_name(name["display_name"]) if name else f"KHSX #{check['plan_file_id']}"
+    name = _plan_name(conn, check["plan_file_id"])
     if len(ids) > 1:
         return f"{name} · {len(ids)} dòng"
     line = conn.execute("SELECT sheet, row FROM plan_lines WHERE id = ?", (ids[0],)).fetchone() if ids else None

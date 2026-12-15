@@ -8,6 +8,7 @@ import sqlite3
 from typing import Optional
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from hasc.db import get_sheet_by_id, get_sheet_data
@@ -17,7 +18,7 @@ from hasc.web.auth import get_db
 from hasc.web.corrections import _stale, apply_values
 from hasc.web.errors import AppError
 from hasc.web.roles import require_role
-from hasc.web.weight_view import NO_CHECK, row_views
+from hasc.web.weight_view import sheet_weights
 
 router = APIRouter()
 
@@ -73,7 +74,7 @@ def review_table(conn: sqlite3.Connection, sheet_id: int) -> dict:
             top.append({"text": column["group"], "colspan": 1, "rowspan": 1, "pinned": False})
             bottom.append(column)
     table, flagged = [], 0
-    weight = row_views(conn, sheet_id)  # joined by row id, never by roll code (K16)
+    weight_pending, weight = sheet_weights(conn, sheet_id, [r["id"] for r in rows])  # joined by row id, never by roll code (K16)
     for number, row in enumerate(rows, start=1):
         cells = []
         for column in columns:
@@ -85,9 +86,10 @@ def review_table(conn: sqlite3.Connection, sheet_id: int) -> dict:
                           if column["numeric"] else str(value),
                           "inherited": bool(cell.get("inherited")), "flag": FLAG_CLASS.get(flag),
                           "flag_label": FLAG_LABELS.get(flag), "note": cell.get("note")})
-        table.append({"number": number, "row_key": str(row["row_key"]), "cells": cells,
-                      "weight": weight.get(row["id"], NO_CHECK)})
-    return {"columns": columns, "top": top, "bottom": bottom, "rows": table, "flagged": flagged}
+        table.append({"id": row["id"], "number": number, "row_key": str(row["row_key"]), "cells": cells,
+                      "weight": weight[row["id"]]})
+    return {"columns": columns, "top": top, "bottom": bottom, "rows": table, "flagged": flagged,
+            "weight_pending": weight_pending}
 
 
 def review_history(conn: sqlite3.Connection, sheet_id: int) -> list[dict]:
@@ -109,6 +111,19 @@ class ReviewRequest(BaseModel):
     row_keys: list[str]
     rows: list[dict[str, Optional[str]]]
     confirm: bool = False
+
+
+@router.get("/api/sheets/{sheet_id}/weights")
+def api_sheet_weights(sheet_id: int,
+                      user: dict = Depends(require_role("view_sheet_numbers")),
+                      conn: sqlite3.Connection = Depends(get_db)):
+    if not get_sheet_by_id(conn, sheet_id):
+        raise AppError("not_found", "Không tìm thấy biểu mẫu", 404)
+    pending, weights = sheet_weights(conn, sheet_id)
+    return JSONResponse(
+        {"pending": pending, "rows": {str(row_id): view for row_id, view in weights.items()}},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.post("/api/sheets/{sheet_id}/review")

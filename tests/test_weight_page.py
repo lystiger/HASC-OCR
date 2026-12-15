@@ -44,12 +44,24 @@ class RollTable(HTMLParser):
         attrs = dict(attrs)
         classes = (attrs.get("class") or "").split()
         if tag == "td" and "wc" in classes:
-            self._cell = {"key": attrs.get("data-weight"), "label": "", "pop": ""}
+            self._cell = {"id": attrs.get("data-row-id"), "key": attrs.get("data-weight"),
+                          "label": "", "pop": [], "button": False, "tone": None, "icon": None}
             self.rows.append(self._cell)
+        elif self._cell is not None and tag == "button" and "wc__btn" in classes:
+            self._cell["button"] = True
         elif self._cell is not None and tag == "span" and "status-text" in classes:
             self._into = "label"
+            for cls in classes:
+                if cls.startswith("status-text--"):
+                    self._cell["tone"] = cls.split("--", 1)[1]
+        elif self._cell is not None and tag == "svg" and "status-icon" in classes:
+            for cls in classes:
+                if cls.startswith("status-icon--"):
+                    self._cell["icon"] = cls.split("--", 1)[1]
         elif self._cell is not None and tag == "div" and "wc__pop" in classes:
             self._into = "pop"
+        elif self._cell is not None and self._into == "pop" and tag == "p":
+            self._cell["pop"].append("")
 
     def handle_endtag(self, tag):
         if tag == "td":
@@ -58,14 +70,19 @@ class RollTable(HTMLParser):
             self._into = None if tag == "div" or self._into == "label" else self._into
 
     def handle_data(self, data):
-        if self._cell is not None and self._into:
-            self._cell[self._into] += data
+        if self._cell is not None and self._into == "label":
+            self._cell["label"] += data
+        elif self._cell is not None and self._into == "pop" and self._cell["pop"]:
+            self._cell["pop"][-1] += data
 
     def labels(self):
         return [" ".join(r["label"].split()) for r in self.rows]
 
+    def pop_lines(self):
+        return [[" ".join(p.split()) for p in r["pop"]] for r in self.rows]
+
     def pops(self):
-        return [" ".join(r["pop"].split()) for r in self.rows]
+        return [" ".join(lines) for lines in self.pop_lines()]
 
 
 class PageDb(WeightDb):
@@ -196,35 +213,94 @@ class Display(PageDb):
         self.conn.commit()
         return sheet, rows, late
 
-    def test_a11_every_status_shows_as_text_and_a_row_with_no_check_says_chua_kiem(self):
+    def test_a11_every_status_shows_as_short_text_and_no_check_shows_dash(self):
         sheet, rows, late = self.build()
-        table, _ = self.detail(sheet)
-        self.assertEqual(table.labels(), ["OK", "vượt ngưỡng · chưa đọc lại", "không kiểm được: kế hoạch lệch nhau",
-                                          "không kiểm được: chưa có kế hoạch", "không kiểm được: chưa có kế hoạch",
-                                          "chưa kiểm được: thiếu Dài", "chưa kiểm được: không rõ ảnh", "OK",
-                                          "chưa kiểm"])
+        table, html = self.detail(sheet)
+        self.assertIn('<th rowspan="2" class="wc-head" scope="col">Cân</th>', html)
+        self.assertEqual(table.labels(), ["OK", "Lệch cân", "KH chưa rõ", "Chưa có KH", "Chưa có KH",
+                                          "Thiếu số", "Thiếu số", "OK", "—"])
         self.assertEqual([r["key"] for r in table.rows], ["ok", "over_limit", "no_rule", "no_rule", "no_rule",
                                                           "incomplete", "incomplete", "ok", "none"])
+        self.assertFalse(table.rows[3]["button"])  # no_plan without plan_file_id: no empty popover
+        self.assertFalse(table.rows[8]["button"])  # no check: no popover
 
     def test_a11_two_rows_sharing_a_roll_code_show_their_own_results(self):
         sheet, (ok, over, *_), _ = self.build()
         table, _ = self.detail(sheet)
-        self.assertEqual(table.labels()[:2], ["OK", "vượt ngưỡng · chưa đọc lại"])
-        self.assertIn("thực tế 49,7 kg", table.pops()[0])
-        self.assertIn("thực tế 40 kg", table.pops()[1])
+        self.assertEqual(table.labels()[:2], ["OK", "Lệch cân"])
+        self.assertIn("Thực tế 49,7 kg", table.pops()[0])
+        self.assertIn("Thực tế 40 kg", table.pops()[1])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rows WHERE row_key = '7'").fetchone()[0], 2)
 
-    def test_a11_the_numbers_behind_a_status_are_the_target_the_source_and_the_check_time(self):
+    def test_a11_popover_shows_short_numbers_and_source_without_tolerance_percent_or_time(self):
         sheet, *_ = self.build()
         table, text = self.detail(sheet)
+        ok_pop = table.pops()[0]
+        self.assertEqual(ok_pop, "Kế hoạch 49,7 kg Thực tế 49,7 kg KHSX 12.11 · dòng 12")
         over = table.pops()[1]
-        self.assertIn("Mục tiêu 49,7 kg · thực tế 40 kg (−9,70 kg, −19,5%)", over)
-        self.assertIn("Ngưỡng: 5% hoặc 1 kg, lấy số lớn hơn", over)
-        self.assertIn("KHSX 12.11 · dòng 12", over)
-        self.assertIn("Kiểm lúc", over)
+        self.assertEqual(over, "Kế hoạch 49,7 kg Thực tế 40 kg Thiếu 9,7 kg KHSX 12.11 · dòng 12")
+        for forbidden in ("Ngưỡng", "%", "Kiểm lúc", "Mục tiêu"):
+            self.assertNotIn(forbidden, over)
+        self.assertEqual(table.pops()[2], "2 dòng KH khác nhau: dòng 13, 14 KHSX 12.11")
+        self.assertEqual(table.pops()[5], "Thiếu: Dài")
+        self.assertEqual(table.pops()[6], "Thiếu: ảnh rõ")
         self.assertIn("KHSX 12.11 · 2 dòng", table.pops()[7])  # two lines agreeing within 1%
         self.assertEqual(table.pops()[8], "")  # no check yet: nothing to show
         self.assertIn('role="tooltip"', text)
+
+    def test_over_limit_shows_thieu_when_lighter_and_du_when_heavier(self):
+        self.plan({"kl": 49.7}, name="KHSX 12.26.xlsx")
+        sheet, _ = self.sheet({"net_kg": "40"}, {"net_kg": "59.4"})
+        self.check(sheet)
+        table, _ = self.detail(sheet)
+        self.assertEqual(table.labels(), ["Lệch cân", "Lệch cân"])
+        self.assertEqual(table.pops()[0], "Kế hoạch 49,7 kg Thực tế 40 kg Thiếu 9,7 kg KHSX 12.26 · dòng 12")
+        self.assertEqual(table.pops()[1], "Kế hoạch 49,7 kg Thực tế 59,4 kg Dư 9,7 kg KHSX 12.26 · dòng 12")
+
+    def test_conflict_popover_lists_real_plan_line_numbers(self):
+        file_id, _ = self.plan({"customer": "OTHER", "kl": 30}, name="KHSX 12.26.xlsx")
+        self.line(file_id, 18, customer="CONFLICT", kl=49.7)
+        self.line(file_id, 25, customer="CONFLICT", kl=60.0)
+        self.conn.commit()
+        sheet, _ = self.sheet({"customer": "CONFLICT", "net_kg": "50"})
+        self.check(sheet)
+        table, _ = self.detail(sheet)
+        self.assertEqual(table.labels(), ["KH chưa rõ"])
+        self.assertEqual(table.pops()[0], "2 dòng KH khác nhau: dòng 18, 25 KHSX 12.26")
+
+    def test_w4_conflict_across_worksheets_keeps_the_short_row_list(self):
+        file_id, _ = self.plan({"customer": "OTHER", "kl": 30}, name="KHSX 12.26.xlsx")
+        self.line(file_id, 21, sheet="Trang A", customer="CONFLICT", kl=49.7)
+        self.line(file_id, 35, sheet="Trang B", customer="CONFLICT", kl=60.0)
+        self.conn.commit()
+        sheet, _ = self.sheet({"customer": "CONFLICT", "net_kg": "50"})
+        self.check(sheet)
+        table, _ = self.detail(sheet)
+        self.assertEqual(table.pops()[0], "2 dòng KH khác nhau: dòng 21, 35 KHSX 12.26")
+
+    def test_unclear_plan_and_no_plan_use_different_icons(self):
+        file_id, _ = self.plan({"customer": "OTHER", "kl": 30}, name="KHSX 12.26.xlsx")
+        self.line(file_id, 18, customer="CONFLICT", kl=49.7)
+        self.line(file_id, 25, customer="CONFLICT", kl=60.0)
+        self.conn.commit()
+        sheet, _ = self.sheet({"customer": "CONFLICT", "net_kg": "50"}, {"customer": "NOBODY", "net_kg": "50"})
+        self.check(sheet)
+        table, text = self.detail(sheet)
+        self.assertEqual(table.labels(), ["KH chưa rõ", "Chưa có KH"])
+        self.assertIn('status-text--info"><svg class="status-icon status-icon--half', text)
+        self.assertIn('status-text--neutral"><svg class="status-icon status-icon--dashed', text)
+
+    def test_incomplete_reasons_show_short_field_and_ditto_or_photo_names(self):
+        self.plan({"kl": 49.7}, name="KHSX 12.26.xlsx")
+        sheet, _ = self.sheet(
+            {"net_kg": ("49.7", "doubt")},       # net_kg blocked
+            {"length_mm": "11"},                  # length_ditto (below row 1's 1000)
+            {"no_photo": True},                   # no_photo_time
+        )
+        self.check(sheet)
+        table, _ = self.detail(sheet)
+        self.assertEqual(table.labels(), ["Thiếu số", "Thiếu số", "Thiếu số"])
+        self.assertEqual(table.pops(), ["Thiếu: Sau trừ bì", "Thiếu: Dài", "Thiếu: ảnh rõ"])
 
     def test_a11_the_worksheet_name_joins_the_source_when_two_worksheets_have_that_row(self):
         file_id, _ = self.plan({"kl": 49.7}, name="KHSX 12.11.xlsx")
@@ -235,16 +311,16 @@ class Display(PageDb):
         table, _ = self.detail(sheet)
         self.assertIn("KHSX 12.11 · KHSX 12.26 · dòng 12", table.pops()[0])
 
-    def test_a11_a_sheet_with_no_checks_at_all_still_says_chua_kiem_on_every_row(self):
+    def test_a11_a_sheet_with_no_checks_at_all_still_says_dash_on_every_row(self):
         sheet, _ = self.sheet({}, {}, {})
         table, _ = self.detail(sheet)
-        self.assertEqual(table.labels(), ["chưa kiểm"] * 3)
+        self.assertEqual(table.labels(), ["—"] * 3)
 
-    def test_a11_a_daily_sheet_row_is_never_checked_and_says_chua_kiem(self):
+    def test_a11_a_daily_sheet_row_is_never_checked_and_says_dash(self):
         self.plan({"kl": 49.7})
         sheet, _ = self.sheet({}, layout="daily")
         self.check(sheet)
-        self.assertEqual(self.detail(sheet)[0].labels(), ["chưa kiểm"])
+        self.assertEqual(self.detail(sheet)[0].labels(), ["—"])
 
     def test_a11_a_reviewed_sheet_shows_its_checks_read_only(self):
         self.plan({"kl": 49.7})
@@ -253,6 +329,81 @@ class Display(PageDb):
         self.conn.execute("UPDATE sheets SET status = 'reviewed' WHERE id = ?", (sheet,))
         self.conn.commit()
         self.assertEqual(self.detail(sheet)[0].labels(), ["OK"])
+
+
+class PendingAndEndpoint(PageDb):
+    """Pending recheck state from `weight_recheck` and the read-only `/api/sheets/{id}/weights` endpoint."""
+
+    def test_queued_sheet_shows_pending_on_every_row_until_drained(self):
+        self.plan({"kl": 49.7}, name="KHSX 12.26.xlsx")
+        sheet, rows = self.sheet({"net_kg": "40"}, {"net_kg": "49.5"})
+        self.check(sheet)
+        before, _ = self.detail(sheet)
+        self.assertEqual(before.labels(), ["Lệch cân", "OK"])
+
+        # Saving queues the sheet in weight_recheck; page load shows Đang tính… in place of the old results.
+        keys, values = save_values(self.conn, sheet, {0: {"net_kg": "49.7"}})
+        res = self.client.post(f"/api/sheets/{sheet}/review", json={
+            "version": 1, "row_keys": keys, "confirm": False,
+            "rows": [{k: (None if v is None else str(v)) for k, v in r.items()} for r in values]})
+        self.assertEqual(res.status_code, 200, res.text)
+        pending_table, _ = self.detail(sheet)
+        self.assertEqual(pending_table.labels(), ["Đang tính…", "Đang tính…"])
+        self.assertEqual([r["key"] for r in pending_table.rows], ["pending", "pending"])
+        self.assertEqual([r["tone"] for r in pending_table.rows], ["neutral", "neutral"])
+        self.assertEqual([r["icon"] for r in pending_table.rows], ["quarter", "quarter"])
+        self.assertTrue(all(not r["button"] for r in pending_table.rows))
+
+        # JSON endpoint reports pending=True while queued.
+        api_pending = self.client.get(f"/api/sheets/{sheet}/weights")
+        self.assertEqual(api_pending.status_code, 200)
+        body = api_pending.json()
+        self.assertTrue(body["pending"])
+        for row_id in rows:
+            self.assertEqual(body["rows"][str(row_id)]["label"], "Đang tính…")
+            self.assertEqual(body["rows"][str(row_id)]["key"], "pending")
+
+        # After drain, both page and JSON endpoint show the updated results and match each other.
+        self.assertEqual(self.drain().written, 1)
+        after, _ = self.detail(sheet)
+        api_done = self.client.get(f"/api/sheets/{sheet}/weights")
+        self.assertEqual(api_done.status_code, 200)
+        done_body = api_done.json()
+        self.assertFalse(done_body["pending"])
+        self.assertEqual(after.labels(), ["OK", "OK"])
+        for cell, lines in zip(after.rows, after.pop_lines()):
+            view = done_body["rows"][cell["id"]]
+            self.assertEqual(cell["label"], view["label"])
+            self.assertEqual(cell["key"], view["key"])
+            expected_lines = [*view["lines"], *([view["source"]] if view["source"] else [])]
+            self.assertEqual(lines, expected_lines)
+
+    def test_weights_endpoint_enforces_same_auth_as_sheet_page(self):
+        self.plan({"kl": 49.7})
+        sheet, _ = self.sheet({})
+        self.check(sheet)
+
+        # Anonymous user is rejected
+        anon = TestClient(self.app)
+        self.assertEqual(anon.get(f"/api/sheets/{sheet}/weights").status_code, 401)
+
+        # Operator is forbidden
+        create_user(self.conn, "op", hash_password("pass"), role="operator")
+        op = TestClient(self.app)
+        self.assertEqual(op.post("/api/login", json={"username": "op", "password": "pass"}).status_code, 200)
+        self.assertEqual(op.get(f"/api/sheets/{sheet}/weights").status_code, 403)
+
+        # Boss and admin are allowed, matching view_sheet_numbers
+        for username, role in (("boss1", "boss"), ("admin1", "admin")):
+            create_user(self.conn, username, hash_password("pass"), role=role)
+            cli = TestClient(self.app)
+            self.assertEqual(cli.post("/api/login", json={"username": username, "password": "pass"}).status_code, 200)
+            res = cli.get(f"/api/sheets/{sheet}/weights")
+            self.assertEqual(res.status_code, 200)
+            self.assertFalse(res.json()["pending"])
+
+        # Missing sheet returns 404
+        self.assertEqual(self.client.get("/api/sheets/999999/weights").status_code, 404)
 
 
 class EndToEnd(PageDb):
@@ -284,9 +435,8 @@ class EndToEnd(PageDb):
             "SELECT c.* FROM weight_checks c JOIN rows r ON r.id = c.row_id WHERE c.sheet_id = ? ORDER BY r.position", (sheet_id,))]
         self.assertEqual(statuses, [("ok", None), ("ok", None), ("no_rule", "no_plan")])  # row 6 carries row 5's details
         table, _ = self.detail(sheet_id)
-        self.assertEqual(table.labels(), ["OK", "OK", "không kiểm được: chưa có kế hoạch"])
-        self.assertIn("Mục tiêu 49,7 kg · thực tế 49 kg", table.pops()[1])
-        self.assertIn("KHSX 12.11 · dòng 12", table.pops()[1])
+        self.assertEqual(table.labels(), ["OK", "OK", "Chưa có KH"])
+        self.assertEqual(table.pops()[1], "Kế hoạch 49,7 kg Thực tế 49 kg KHSX 12.11 · dòng 12")
 
 
 if __name__ == "__main__":

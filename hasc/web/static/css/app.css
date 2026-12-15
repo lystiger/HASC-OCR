@@ -2743,18 +2743,22 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 .review-table .is-pinned--code { position: sticky; left: 2.4rem; z-index: 1; box-shadow: 2px 0 0 var(--color-border); }
 .review-table thead .is-pinned { z-index: 3; }
 .review-table thead .is-pinned--number { position: sticky; left: 0; }
-/* Weight check status (spec K16): status text per roll row; the numbers behind it open on hover and tap. */
-.review-table .wc-head { min-width: 11rem; white-space: normal; }
-.review-table td.wc { padding: 0.25rem 0.5rem; min-width: 11rem; max-width: 15rem; vertical-align: middle; }
-.wc .status-text { white-space: normal; align-items: flex-start; font-size: 0.8rem; line-height: 1.25; text-align: left; }
-.wc .status-text .status-icon { flex: none; margin-top: 0.05rem; }
-.wc__btn { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: help; }
-.wc__btn:hover .status-text, .wc__btn[aria-expanded="true"] .status-text { text-decoration: underline dotted; text-underline-offset: 3px; }
+/* Weight check status (spec K16): short status label per roll row; details open on hover and tap. */
+.wc-hint { margin: 0 0 0.35rem; font-size: 0.8rem; }
+.wc-hint[hidden] { display: none; }
+.review-table .wc-head { min-width: 6.75rem; white-space: nowrap; }
+.review-table td.wc { padding: 0.25rem 0.5rem; min-width: 6.75rem; white-space: nowrap; vertical-align: middle; }
+.wc .status-text { white-space: nowrap; align-items: center; font-size: 0.8rem; line-height: 1.25; text-align: left; }
+.wc .status-text .status-icon { flex: none; }
+.wc__btn { display: inline-flex; align-items: center; max-width: 100%; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.wc__btn .status-text { text-decoration: underline dotted; text-underline-offset: 3px; }
+.wc__btn:hover .status-text, .wc__btn[aria-expanded="true"] .status-text { text-decoration-style: solid; }
 .wc__btn:focus-visible { outline: 2px solid var(--color-action); outline-offset: 2px; }
 .wc__pop { position: fixed; z-index: 30; box-sizing: border-box; width: max-content; max-width: min(22rem, calc(100vw - 1rem)); padding: 0.5rem 0.75rem; background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-popover); font-size: 0.8rem; line-height: 1.4; text-align: left; white-space: normal; }
 .wc__pop[hidden] { display: none; }
 .wc__pop p { margin: 0; }
 .wc__pop p + p { margin-top: 0.25rem; }
+.wc__src { font-size: 0.72rem; }
 .cell { width: 100%; min-width: 4.5rem; min-height: 32px; padding: 0.2rem 0.4rem; border: 2px solid transparent; background: transparent; font: inherit; color: var(--color-text); }
 .cell.num { font-family: var(--font-mono); text-align: right; min-width: 4rem; }
 .cell[data-field="customer"], .cell[data-field="film_type"] { min-width: 10rem; }
