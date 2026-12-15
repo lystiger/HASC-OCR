@@ -176,7 +176,7 @@ The working report above stays as it is. Two more downloads count only sheets wi
 
 - **Clean daily**: `GET /api/days/{date}/report?clean=1`, file `HASC_BaoCaoNgay_{date}-sach.xlsx`. No `Chưa xác nhận` note; a line shows `N cuộn lệch cân` for the rolls whose newest weight check is `over_limit`.
 - **Book**: `GET /api/book?period=week&date=YYYY-MM-DD` (Monday to Sunday of that date's week, file `bao-cao-tuan-{Monday}.xlsx`) or `GET /api/book?period=month&month=YYYY-MM` (`bao-cao-thang-{YYYY-MM}.xlsx`). One worksheet `dd-mm` per day that has a reviewed sheet, each fitted to one A4 page. When the period still has sheets that are not reviewed, each worksheet carries the line `N biểu mẫu chưa xác nhận trên hệ thống, hãy xác nhận trước khi in`. A period with no reviewed day returns 404 (`no_confirmed_days`); a bad date, month or period returns 422.
-- **Office screen**: the "Báo cáo sạch" form on `/office` (Ngày sạch, Tuần or Tháng, then Tải về) is a plain GET to `/office/book`. With nothing waiting it goes straight to the download; otherwise it shows the count and a link to Hồ sơ (`/office?status=unconfirmed&from=…&to=…`) and still offers the download.
+- **Office screen**: the "Báo cáo sạch" form on `/office` (Ngày sạch, Tuần or Tháng, then Tải về) is a plain GET to `/office/book`. With confirmed days and nothing waiting it goes straight to the download; otherwise it shows the count (an empty period shows `0 biểu mẫu chưa xác nhận` and the message) and a link to Hồ sơ (`/office?status=unconfirmed&from=…&to=…`) and still offers the download. Tháng is a Năm select and a Tháng select, so every month with a sheet can be reached.
 - Same roles as the working report. Print proof: `python scripts/book_print_proof.py evidence/v2.1.2`.
 
 ## Running Checks
