@@ -14,13 +14,48 @@
       <p class="page-header__sub">Biểu mẫu Cần kiểm tra, Đang kiểm tra và Lỗi (ưu tiên quá hạn lên đầu)</p>
     </div>
     <form method="get" action="/office/report" class="office-report" data-no-loading>
-      <label for="daily-report-date" class="office-report__label">Báo cáo sản xuất ngày</label>
+      <label for="daily-report-date" class="office-report__label">Bản nháp ngày</label>
       <div class="office-report__controls">
         <input type="date" id="daily-report-date" name="date" value="{{ yesterday }}" required />
-        {{ button("Tải báo cáo ngày", variant="primary", size="md", type="submit", icon_name="download") }}
+        {{ button("Tải bản nháp", variant="primary", size="md", type="submit", icon_name="download") }}
       </div>
     </form>
   </header>
+
+  <section class="office-book card" aria-labelledby="book-title">
+    <form method="get" action="/office/book" class="office-book__form" data-no-loading>
+      <div class="form-field office-book__period">
+        <span id="book-title" class="office-book__label">In báo cáo</span>
+        <div class="switcher" role="radiogroup" aria-labelledby="book-title">
+          <label class="switcher__option"><input type="radio" name="period" value="day" checked /><span>Ngày</span></label>
+          <label class="switcher__option"><input type="radio" name="period" value="week" /><span>Tuần</span></label>
+          <label class="switcher__option"><input type="radio" name="period" value="month" /><span>Tháng</span></label>
+        </div>
+      </div>
+      <div class="form-field office-book__day">
+        <label for="book-date">Ngày</label>
+        <input type="date" id="book-date" name="date" value="{{ yesterday }}" />
+      </div>
+      <div class="office-book__month">
+        <div class="form-field">
+          <label for="book-year">Năm</label>
+          <select id="book-year" name="year">
+            {% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="book-month">Tháng</label>
+          <select id="book-month" name="month">
+            {% for m in range(1, 13) %}<option value="{{ m }}"{% if m == this_month %} selected{% endif %}>{{ m }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="office-book__go">
+        {{ button("Tải bản in", variant="tertiary", size="md", type="submit", icon_name="download") }}
+      </div>
+    </form>
+    <p class="office-book__note">Chỉ gồm biểu mẫu đã xác nhận. Tuần: thứ Hai đến Chủ nhật.</p>
+  </section>
 
   <section class="office-summary" aria-label="Tổng hợp hàng chờ">
     <div class="office-tiles">
@@ -62,6 +97,9 @@
   <!-- Table card: aligned toolbar directly above the table -->
   <div class="card card--table office-table-card">
     <div class="office-toolbar">
+      {% if filters["from"] or filters["to"] %}
+      <p class="office-period">Kỳ {{ filters["from"]|vndate }} – {{ filters["to"]|vndate }}</p>
+      {% endif %}
       <form method="get" action="/office" class="filter-form office-filter-form" data-loading="Đang lọc...">
         <div class="form-field">
           <label for="machine-select">Máy</label>
@@ -95,10 +133,16 @@
             <option value="needs_review" {% if filters.status == 'needs_review' %}selected{% endif %}>Cần kiểm tra</option>
             <option value="in_review" {% if filters.status == 'in_review' %}selected{% endif %}>Đang kiểm tra</option>
             <option value="failed" {% if filters.status == 'failed' %}selected{% endif %}>Lỗi</option>
+            <option value="unconfirmed" {% if filters.status == 'unconfirmed' %}selected{% endif %}>Chưa xác nhận</option>
             <option value="reviewed" {% if filters.status == 'reviewed' %}selected{% endif %}>Đã kiểm tra</option>
             <option value="all" {% if filters.status == 'all' %}selected{% endif %}>Tất cả trạng thái</option>
           </select>
         </div>
+
+        {% if filters["from"] or filters["to"] %}
+        <input type="hidden" name="from" value="{{ filters['from'] }}" />
+        <input type="hidden" name="to" value="{{ filters['to'] }}" />
+        {% endif %}
 
         <div class="filter-form__actions">
           {{ button("Lọc", variant="tertiary", size="md", type="submit") }}
@@ -112,7 +156,7 @@
 
     <!-- Sheet List Container with HTMX Polling and Fallback Plain Page -->
     <div id="office-sheet-list"
-         hx-get="/office/sheets/partial?machine={{ filters.machine }}&date={{ filters.date }}&shift={{ filters.shift }}&status={{ filters.status }}"
+         hx-get="/office/sheets/partial?machine={{ filters.machine }}&date={{ filters.date }}&shift={{ filters.shift }}&status={{ filters.status }}&from={{ filters.from }}&to={{ filters.to }}"
          hx-trigger="every 5s"
          hx-swap="innerHTML">
       {% include "office_sheets_partial.html" %}

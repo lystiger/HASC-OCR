@@ -4576,6 +4576,187 @@ html.js .choice__submit {
   z-index: 60;
 }
 
+/* Period form on the office screen (decision 010): In báo cáo: Ngày / Tuần / Tháng and one download. With JavaScript only the
+   field the choice needs shows; without it both show and the server reads the one the choice names. */
+.office-book {
+  margin-bottom: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+}
+
+.office-book__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4) var(--space-5);
+  margin: 0;
+}
+
+.office-book .form-field.office-book__period {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.office-book__label,
+.office-book .form-field > label {
+  display: block;
+  height: 1rem;
+  padding: 0;
+  margin: 0 0 var(--space-2);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-muted);
+  line-height: 1rem;
+}
+
+.office-book .form-field {
+  flex: 0 1 11rem;
+  min-width: 9rem;
+  margin: 0;
+}
+
+.office-book .office-book__month {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-4);
+}
+
+.office-book .office-book__month .form-field {
+  flex: 0 1 8rem;
+  min-width: 6rem;
+}
+
+.office-book__note {
+  margin: var(--space-3) 0 0;
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+}
+
+html.js .office-book:has(input[value="day"]:checked) .office-book__month,
+html.js .office-book:has(input[value="week"]:checked) .office-book__month,
+html.js .office-book:has(input[value="month"]:checked) .office-book__day {
+  display: none;
+}
+
+/* Carbon content switcher: three square segments in one row, the chosen one dark. */
+.switcher {
+  display: inline-flex;
+  border: 1px solid var(--color-field-border);
+}
+
+.switcher__option {
+  position: relative;
+  display: flex;
+  margin: 0;
+}
+
+.switcher__option + .switcher__option {
+  border-left: 1px solid var(--color-field-border);
+}
+
+.switcher__option input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.switcher__option span {
+  display: flex;
+  align-items: center;
+  min-height: calc(2.5rem - 2px); /* with the 1 px frame, 40 px: level with the fields and the button */
+  padding: 0 var(--space-5);
+  font-size: 0.875rem;
+  color: var(--color-text);
+  background: var(--color-surface);
+  white-space: nowrap;
+  transition: background-color 70ms cubic-bezier(0, 0, 0.38, 0.9);
+}
+
+.switcher__option:hover span {
+  background: var(--cds-background-hover);
+}
+
+.switcher__option input:checked + span {
+  background: var(--color-text);
+  color: var(--color-on-dark);
+}
+
+.switcher__option input:focus-visible + span {
+  outline: 2px solid var(--color-action);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 3px var(--cds-focus-inset);
+}
+
+.book-result__count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+}
+
+.book-result__note,
+.book-result__empty {
+  margin: 0 0 var(--space-5);
+}
+
+.book-result__empty {
+  font-size: 1.125rem;
+}
+
+@media (max-width: 600px) {
+  .office-book {
+    padding: var(--space-4);
+  }
+
+  .office-book__period,
+  .switcher {
+    display: flex;
+    width: 100%;
+  }
+
+  .switcher__option {
+    flex: 1 1 0;
+  }
+
+  .switcher__option span {
+    width: 100%;
+    justify-content: center;
+    padding: 0 var(--space-3);
+  }
+
+  .office-book .form-field,
+  .office-book__go,
+  .office-book .office-book__month {
+    flex: 1 1 100%;
+  }
+
+  .office-book .office-book__month .form-field {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .office-book__go .btn {
+    width: 100%;
+  }
+}
+
+.office-period {
+  margin: 0 0 var(--space-4);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.book-result__count {
+  padding: var(--space-4) var(--space-5);
+}
+
+.book-result__count .cds-link {
+  padding: 0;
+}
+
 /* Basic tour (static/js/tour.js): a grey scrim with the step's target cut out and ringed in the focus colour, and a card
    beside it. Everything under it is inert, so the page cannot be clicked. */
 .tour {

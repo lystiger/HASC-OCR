@@ -428,8 +428,8 @@ class NoBrowserDefaults(PagesCase):
                 names.append((path, attrs["name"]))
                 self.assertTrue(attrs.get("id"), (path, attrs))
                 self.assertRegex(attrs.get("value") or "2026-01-01", r"^\d{4}-\d{2}-\d{2}$")
-        self.assertEqual(sorted(n for _, n in names), ["date", "date", "production_date", "production_date"])
-        self.assertEqual(len(names), len(set(names)) + 1)  # /office has two: the daily report and the filter
+        self.assertEqual(sorted(n for _, n in names), ["date", "date", "date", "production_date", "production_date"])
+        self.assertEqual(len(names), len(set(names)) + 2)  # /office has three: the daily report, the clean period and the filter
         self.assertIn(("/office", "date"), names)
         self.assertIn(("/operator", "production_date"), names)
 
@@ -443,9 +443,12 @@ class NoBrowserDefaults(PagesCase):
         self.assertIn("qr_image", seen)
         self.assertIn("file_front", seen)
 
-    def test_checkboxes_and_radios_on_the_site_are_only_the_hidden_menu_switch(self):
+    def test_checkboxes_and_radios_on_the_site_are_only_the_hidden_menu_switch_and_the_period_choices(self):
         for path, client in self.pages().items():
             for attrs, _ in Controls(client.get(path).text).checks:
+                if path == "/office" and attrs.get("name") == "period":  # the In báo cáo Ngày / Tuần / Tháng switcher
+                    self.assertEqual(attrs.get("type"), "radio", path)
+                    continue
                 self.assertEqual(attrs.get("id"), "menu-toggle", path)
 
 class Layout(PagesCase):

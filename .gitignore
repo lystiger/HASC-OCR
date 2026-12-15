@@ -16,3 +16,4 @@ known_names.json
 *.db-shm
 !evidence/v2.1.1/tour/*.png
 evidence/v2.1.1/compare/
+!evidence/v2.1.2/*.png

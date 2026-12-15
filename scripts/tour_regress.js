@@ -54,12 +54,12 @@ async function f02SameTab(browser) {
   const context = await browser.newContext({ viewport: BIG, locale: "vi-VN" });
   const page = await context.newPage();
   await login(page, "moi");
-  check((await goTo(page, "4/7")) === "4/7", "F02 same tab, setup: the first login reaches 4/7", `F02 same tab, setup: 4/7 not reached (${await count(page)})`);
+  check((await goTo(page, "5/8")) === "5/8", "F02 same tab, setup: the first login reaches 5/8", `F02 same tab, setup: 5/8 not reached (${await count(page)})`);
   await page.goto(`${base}/logout`);
   const left = await page.evaluate(() => sessionStorage.length);
   check(left === 0, "F02: the logout page clears what the tour saved", `F02: ${left} sessionStorage item(s) survive the logout page`);
   await login(page, "moi");
-  check((await tourAt(page, "1/7")) === "1/7", "F02: a new login in the same tab starts at 1/7", `F02: a new login showed ${await count(page)}, the position of the login before`);
+  check((await tourAt(page, "1/8")) === "1/8", "F02: a new login in the same tab starts at 1/8", `F02: a new login showed ${await count(page)}, the position of the login before`);
   await context.close();
 }
 
@@ -67,7 +67,7 @@ async function f02OtherSessionSkipped(browser) {
   const context = await browser.newContext({ viewport: BIG, locale: "vi-VN" });
   const stale = await context.newPage();
   await login(stale, "moi");
-  check((await goTo(stale, "4/7")) === "4/7", "F02 probe, setup: the left-over tab is at 4/7", `F02 probe, setup: 4/7 not reached (${await count(stale)})`);
+  check((await goTo(stale, "5/8")) === "5/8", "F02 probe, setup: the left-over tab is at 5/8", `F02 probe, setup: 5/8 not reached (${await count(stale)})`);
 
   const other = await browser.newContext({ viewport: BIG, locale: "vi-VN" });
   const second = await other.newPage();
@@ -88,9 +88,9 @@ async function f02OtherSessionSkipped(browser) {
 
 async function f02ReplayStillCrossesPages(browser) {
   const { context, page } = await replayContext(browser, BIG);
-  check((await goTo(page, "4/7")) === "4/7" && page.url().endsWith("/operator"), "F02: a replay crosses to /operator within one login", `F02: the replay reached ${await count(page)} at ${page.url()}`);
+  check((await goTo(page, "5/8")) === "5/8" && page.url().endsWith("/operator"), "F02: a replay crosses to /operator within one login", `F02: the replay reached ${await count(page)} at ${page.url()}`);
   await page.reload();
-  check((await tourAt(page, "4/7")) === "4/7", "F02: a reload inside the login resumes 4/7", `F02: the reload gave ${await count(page)}`);
+  check((await tourAt(page, "5/8")) === "5/8", "F02: a reload inside the login resumes 5/8", `F02: the reload gave ${await count(page)}`);
   await context.close();
 }
 
@@ -108,7 +108,7 @@ async function f03f04(browser) {
   check(spot && link && Math.abs(spot.x - (link.x - 4)) < 1.5 && Math.abs(spot.y - (link.y - 4)) < 1.5, "F04: a resize that keeps the target moves the cut-out with it", `F04: cut-out ${JSON.stringify(spot)} against link ${JSON.stringify(link)}`);
   await page.setViewportSize(PHONE);
   await page.waitForTimeout(600);
-  check((await count(page)) === "2/7", "F04: shrinking to 375 px skips the hidden sidebar link, step 2 shows", `F04: after shrinking the tour shows ${await count(page)}`);
+  check((await count(page)) === "2/8", "F04: shrinking to 375 px skips the hidden sidebar link, step 2 shows", `F04: after shrinking the tour shows ${await count(page)}`);
   check(await page.evaluate(() => { const r = document.querySelector(".tour__spot").getBoundingClientRect(); return r.right > 0 && r.left < innerWidth; }), "F04: the cut-out is on screen", "F04: the cut-out is off screen");
   check(await inCard(page), "F04: focus is in the card after the skip", `F04: focus is on ${await focusOn(page)} after the skip`);
   await context.close();
@@ -122,7 +122,7 @@ async function phone(browser) {
   await page.mouse.click(3, PHONE.height - 3);
   check(await inCard(page), "F03 375: a click at the bottom edge keeps focus in the card", `F03 375: focus is on ${await focusOn(page)}`);
 
-  check((await goTo(page, "6/7")) === "6/7", "375 setup: step 6 reached", `375 setup: step 6 not reached (${await count(page)})`);
+  check((await goTo(page, "7/8")) === "7/8", "375 setup: step 7 (Biểu mẫu in) reached", `375 setup: step 7 not reached (${await count(page)})`);
   await page.waitForTimeout(500);
   const card = await page.locator(".tour__card").boundingBox();
   const target = await page.locator(".form-card").first().boundingBox();
@@ -138,14 +138,14 @@ async function phone(browser) {
 async function f07(browser) {
   for (const reducedMotion of ["no-preference", "reduce"]) {
     const seenSteps = [];
-    for (let want = 1; want <= 7; want++) {
+    for (let want = 1; want <= 8; want++) {
       const context = await browser.newContext({ viewport: BIG, locale: "vi-VN", reducedMotion });
       const page = await context.newPage();
       await login(page, "lan");
       await page.goto(`${base}/office`); await page.waitForTimeout(300);
       await page.click("#tour-help"); await page.click("[data-tour-start]");
       await page.locator(".tour__card").waitFor({ timeout: 5000 });
-      if ((await goTo(page, `${want}/7`)) !== `${want}/7`) { fail(`F07 ${reducedMotion} step ${want}: setup, the tour shows ${await count(page)}`); await context.close(); continue; }
+      if ((await goTo(page, `${want}/8`)) !== `${want}/8`) { fail(`F07 ${reducedMotion} step ${want}: setup, the tour shows ${await count(page)}`); await context.close(); continue; }
       await page.waitForTimeout(500);
       await page.setViewportSize(PHONE);
       await page.waitForTimeout(1000);
@@ -156,7 +156,7 @@ async function f07(browser) {
         return { target: rect(document.querySelector(step.target)), card: rect(document.querySelector(".tour__card")), next: rect(document.querySelector(".tour__next")), back: document.querySelector(".tour__back").hidden ? null : rect(document.querySelector(".tour__back")), skip: rect(document.querySelector(".tour__skip")) };
       });
       const inside = (r) => r.top >= -0.5 && r.bottom <= PHONE.height + 0.5 && r.left >= -0.5 && r.right <= PHONE.width + 0.5;
-      const label = `F07 ${reducedMotion} ${want}/7 -> ${shown}`;
+      const label = `F07 ${reducedMotion} ${want}/8 -> ${shown}`;
       const bad = ["target", "card", "next", "skip"].filter((k) => !inside(at[k])).concat(at.back && !inside(at.back) ? ["back"] : []);
       check(!bad.length, `${label}: target, card and buttons are in the 375x812 window`, `${label}: outside the window: ${bad.map((k) => `${k} ${at[k].top.toFixed(0)}-${at[k].bottom.toFixed(0)}`).join(", ")}`);
       seenSteps.push(shown);

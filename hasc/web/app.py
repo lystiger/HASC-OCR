@@ -34,6 +34,7 @@ from hasc.db import (
     update_user_password,
 )
 from hasc.excel import build_daily_report, daily_report_filename
+from hasc.web.book import parse_day, xlsx_response
 from hasc.web.accounts import (
     create_account,
     list_account_events,
@@ -577,6 +578,7 @@ def create_app(
     from hasc.web.forms import router as forms_router
     from hasc.web.plans_page import router as plans_router
     from hasc.web.tour import router as tour_router
+    from hasc.web.book import router as book_router
 
     app.include_router(operator_router)
     app.include_router(office_router)
@@ -590,6 +592,7 @@ def create_app(
     app.include_router(forms_router)
     app.include_router(plans_router)
     app.include_router(tour_router)
+    app.include_router(book_router)
 
     # -------------------------------------------------------------------------
     # API Routes: Section 4 Role Table Endpoints
@@ -681,32 +684,13 @@ def create_app(
     @app.get("/api/days/{production_date}/report")
     def api_daily_report(
         production_date: str,
+        clean: Optional[str] = None,
         user: dict = Depends(require_role("employee", "boss", "admin")),
         conn: sqlite3.Connection = Depends(get_db),
     ):
-        try:
-            if len(production_date) != 10:
-                raise ValueError
-            parsed_date = datetime.strptime(production_date, "%Y-%m-%d").date()
-        except ValueError:
-            raise AppError(
-                code="invalid_date",
-                message="Ngày sản xuất không hợp lệ (định dạng YYYY-MM-DD)",
-                status_code=422,
-            )
-
-        wb = build_daily_report(conn, parsed_date)
-        buf = io.BytesIO()
-        wb.save(buf)
-        excel_bytes = buf.getvalue()
-        filename = daily_report_filename(parsed_date)
-
-        return Response(
-            content=excel_bytes,
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
-            },
-        )
+        parsed_date = parse_day(production_date)
+        is_clean = clean in ("1", "true")
+        wb = build_daily_report(conn, parsed_date, clean=is_clean)
+        return xlsx_response(wb, daily_report_filename(parsed_date, clean=is_clean))
 
     return app

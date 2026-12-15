@@ -4,6 +4,9 @@ Each shift block has one line per machine + customer + film type + product code,
 net_kg over the valid rows of valid photos. Pending goods, waste and the signature are left blank for
 the office. A line that includes a sheet not yet Reviewed is marked `Chưa xác nhận`.
 
+Clean mode (`clean=True`, decision 010) counts only Reviewed sheets, so no line is marked `Chưa xác nhận`, and a
+line says `N cuộn lệch cân` for the rolls whose newest weight check is `over_limit`.
+
 A row's machine is the one written in its Máy cell (form A rev 3 writes it on the first row and whenever the
 machine changes), carried down the page; rows before any written machine use the machine picked at upload.
 
@@ -44,14 +47,18 @@ UNKNOWN_MACHINE = "chưa rõ máy"
 PENDING_NOTE = "Chưa xác nhận"
 UNREAD_NOTE = "Có khối lượng chưa đọc được, chưa cộng"
 UNCLEAR_MACHINE_NOTE = "Máy ghi không rõ: {}"
+OVER_LIMIT_NOTE = "{} cuộn lệch cân"
+UNCONFIRMED_WARNING = "{} biểu mẫu chưa xác nhận trên hệ thống, hãy xác nhận trước khi in"
+SKIPPED_DAYS_LINE = "Ngày chưa có báo cáo đã xác nhận: {}"
+WARNING_ROW = 4
 NET_COLUMN = 5
 ROLLS_COLUMN = 7
 NOTE_COLUMN = 9
 CARRIED_FIELDS = ("customer", "film_type", "thickness_mic", "width_mm", "length_mm")
 
 
-def daily_report_filename(production_date: date) -> str:
-    return f"HASC_BaoCaoNgay_{production_date.isoformat()}.xlsx"
+def daily_report_filename(production_date: date, clean: bool = False) -> str:
+    return f"HASC_BaoCaoNgay_{production_date.isoformat()}{'-ban-in' if clean else ''}.xlsx"
 
 
 def _text(cells: dict, field: str) -> str:
@@ -76,9 +83,21 @@ def _from_valid_photos(cells: dict, valid_photo_ids: set[int]) -> bool:
     return sources <= valid_photo_ids
 
 
-def _collect(conn, production_date: str):
+def _over_limit_rows(conn, sheet_id: int) -> set[int]:
+    """Ids of the sheet's rows whose newest weight check is `over_limit` (an older check is history)."""
+    found = conn.execute(
+        """SELECT c.row_id FROM weight_checks c
+           WHERE c.sheet_id = ? AND c.status = 'over_limit'
+             AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)""",
+        (sheet_id,),
+    )
+    return {row[0] for row in found}
+
+
+def _collect(conn, production_date: str, clean: bool = False):
     """Return (lines, leaders). lines maps (shift, machine) to {(layout, customer, film_type, code): totals};
-    leaders maps each shift to the ids of the users who uploaded its valid photos, first upload first."""
+    leaders maps each shift to the ids of the users who uploaded its valid photos, first upload first.
+    With `clean` only Reviewed sheets count."""
     lines = defaultdict(dict)
     leaders = defaultdict(list)
     carried_by_section = {}
@@ -86,6 +105,9 @@ def _collect(conn, production_date: str):
         zalo = is_zalo_sheet(sheet)
         if not zalo and sheet["machine"] not in MACHINES:
             continue
+        if clean and sheet["status"] != "reviewed":
+            continue
+        over_limit = _over_limit_rows(conn, sheet["id"]) if clean else set()
         photos = [photo for photo in get_photos_for_sheet(conn, sheet["id"]) if not photo["invalid"]]
         valid_photo_ids = {photo["id"] for photo in photos}
         for photo in photos:
@@ -120,7 +142,7 @@ def _collect(conn, production_date: str):
                 code = f"{thickness}x{width}x{_text(cells, 'length_mm')}"
             key = (layout, _text(cells, "customer"), _text(cells, "film_type"), code)
             line = section.setdefault(key, {"net": 0.0, "rolls": 0, "unconfirmed": False, "unread": False,
-                                            "unclear_machines": [], "zalo": False})
+                                            "unclear_machines": [], "zalo": False, "over_limit": 0})
             line["zalo"] = line["zalo"] or zalo
             as_written = _text(cells, "machine").strip()
             if written and written not in MACHINES and as_written not in line["unclear_machines"]:
@@ -130,6 +152,7 @@ def _collect(conn, production_date: str):
             unreadable = cells.get("net_kg", {}).get("flag") == "unreadable"
             line["unread"] = line["unread"] or unreadable or (net is None and bool(_text(cells, "net_kg")))
             line["rolls"] += 1
+            line["over_limit"] += row["id"] in over_limit
             line["unconfirmed"] = line["unconfirmed"] or sheet["status"] != "reviewed"
     return lines, leaders
 
@@ -144,15 +167,30 @@ def _write_values(ws, row: int, values, bold: bool = False) -> None:
             cell.font = Font(bold=True)
 
 
-def build_daily_report(conn, production_date: date) -> Workbook:
-    lines, leaders = _collect(conn, production_date.isoformat())
+def build_daily_report(conn, production_date: date, clean: bool = False) -> Workbook:
     wb = Workbook()
     ws = wb.active
     ws.title = "Báo cáo"
+    write_day(ws, conn, production_date, clean=clean)
+    return wb
+
+
+def write_day(ws, conn, production_date: date, clean: bool = False, unconfirmed: int = 0, one_page: bool = False,
+              skipped: list[date] = ()) -> None:
+    """Fill `ws` with the day's report. `unconfirmed` (the book) adds the warning line under the date, and `skipped`
+    (days of the period with no worksheet because nothing on them is confirmed) a second line in the same cell; a
+    skipped day always has a waiting sheet, so it never comes without the warning. `one_page` fits the sheet to one
+    A4 page, wide and tall."""
+    lines, leaders = _collect(conn, production_date.isoformat(), clean)
     last_column = len(HEADINGS)
     ws["A1"] = TITLE
     ws["A2"] = f"No: {FORM_NO}"
     ws["A3"] = f"Ngày sản xuất: {production_date.strftime('%d/%m/%Y')}"
+    if unconfirmed:
+        warning = UNCONFIRMED_WARNING.format(unconfirmed)
+        if skipped:
+            warning += "\n" + SKIPPED_DAYS_LINE.format(", ".join(f"{day:%d/%m}" for day in skipped))
+        ws.cell(row=WARNING_ROW, column=1, value=warning)
 
     row = 5
     for shift in SHIFTS:
@@ -175,6 +213,7 @@ def build_daily_report(conn, production_date: date) -> Workbook:
                 line = section[key]
                 notes = [PENDING_NOTE] * line["unconfirmed"] + [UNREAD_NOTE] * line["unread"]
                 notes += [UNCLEAR_MACHINE_NOTE.format(value) for value in line["unclear_machines"]]
+                notes += [OVER_LIMIT_NOTE.format(line["over_limit"])] * bool(line["over_limit"])
                 note = "; ".join(notes) or None
                 values = [machine, key[1], key[2], key[3], round(line["net"], 3), None, line["rolls"], None, note]
                 _write_values(ws, row, values)
@@ -198,8 +237,7 @@ def build_daily_report(conn, production_date: date) -> Workbook:
 
     for index, width in enumerate(COLUMN_WIDTHS, start=1):
         ws.column_dimensions[get_column_letter(index)].width = width
-    _finish(ws, last_column)
-    return wb
+    _finish(ws, last_column, one_page)
 
 
 def _band(ws, row: int, last_column: int) -> None:
@@ -244,7 +282,7 @@ def _total_row(ws, row: int, value_column: int, last_column: int) -> None:
     value.number_format = style.KG_FORMAT if value_column == NET_COLUMN else "0"
 
 
-def _finish(ws, last_column: int) -> None:
+def _finish(ws, last_column: int, one_page: bool = False) -> None:
     style.use_house_font(ws)
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_column)
     ws["A1"].font = style.font(ws["A1"], size=16, bold=True, color=style.ACCENT)
@@ -252,4 +290,15 @@ def _finish(ws, last_column: int) -> None:
     ws.row_dimensions[1].height = 30
     for cell in (ws["A2"], ws["A3"]):
         cell.font = style.font(cell, bold=True)
-    style.print_setup(ws)
+    if ws.cell(row=WARNING_ROW, column=1).value:
+        _warning_line(ws, last_column)
+    style.print_setup(ws, one_page=one_page)
+
+
+def _warning_line(ws, last_column: int) -> None:
+    ws.merge_cells(start_row=WARNING_ROW, start_column=1, end_row=WARNING_ROW, end_column=last_column)
+    cell = ws.cell(row=WARNING_ROW, column=1)
+    cell.font = style.font(cell, bold=True)
+    lines = str(cell.value).count("\n") + 1
+    cell.alignment = Alignment(vertical="center", wrap_text=lines > 1)
+    ws.row_dimensions[WARNING_ROW].height = 20 * lines

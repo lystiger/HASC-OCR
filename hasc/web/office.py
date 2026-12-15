@@ -6,7 +6,7 @@ import sqlite3
 from typing import Any, Optional
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Depends, Form, Request, Response
+from fastapi import APIRouter, Depends, Form, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
@@ -22,6 +22,8 @@ from hasc.db import (
     update_sheet_status,
 )
 from hasc.excel import build_page_workbook, page_filename
+from hasc.excel.book import unconfirmed_sql
+from hasc.web.book import FIRST_YEAR
 from hasc.images import display_copy
 from hasc.intake import MOVED_EVENT, UNSURE_UNMOVED, ZALO_FORM, machine_label, needs_check
 from hasc.web.auth import get_active_user, get_db
@@ -102,6 +104,7 @@ def format_time_waited(status_since: str | None, now_dt: datetime | None = None)
 
 
 ZALO_FILTER = "Zalo"  # the machine filter's choice for sheets whose machines are per row
+UNCONFIRMED_FILTER = "unconfirmed"  # the status filter's choice for every sheet not yet Reviewed
 
 
 def get_office_sheets(
@@ -113,6 +116,8 @@ def get_office_sheets(
     overdue_filter: bool | None = None,
     include_all_statuses: bool = False,
     now_dt: datetime | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
 ) -> list[dict]:
     """Query sheets for office screens.
     Default view shows Needs review, In review and Failed sheets, overdue first.
@@ -150,11 +155,19 @@ def get_office_sheets(
     if production_date:
         clauses.append("s.production_date = ?")
         params.append(production_date)
+    if date_from:
+        clauses.append("s.production_date >= ?")
+        params.append(date_from)
+    if date_to:
+        clauses.append("s.production_date <= ?")
+        params.append(date_to)
     if shift is not None:
         clauses.append("s.shift = ?")
         params.append(shift)
 
-    if status:
+    if status == UNCONFIRMED_FILTER:  # the sheets the book warns about
+        clauses.append(unconfirmed_sql("s"))
+    elif status:
         if status != "all":
             clauses.append("s.status = ?")
             params.append(status)
@@ -243,6 +256,8 @@ def _office_url(
     date: str | None = None,
     shift: int | None = None,
     status: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
 ) -> str:
     """Build a /office link preserving active filters."""
     params = []
@@ -254,7 +269,19 @@ def _office_url(
         params.append(("shift", str(shift)))
     if status:
         params.append(("status", status))
+    if date_from:
+        params.append(("from", date_from))
+    if date_to:
+        params.append(("to", date_to))
     return "/office?" + urlencode(params) if params else "/office"
+
+
+def year_choices(conn: sqlite3.Connection, today: date) -> list[int]:
+    """The years the period form offers, this one first, down to the year of the oldest sheet: a plain select works in
+    every browser and without JavaScript."""
+    oldest = conn.execute("SELECT MIN(substr(production_date, 1, 4)) FROM sheets").fetchone()[0]
+    first = int(oldest) if oldest and oldest.isdigit() else today.year
+    return list(range(today.year, min(max(first, FIRST_YEAR), today.year) - 1, -1))
 
 
 def render_office_screen(
@@ -265,6 +292,8 @@ def render_office_screen(
     date: str | None = None,
     shift: int | None = None,
     status: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
 ) -> HTMLResponse:
     sheets = get_office_sheets(
         conn=conn,
@@ -273,6 +302,8 @@ def render_office_screen(
         shift=shift,
         status=status,
         include_all_statuses=(status is not None),
+        date_from=date_from,
+        date_to=date_to,
     )
     queue_sheets = (
         sheets
@@ -284,6 +315,8 @@ def render_office_screen(
             shift=shift,
             status=None,
             include_all_statuses=False,
+            date_from=date_from,
+            date_to=date_to,
         )
     )
     summary = {
@@ -291,17 +324,17 @@ def render_office_screen(
         "needs_review": sum(1 for s in queue_sheets if s["status"] == "needs_review"),
         "in_review": sum(1 for s in queue_sheets if s["status"] == "in_review"),
         "failed": sum(1 for s in queue_sheets if s["status"] == "failed"),
-        "scoped": bool(machine or date or shift),
+        "scoped": bool(machine or date or shift or date_from or date_to),
         "urls": {
-            "total": _office_url(machine=machine, date=date, shift=shift),
-            "needs_review": _office_url(machine=machine, date=date, shift=shift, status="needs_review"),
-            "in_review": _office_url(machine=machine, date=date, shift=shift, status="in_review"),
-            "failed": _office_url(machine=machine, date=date, shift=shift, status="failed"),
+            "total": _office_url(machine=machine, date=date, shift=shift, date_from=date_from, date_to=date_to),
+            "needs_review": _office_url(machine=machine, date=date, shift=shift, status="needs_review", date_from=date_from, date_to=date_to),
+            "in_review": _office_url(machine=machine, date=date, shift=shift, status="in_review", date_from=date_from, date_to=date_to),
+            "failed": _office_url(machine=machine, date=date, shift=shift, status="failed", date_from=date_from, date_to=date_to),
         },
     }
     templates = request.app.state.templates
     yesterday = (datetime.now().date() - timedelta(days=1)).isoformat()
-    has_filters = bool(machine or date or shift is not None or status)
+    has_filters = bool(machine or date or shift is not None or status or date_from or date_to)
     return templates.TemplateResponse(
         request=request,
         name="office.html",
@@ -311,11 +344,15 @@ def render_office_screen(
             "summary": summary,
             "has_filters": has_filters,
             "yesterday": yesterday,
+            "years": year_choices(conn, datetime.now().date()),
+            "this_month": datetime.now().month,
             "filters": {
                 "machine": machine or "",
                 "date": date or "",
                 "shift": shift if shift is not None else "",
                 "status": status or "",
+                "from": date_from or "",
+                "to": date_to or "",
             },
         },
     )
@@ -329,6 +366,8 @@ def office_sheet_list_page(
     date: Optional[str] = None,
     shift: Optional[str] = None,
     status: Optional[str] = None,
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
     user: dict = Depends(require_role("view_all_sheets")),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -340,6 +379,8 @@ def office_sheet_list_page(
         date=date or None,
         shift=_shift_filter(shift),
         status=status or None,
+        date_from=date_from or None,
+        date_to=date_to or None,
     )
 
 
@@ -362,6 +403,8 @@ def office_sheets_partial(
     date: Optional[str] = None,
     shift: Optional[str] = None,
     status: Optional[str] = None,
+    date_from: Optional[str] = Query(None, alias="from"),
+    date_to: Optional[str] = Query(None, alias="to"),
     user: dict = Depends(require_role("view_all_sheets")),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -373,6 +416,8 @@ def office_sheets_partial(
         shift=_shift_filter(shift),
         status=status,
         include_all_statuses=(status is not None),
+        date_from=date_from or None,
+        date_to=date_to or None,
     )
     templates = request.app.state.templates
     return templates.TemplateResponse(

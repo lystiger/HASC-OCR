@@ -7,8 +7,10 @@ const EXTRA_SIZES = {
   1280: { width: 1280, height: 720, user: "minh", paths: ["/office", "/office/plans/4#line-41"] },
   1920: { width: 1920, height: 1080, user: "minh", paths: ["/office", "/office/plans/4#line-41"] },
 };
+const MONTH = new Date().toISOString().slice(0, 7);  // the month of the demo data (scripts/ui_seed.py dates are relative to today)
 const PAGES = {
-  minh: ["/office", "/office/sheets/1", "/office/sheets/2", "/office/sheets/3", "/office/sheets/6", "/office/upload",
+  minh: ["/office", `/office/book?period=month&month=${MONTH}`, "/office/book?period=month&month=2020-01",
+         "/office?status=unconfirmed&from=2000-01-01&to=2999-12-31", "/office/sheets/1", "/office/sheets/2", "/office/sheets/3", "/office/sheets/6", "/office/upload",
          "/office/forms", "/office/plans", "/office/plans/1", "/office/plans/3", "/office/plans/4#line-41", "/ai", "/admin/accounts",
          "/admin/accounts/history", "/account", "/change-password"],
   an: ["/operator"],
@@ -128,6 +130,31 @@ function measure(width) {
     if (el.value && !/^\d{4}-\d{2}-\d{2}$/.test(el.value)) out.push(`date #${el.id} would send "${el.value}"`);
     if (!shown && text.placeholder !== "dd/mm/yyyy") out.push(`date #${el.id} has no dd/mm/yyyy hint`);
   });
+
+  // The period form (decision 010): three segments and one download, all 40 px tall, with the one field the choice needs.
+  const book = document.querySelector(".office-book");
+  if (book) {
+    const form = book.querySelector("form");
+    if (!form || form.method !== "get" || !form.action.endsWith("/office/book")) out.push("the period form is not a plain GET to /office/book");
+    const radios = [...book.querySelectorAll('input[name="period"]')];
+    if (radios.map((r) => r.value).join() !== "day,week,month") out.push(`period choices are ${radios.map((r) => r.value)}`);
+    const field = [...book.querySelectorAll('select, input[type="text"]')].find(visible);
+    const fieldHeight = Math.round(field.getBoundingClientRect().height);  // 40 px, more on a wide screen where rem grows
+    const switcher = book.querySelector(".switcher").getBoundingClientRect();
+    if (Math.round(switcher.height) !== fieldHeight) out.push(`the period choices are ${Math.round(switcher.height)}px tall, the fields ${fieldHeight}px`);
+    const buttons = [...book.querySelectorAll("button[type=submit]")].filter(visible);
+    if (buttons.length !== 1) out.push(`${buttons.length} download buttons in the period form`);
+    else if (Math.round(buttons[0].getBoundingClientRect().height) !== fieldHeight) out.push(`download button is ${Math.round(buttons[0].getBoundingClientRect().height)}px, the fields ${fieldHeight}px`);
+    const shown = (sel) => [...book.querySelectorAll(sel)].some(visible);
+    for (const [value, day, month] of [["day", true, false], ["week", true, false], ["month", false, true]]) {
+      const radio = radios.find((r) => r.value === value);
+      radio.checked = true;
+      radio.dispatchEvent(new Event("change", { bubbles: true }));
+      if (shown(".office-book__day") !== day || shown(".office-book__month") !== month) out.push(`with "${value}" chosen the date field is ${shown(".office-book__day") ? "shown" : "hidden"} and the month field ${shown(".office-book__month") ? "shown" : "hidden"}`);
+    }
+    radios[0].checked = true;
+    if (doc.scrollWidth > width) out.push("the period form makes the page wider than the window");
+  }
 
   const heights = new Set();
   document.querySelectorAll('select, input[type="text"], input[type="password"], input[type="number"]').forEach((el) => {

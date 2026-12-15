@@ -129,4 +129,4 @@ class TestDailyReportEndpoint(unittest.TestCase):
         res = client.get(f"/office/report?date={yesterday}", follow_redirects=False)
         self.assertEqual(res.headers["location"], f"/api/days/{yesterday}/report")
         # Vietnamese link text / label
-        self.assertTrue("Báo cáo ngày" in html or "Báo cáo sản xuất ngày" in html)
+        self.assertIn("Bản nháp ngày", html)  # v2.1.2 wording: the working daily beside "In báo cáo"
