@@ -257,6 +257,47 @@ class PrintPages(LibraryCase):
         self.assertIn("border-bottom: .15mm solid", rule)
         self.assertNotIn("dotted", rule)
 
+    def test_a2_f01_the_qr_poster_prints_the_black_and_white_logo(self):
+        html = self.clients["admin"].get("/ai/zalo/qr-poster").text
+        body = re.sub(r'<link rel="icon"[^>]*>', "", html)  # the tab icon may stay the colour logo
+        self.assertEqual(body.count('src="/static/img/hasc-logo-bw.webp"'), 1)
+        self.assertNotIn("logo.webp", body.replace("hasc-logo-bw.webp", ""))
+
+    def test_a2_the_qr_posters_print_rule_keeps_its_own_margin_on_the_paper(self):
+        # A4 is 794 px wide, so the phone rule (max-width: 820px, padding 1.25rem = 5.3 mm) also applies when printing.
+        html = self.clients["admin"].get("/ai/zalo/qr-poster").text
+        printed = html[html.index("@media print"):]
+        padding = re.search(r"\.poster \{[^}]*padding: (\d+)mm (\d+)mm", printed)
+        self.assertIsNotNone(padding)
+        self.assertGreaterEqual(min(int(x) for x in padding.groups()), 6)
+
+    def test_a6_the_library_intro_leaves_two_sided_printing_to_the_two_sided_pages(self):
+        html = self.clients["employee"].get("/office/forms").text
+        intro = re.search(r'(?s)<p class="page-header__sub">(.*?)</p>', html)[1]
+        self.assertEqual(intro, "Chọn biểu mẫu, bấm In. Trong hộp thoại in: khổ A4, tỉ lệ 100%.")
+        two_sided = {f["slug"] for f in forms.FORMS if "in 2 mặt" in f["paper"]}
+        self.assertEqual(two_sided, {"bao-cao-may-thoi", "bao-cao-may-thoi-cu"})
+        for slug in PAPER:
+            page = self.clients["employee"].get(f"/office/forms/{slug}").text
+            self.assertEqual("lật theo cạnh ngắn" in page, slug in two_sided, slug)
+
+    def test_a2_old_blower_back_matches_the_blank_back_photo(self):
+        html = self.clients["employee"].get("/office/forms/bao-cao-may-thoi-cu").text
+        front, back = html.split('aria-label="Mẫu cũ lần 02, mặt sau"')
+        front_rows, back_rows = (len(re.findall(r"<tr>(?:<td[^>]*></td>){22}</tr>", part)) for part in (front, back))
+        self.assertEqual((front_rows, back_rows), (29, 29))  # counted on the photo: 29 body rows
+        self.assertEqual(len(re.findall(r"<col ", back)), 22)
+        self.assertIn("Khổ ống / mm", back)
+        self.assertNotIn("Khổ rộng", back)
+        self.assertIn("Khổ rộng / mm", front)  # the front paper says Khổ rộng
+        for words in ("Thời gian sản xuất", "Từ", "Tổng KL", "Hàng xén", "Hàng OK", "Dài/m", "Khối lượng-Kg", "KL đã trừ"):
+            self.assertIn(words, back)
+        header = re.search(r"(?s)<thead>(.*?)</thead>", back)[1]
+        self.assertEqual(len(re.findall(r'class="cut"', header)), 3)  # beside Thời gian sản xuất, and the two blank cells under Hàng OK
+        self.assertRegex(header, r'<th colspan="6" class="g heavy">Hàng OK</th>')
+        self.assertRegex(html, r"\.back \.body tbody td \{[^}]*border-bottom: \.2mm dotted")  # fine dotted lines on the back only
+        self.assertIn("border-bottom: .15mm solid", re.search(r"\.body tbody td \{[^}]*\}", html)[0])  # the front stays thin solid
+
     def test_a3_the_side_by_side_images_stay_out_of_git(self):
         self.assertIn("evidence/v2.1.1/compare/", (ROOT / ".gitignore").read_text().splitlines())
         photos = [p for p in (ROOT / "hasc").rglob("*") if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".heic")]
