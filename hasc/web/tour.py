@@ -22,6 +22,7 @@ TOUR_STEPS: tuple[dict, ...] = (
     {"page": "/office", "target": '.office-nav a[href="/office"]', "title": "Hồ sơ", "line": "Biểu mẫu đã gửi về."},
     {"page": "/office", "target": ".sheet-table tbody tr:first-child .c-action a", "title": "Mở biểu mẫu", "line": "Xem ảnh và số AI đọc."},
     {"page": "/office", "target": ".office-tile--warning", "title": "Cần kiểm tra", "line": "Việc cần làm trước."},
+    {"page": "/office", "target": ".office-book", "title": "In báo cáo", "line": "Tải tuần, tháng để đóng tập."},
     {"page": "/operator", "target": ".photo-pick", "title": "Tải ảnh lên", "line": "Khi không gửi qua Zalo."},
     {"page": "/office/plans", "target": ".plan-upload .cds-uploader", "title": "Kế hoạch", "line": "Tải tệp KHSX mới nhất."},
     {"page": "/office/forms", "target": ".form-card", "title": "Biểu mẫu in", "line": "Chọn mẫu, bấm In."},

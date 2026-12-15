@@ -664,6 +664,23 @@ The first full run (`Ran 1300 tests`, `FAILED (failures=3)`) found three guards 
 
 Under the warning, each book page lists the days of the period that have a waiting sheet but no Reviewed sheet, so they have no worksheet: `Ngày chưa có báo cáo đã xác nhận: 03/12, 10/12`, in the same merged row 4 (wrapped, 40 pt tall), so no table row moves. A day with no sheet at all (weekend, holiday, no machine running) is never listed; a day with any Reviewed sheet has its own page and is not listed. Proof: `test_book.py` `A4A5Book.test_a4_d10_days_with_sheets_but_none_confirmed_are_listed_in_date_order` (red before) and `test_a4_d10_no_production_days_and_partly_confirmed_days_are_not_listed`; a 5-page sample book rendered with LibreOffice headless and viewed (weekend 5-7/12 not listed). Related tests: 95 OK.
 
+## v2.1.2 wording pass (Lystiger 2026-12-15, `ux_rules.md`)
+
+An office user with only Excel would not have known which download to use or what "sạch" means. Words changed (logic unchanged):
+
+| Where | Before | Now |
+|---|---|---|
+| Working daily (header) | Báo cáo sản xuất ngày / Tải báo cáo ngày | Bản nháp ngày / Tải bản nháp |
+| Period card title | Báo cáo sạch | In báo cáo |
+| Period choices | Ngày sạch / Tuần / Tháng | Ngày / Tuần / Tháng |
+| Card and result button | Tải về | Tải bản in |
+| Card note | Chỉ tính biểu mẫu đã xác nhận. Tuần chạy từ thứ Hai đến Chủ nhật. | Chỉ gồm biểu mẫu đã xác nhận. Tuần: thứ Hai đến Chủ nhật. |
+| Result page title | Báo cáo sạch | In báo cáo |
+| Clean daily file | HASC_BaoCaoNgay_{date}-sach.xlsx | HASC_BaoCaoNgay_{date}-ban-in.xlsx |
+| Tour | 7 steps | step 4 added on the card: "In báo cáo · Tải tuần, tháng để đóng tập." (8 steps) |
+
+"Xác nhận" stays: it is the button the office presses on a sheet. Screenshots re-taken at 1280 and 390 and every visible word read (book_shots.js, demo data); `tests/test_tour.py`, `test_book*`, `test_office_frame`, `test_ui_polish` OK. Pre-existing, not changed here: axe-core 4.11+ flags `.brand` (aria-label "Trang chủ" vs visible "HASC").
+
 ## v2.1.2 UI work (ui-work skill)
 
 - **Read:** `ui-work/SKILL.md` and `LysOmarchy/design/carbon-interaction.md`. **Not available here:** `~/Projects/agent-stack/LysOmarchy/design/taste.md` is missing in this sandbox (the `ui-ux-pro-max` skill exists but was not run: the brief says to match the existing office pages and add no new design system), so the direction is **UNPROVEN against taste.md**. The page follows the Carbon look already in `app.css`.

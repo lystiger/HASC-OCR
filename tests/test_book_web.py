@@ -51,7 +51,7 @@ class A3A8Endpoints(Web):
         self.roll(sheet, photo, 500)
         res = self.clients["employee"].get("/api/days/2026-12-01/report?clean=1")
         ws = self.workbook(res)["Báo cáo"]
-        self.assertEqual(self.disposition(res), 'attachment; filename="HASC_BaoCaoNgay_2026-12-01-sach.xlsx"')
+        self.assertEqual(self.disposition(res), 'attachment; filename="HASC_BaoCaoNgay_2026-12-01-ban-in.xlsx"')
         self.assertEqual(alpha(ws)[4], 40)
         self.assertNotIn(PENDING_NOTE, [cell for row in lines_of(ws) for cell in row])
 
@@ -171,7 +171,7 @@ class A6A9Screen(Web):
         html = self.office()
         form = html[html.index('action="/office/book"'):]
         form = form[:form.index("</form>")]
-        for word in ("Ngày sạch", "Tuần", "Tháng", "Tải về"):
+        for word in ("In báo cáo", "Ngày", "Tuần", "Tháng", "Tải bản in"):
             self.assertIn(word, form)
         self.assertEqual(form.count('type="radio"'), 3)
         self.assertEqual(form.count('type="submit"'), 1)
@@ -182,7 +182,7 @@ class A6A9Screen(Web):
     def test_a9_the_working_daily_form_is_kept_as_it_was(self):
         html = self.office()
         self.assertIn('action="/office/report"', html)
-        self.assertIn("Tải báo cáo ngày", html)
+        self.assertIn("Tải bản nháp", html)
         self.assertIn('id="daily-report-date"', html)
 
     def test_a9_f02_the_month_choice_is_two_plain_selects_year_and_month(self):

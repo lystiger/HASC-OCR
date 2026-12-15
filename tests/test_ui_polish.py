@@ -446,7 +446,7 @@ class NoBrowserDefaults(PagesCase):
     def test_checkboxes_and_radios_on_the_site_are_only_the_hidden_menu_switch_and_the_period_choices(self):
         for path, client in self.pages().items():
             for attrs, _ in Controls(client.get(path).text).checks:
-                if path == "/office" and attrs.get("name") == "period":  # the clean report's Ngày sạch / Tuần / Tháng switcher
+                if path == "/office" and attrs.get("name") == "period":  # the In báo cáo Ngày / Tuần / Tháng switcher
                     self.assertEqual(attrs.get("type"), "radio", path)
                     continue
                 self.assertEqual(attrs.get("id"), "menu-toggle", path)

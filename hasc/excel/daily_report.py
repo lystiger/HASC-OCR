@@ -58,7 +58,7 @@ CARRIED_FIELDS = ("customer", "film_type", "thickness_mic", "width_mm", "length_
 
 
 def daily_report_filename(production_date: date, clean: bool = False) -> str:
-    return f"HASC_BaoCaoNgay_{production_date.isoformat()}{'-sach' if clean else ''}.xlsx"
+    return f"HASC_BaoCaoNgay_{production_date.isoformat()}{'-ban-in' if clean else ''}.xlsx"
 
 
 def _text(cells: dict, field: str) -> str:

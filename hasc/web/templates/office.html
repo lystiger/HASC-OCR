@@ -14,10 +14,10 @@
       <p class="page-header__sub">Biểu mẫu Cần kiểm tra, Đang kiểm tra và Lỗi (ưu tiên quá hạn lên đầu)</p>
     </div>
     <form method="get" action="/office/report" class="office-report" data-no-loading>
-      <label for="daily-report-date" class="office-report__label">Báo cáo sản xuất ngày</label>
+      <label for="daily-report-date" class="office-report__label">Bản nháp ngày</label>
       <div class="office-report__controls">
         <input type="date" id="daily-report-date" name="date" value="{{ yesterday }}" required />
-        {{ button("Tải báo cáo ngày", variant="primary", size="md", type="submit", icon_name="download") }}
+        {{ button("Tải bản nháp", variant="primary", size="md", type="submit", icon_name="download") }}
       </div>
     </form>
   </header>
@@ -25,9 +25,9 @@
   <section class="office-book card" aria-labelledby="book-title">
     <form method="get" action="/office/book" class="office-book__form" data-no-loading>
       <div class="form-field office-book__period">
-        <span id="book-title" class="office-book__label">Báo cáo sạch</span>
+        <span id="book-title" class="office-book__label">In báo cáo</span>
         <div class="switcher" role="radiogroup" aria-labelledby="book-title">
-          <label class="switcher__option"><input type="radio" name="period" value="day" checked /><span>Ngày sạch</span></label>
+          <label class="switcher__option"><input type="radio" name="period" value="day" checked /><span>Ngày</span></label>
           <label class="switcher__option"><input type="radio" name="period" value="week" /><span>Tuần</span></label>
           <label class="switcher__option"><input type="radio" name="period" value="month" /><span>Tháng</span></label>
         </div>
@@ -51,10 +51,10 @@
         </div>
       </div>
       <div class="office-book__go">
-        {{ button("Tải về", variant="tertiary", size="md", type="submit", icon_name="download") }}
+        {{ button("Tải bản in", variant="tertiary", size="md", type="submit", icon_name="download") }}
       </div>
     </form>
-    <p class="office-book__note">Chỉ tính biểu mẫu đã xác nhận. Tuần chạy từ thứ Hai đến Chủ nhật.</p>
+    <p class="office-book__note">Chỉ gồm biểu mẫu đã xác nhận. Tuần: thứ Hai đến Chủ nhật.</p>
   </section>
 
   <section class="office-summary" aria-label="Tổng hợp hàng chờ">

@@ -4576,7 +4576,7 @@ html.js .choice__submit {
   z-index: 60;
 }
 
-/* Period form on the office screen (decision 010): Ngày sạch / Tuần / Tháng and one download. With JavaScript only the
+/* Period form on the office screen (decision 010): In báo cáo: Ngày / Tuần / Tháng and one download. With JavaScript only the
    field the choice needs shows; without it both show and the server reads the one the choice names. */
 .office-book {
   margin-bottom: var(--space-5);

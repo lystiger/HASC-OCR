@@ -25,6 +25,7 @@ SPEC_STEPS = [
     ("/office", "Hồ sơ", "Biểu mẫu đã gửi về."),
     ("/office", "Mở biểu mẫu", "Xem ảnh và số AI đọc."),
     ("/office", "Cần kiểm tra", "Việc cần làm trước."),
+    ("/office", "In báo cáo", "Tải tuần, tháng để đóng tập."),  # v2.1.2: the new card gets its step (ux_rules)
     ("/operator", "Tải ảnh lên", "Khi không gửi qua Zalo."),
     ("/office/plans", "Kế hoạch", "Tải tệp KHSX mới nhất."),
     ("/office/forms", "Biểu mẫu in", "Chọn mẫu, bấm In."),
@@ -209,7 +210,7 @@ class Seen(TourCase):
 
 
 class Steps(TourCase):
-    def test_a4_the_page_hands_over_the_seven_steps_in_the_specs_words(self):
+    def test_a4_the_page_hands_over_the_eight_steps_in_the_specs_words(self):
         tag = self.config(self.login("employee").get("/office").text)
         steps = json.loads(htmllib.unescape(re.search(r"data-steps='([^']*)'", tag)[1]))
         self.assertEqual([(s["page"], s["title"], s["line"]) for s in steps], SPEC_STEPS)
@@ -223,8 +224,9 @@ class Steps(TourCase):
 
     def test_a5_the_targets_exist_on_their_pages(self):
         client = self.login("employee")
-        checks = {0: ('href="/office"', "/office"), 2: ("office-tile--warning", "/office"), 3: ('class="photo-pick"', "/operator"),
-                  4: ("cds-uploader", "/office/plans"), 5: ('class="form-card"', "/office/forms"), 6: ('id="tour-help"', "/office")}
+        checks = {0: ('href="/office"', "/office"), 2: ("office-tile--warning", "/office"), 3: ('office-book', "/office"),
+                  4: ('class="photo-pick"', "/operator"), 5: ("cds-uploader", "/office/plans"), 6: ('class="form-card"', "/office/forms"),
+                  7: ('id="tour-help"', "/office")}
         for index, (marker, path) in checks.items():
             self.assertIn(marker, client.get(path).text, TOUR_STEPS[index]["title"])
 

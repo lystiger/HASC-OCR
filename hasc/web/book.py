@@ -24,7 +24,7 @@ router = APIRouter()
 
 REPORT_ROLES = ("employee", "boss", "admin")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-PERIOD_LABELS = {"day": "Ngày sạch", "week": "Tuần", "month": "Tháng"}
+PERIOD_LABELS = {"day": "Ngày", "week": "Tuần", "month": "Tháng"}
 
 
 FIRST_YEAR, LAST_YEAR = 2000, 2999

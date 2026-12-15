@@ -4,14 +4,14 @@
 
 {% block nav_office_active %}is-active{% endblock %}
 
-{% block title %}Báo cáo sạch – HASC VN{% endblock %}
+{% block title %}In báo cáo – HASC VN{% endblock %}
 
 {% block content %}
 <div class="page office-page book-result">
   <a href="/office" class="back-link">&larr; Quay lại Hồ sơ</a>
   <header class="page-header">
     <div>
-      <h1>Báo cáo sạch</h1>
+      <h1>In báo cáo</h1>
       <p class="page-header__sub">{{ period_label }} · <span class="num">{{ first|vndate }}{% if last != first %} – {{ last|vndate }}{% endif %}</span></p>
     </div>
   </header>
@@ -26,7 +26,7 @@
   {% if has_days %}
   <p class="book-result__note">Báo cáo chỉ gồm biểu mẫu đã xác nhận.</p>
   <div class="book-result__actions">
-    {{ link_button("Tải về", download, variant="primary", icon_name="download", download=True) }}
+    {{ link_button("Tải bản in", download, variant="primary", icon_name="download", download=True) }}
   </div>
   {% else %}
   <p class="book-result__empty" role="status">{{ empty_message }}</p>

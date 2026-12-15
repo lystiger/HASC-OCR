@@ -38,7 +38,7 @@ class A1FrozenOutput(unittest.TestCase):
     def test_a1_the_filename_gains_sach_only_when_clean(self):
         day = date(2026, 12, 1)
         self.assertEqual(daily_report_filename(day), "HASC_BaoCaoNgay_2026-12-01.xlsx")
-        self.assertEqual(daily_report_filename(day, clean=True), "HASC_BaoCaoNgay_2026-12-01-sach.xlsx")
+        self.assertEqual(daily_report_filename(day, clean=True), "HASC_BaoCaoNgay_2026-12-01-ban-in.xlsx")
 
 
 class A2CleanDaily(unittest.TestCase):
