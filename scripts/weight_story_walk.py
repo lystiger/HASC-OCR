@@ -643,7 +643,7 @@ async function readToasts(page) {
   const step5Toasts = await readToasts(page);
   const step5Rows = await readWeightRows(page);
   const queueAfterStep5 = await ctrlGet("/queue");
-  if (!step5Rows.every((r) => r.key === "pending" && r.label === "Đang kiểm…" && !r.has_button)) {
+  if (!step5Rows.every((r) => r.key === "pending" && r.label === "Đang tính…" && !r.has_button)) {
     throw new Error(`expected all rows pending after Lưu, got ${JSON.stringify(step5Rows.map((r) => [r.key, r.label]))}`);
   }
   const s04 = await shot(page, "04-step5-after-save-before-drain", false);
@@ -733,7 +733,7 @@ async function readToasts(page) {
   const step7Toasts = await readToasts(page);
   const step7AfterUploadRows = await readWeightRows(page);
   const queueAfterStep7 = await ctrlGet("/queue");
-  if (!step7AfterUploadRows.every((r) => r.key === "pending" && r.label === "Đang kiểm…" && !r.has_button)) {
+  if (!step7AfterUploadRows.every((r) => r.key === "pending" && r.label === "Đang tính…" && !r.has_button)) {
     throw new Error(`expected all rows pending after Excel upload, got ${JSON.stringify(step7AfterUploadRows.map((r) => [r.key, r.label]))}`);
   }
   const s07 = await shot(page, "07-step7-old-sheet-after-upload-before-drain", false);

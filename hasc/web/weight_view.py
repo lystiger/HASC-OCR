@@ -1,7 +1,7 @@
 """How Hồ sơ shows a roll row's weight check (weight-check spec K16): short labels and 2-3 line popovers.
 
 Results join to rows by row id, never by roll code. A row with no check shows `—`, and a sheet waiting in
-`weight_recheck` shows `Đang kiểm…` on every row until the worker drains it.
+`weight_recheck` shows `Đang tính…` on every row until the worker drains it.
 """
 import json
 import sqlite3
@@ -9,7 +9,7 @@ import sqlite3
 from hasc.weight_runner import current_checks
 
 NO_CHECK = {"key": "none", "tone": "neutral", "icon": "empty", "label": "—", "lines": [], "source": None}
-PENDING = {"key": "pending", "tone": "neutral", "icon": "quarter", "label": "Đang kiểm…", "lines": [], "source": None}
+PENDING = {"key": "pending", "tone": "neutral", "icon": "quarter", "label": "Đang tính…", "lines": [], "source": None}
 FIELD_NAMES = {"customer": "Khách hàng", "thickness_mic": "Dày", "width_mm": "Rộng", "length_mm": "Dài",
                "net_kg": "Sau trừ bì"}
 INCOMPLETE_REASONS = {
@@ -65,7 +65,7 @@ def _view(conn, check):
     elif status == "no_rule":
         tone, icon = "neutral", "dashed"
         if reason == "plan_conflict":
-            label = "KH chưa rõ"
+            tone, icon, label = "info", "half", "KH chưa rõ"
             conflict = _conflict_line(conn, check)
             if conflict:
                 lines.append(conflict)
@@ -93,9 +93,6 @@ def _conflict_line(conn, check):
     ).fetchall()
     if not rows:
         return None
-    if len({r["sheet"] for r in rows}) > 1:
-        parts = ", ".join(f"{r['sheet']} dòng {r['row']}" for r in rows)
-        return f"{len(rows)} dòng KH khác nhau: {parts}"
     nums = ", ".join(str(r["row"]) for r in rows)
     return f"{len(rows)} dòng KH khác nhau: dòng {nums}"
 

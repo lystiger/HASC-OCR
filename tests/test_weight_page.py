@@ -268,6 +268,28 @@ class Display(PageDb):
         self.assertEqual(table.labels(), ["KH chưa rõ"])
         self.assertEqual(table.pops()[0], "2 dòng KH khác nhau: dòng 18, 25 KHSX 12.26")
 
+    def test_w4_conflict_across_worksheets_keeps_the_short_row_list(self):
+        file_id, _ = self.plan({"customer": "OTHER", "kl": 30}, name="KHSX 12.26.xlsx")
+        self.line(file_id, 21, sheet="Trang A", customer="CONFLICT", kl=49.7)
+        self.line(file_id, 35, sheet="Trang B", customer="CONFLICT", kl=60.0)
+        self.conn.commit()
+        sheet, _ = self.sheet({"customer": "CONFLICT", "net_kg": "50"})
+        self.check(sheet)
+        table, _ = self.detail(sheet)
+        self.assertEqual(table.pops()[0], "2 dòng KH khác nhau: dòng 21, 35 KHSX 12.26")
+
+    def test_unclear_plan_and_no_plan_use_different_icons(self):
+        file_id, _ = self.plan({"customer": "OTHER", "kl": 30}, name="KHSX 12.26.xlsx")
+        self.line(file_id, 18, customer="CONFLICT", kl=49.7)
+        self.line(file_id, 25, customer="CONFLICT", kl=60.0)
+        self.conn.commit()
+        sheet, _ = self.sheet({"customer": "CONFLICT", "net_kg": "50"}, {"customer": "NOBODY", "net_kg": "50"})
+        self.check(sheet)
+        table, text = self.detail(sheet)
+        self.assertEqual(table.labels(), ["KH chưa rõ", "Chưa có KH"])
+        self.assertIn('status-text--info"><svg class="status-icon status-icon--half', text)
+        self.assertIn('status-text--neutral"><svg class="status-icon status-icon--dashed', text)
+
     def test_incomplete_reasons_show_short_field_and_ditto_or_photo_names(self):
         self.plan({"kl": 49.7}, name="KHSX 12.26.xlsx")
         sheet, _ = self.sheet(
@@ -319,14 +341,14 @@ class PendingAndEndpoint(PageDb):
         before, _ = self.detail(sheet)
         self.assertEqual(before.labels(), ["Lệch cân", "OK"])
 
-        # Saving queues the sheet in weight_recheck; page load shows Đang kiểm… in place of the old results.
+        # Saving queues the sheet in weight_recheck; page load shows Đang tính… in place of the old results.
         keys, values = save_values(self.conn, sheet, {0: {"net_kg": "49.7"}})
         res = self.client.post(f"/api/sheets/{sheet}/review", json={
             "version": 1, "row_keys": keys, "confirm": False,
             "rows": [{k: (None if v is None else str(v)) for k, v in r.items()} for r in values]})
         self.assertEqual(res.status_code, 200, res.text)
         pending_table, _ = self.detail(sheet)
-        self.assertEqual(pending_table.labels(), ["Đang kiểm…", "Đang kiểm…"])
+        self.assertEqual(pending_table.labels(), ["Đang tính…", "Đang tính…"])
         self.assertEqual([r["key"] for r in pending_table.rows], ["pending", "pending"])
         self.assertEqual([r["tone"] for r in pending_table.rows], ["neutral", "neutral"])
         self.assertEqual([r["icon"] for r in pending_table.rows], ["quarter", "quarter"])
@@ -338,7 +360,7 @@ class PendingAndEndpoint(PageDb):
         body = api_pending.json()
         self.assertTrue(body["pending"])
         for row_id in rows:
-            self.assertEqual(body["rows"][str(row_id)]["label"], "Đang kiểm…")
+            self.assertEqual(body["rows"][str(row_id)]["label"], "Đang tính…")
             self.assertEqual(body["rows"][str(row_id)]["key"], "pending")
 
         # After drain, both page and JSON endpoint show the updated results and match each other.

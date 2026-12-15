@@ -2750,8 +2750,9 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
 .review-table td.wc { padding: 0.25rem 0.5rem; min-width: 6.75rem; white-space: nowrap; vertical-align: middle; }
 .wc .status-text { white-space: nowrap; align-items: center; font-size: 0.8rem; line-height: 1.25; text-align: left; }
 .wc .status-text .status-icon { flex: none; }
-.wc__btn { display: inline-flex; align-items: center; max-width: 100%; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: help; }
-.wc__btn:hover .status-text, .wc__btn[aria-expanded="true"] .status-text { text-decoration: underline dotted; text-underline-offset: 3px; }
+.wc__btn { display: inline-flex; align-items: center; max-width: 100%; padding: 0; border: 0; border-radius: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.wc__btn .status-text { text-decoration: underline dotted; text-underline-offset: 3px; }
+.wc__btn:hover .status-text, .wc__btn[aria-expanded="true"] .status-text { text-decoration-style: solid; }
 .wc__btn:focus-visible { outline: 2px solid var(--color-action); outline-offset: 2px; }
 .wc__pop { position: fixed; z-index: 30; box-sizing: border-box; width: max-content; max-width: min(22rem, calc(100vw - 1rem)); padding: 0.5rem 0.75rem; background: var(--color-surface); color: var(--color-text); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-popover); font-size: 0.8rem; line-height: 1.4; text-align: left; white-space: normal; }
 .wc__pop[hidden] { display: none; }

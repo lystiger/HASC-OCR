@@ -263,7 +263,7 @@
   }
   var save = document.querySelector("[data-review-save]");
   if (save) save.addEventListener("click", function () { send(false); });
-  // --- Weight check: details popover (spec K16) and auto-refresh while Đang kiểm… ----------------
+  // --- Weight check: details popover (spec K16) and auto-refresh while Đang tính… ----------------
   var weightOpen = null;
   function closeWeight() {
     if (!weightOpen) return;
