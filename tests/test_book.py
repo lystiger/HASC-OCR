@@ -337,13 +337,16 @@ class A7PrintFit(Days, unittest.TestCase):
         ws = build_daily_report(self.conn, date(2026, 12, 1)).active
         self.assertEqual((ws.page_setup.fitToWidth, ws.page_setup.fitToHeight), (1, 0))
 
-    def test_a7_the_committed_print_proof_is_one_a4_page(self):
-        pdf = REPO / "evidence" / "v2.1.2" / "book-day.pdf"
-        self.assertTrue(pdf.exists(), "run scripts/book_print_proof.py")
-        pages = PdfReader(str(pdf)).pages
-        self.assertEqual(len(pages), 1)
-        sizes = sorted((round(float(pages[0].mediabox.width) / 72 * 25.4), round(float(pages[0].mediabox.height) / 72 * 25.4)))
-        self.assertEqual(sizes, [210, 297])
+    def test_a7_the_committed_print_proofs_are_one_a4_page_each(self):
+        for name in ("book-day-libreoffice.pdf", "book-day.pdf"):
+            with self.subTest(name):
+                pdf = REPO / "evidence" / "v2.1.2" / name
+                self.assertTrue(pdf.exists(), "run scripts/book_print_proof.py")
+                pages = PdfReader(str(pdf)).pages
+                self.assertEqual(len(pages), 1)
+                sizes = sorted((round(float(pages[0].mediabox.width) / 72 * 25.4), round(float(pages[0].mediabox.height) / 72 * 25.4)))
+                self.assertEqual(sizes, [210, 297])
+                self.assertGreater(float(pages[0].mediabox.width), float(pages[0].mediabox.height), "landscape")
 
 
 if __name__ == "__main__":

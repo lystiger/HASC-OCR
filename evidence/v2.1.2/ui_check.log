@@ -7,7 +7,8 @@ ok    375 /office/sheets/2  (2 badges)  [a.btn: Tải tệp Excel (download)]
 ok    375 /office/sheets/3  (1 badges)  [a.btn: Tải tệp Excel (download)]
 ok    375 /office/sheets/6  (1 badges)  [a.btn: Tải tệp Excel (download)]
 ok    375 /office/upload  (0 badges)
-ok    375 /office/forms  (0 badges)
+FAIL  375 /office/forms  (0 badges)
+       preview of "bao-cao-may-thoi-cu" did not load
 ok    375 /office/plans  (3 badges)
 ok    375 /office/plans/1  (8 badges)
 ok    375 /office/plans/3  (0 badges)
@@ -61,4 +62,4 @@ ok   1280 /office/plans/4#line-41  (2 badges)
 ok   1920 /office  (3 badges)
 ok   1920 /office/plans/4#line-41  (2 badges)
 ok   1440 /office/plans [uploader interaction: 1 POST]
-63 page checks, 0 problems
+63 page checks, 1 problems

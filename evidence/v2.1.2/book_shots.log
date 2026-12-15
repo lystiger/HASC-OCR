@@ -2,8 +2,10 @@ ok   axe 390 /office: 0 serious or critical
 ok   390 keyboard reaches the period form: period=day > book-date-text > BUTTON > BUTTON
 ok   390 arrow key moves to Tuần
 ok   390 the focused segment has a 2px focus ring (solid 2px)
-ok   390 Tháng shows the month picker only
-ok   390 the form sends a plain GET to /office/book?period=week&date=2026-12-14&month=2026-12
+ok   390 Tháng shows the year and month selects only
+ok   390 Năm runs from 2026 down to 2023, the oldest sheet
+ok   390 Tháng lists 1 to 12
+ok   390 the form sends a plain GET to /office/book?period=week&date=2026-12-14&year=2026&month=12
 ok   axe 390 result with count: 0 serious or critical
 ok   390 the page says "5 biểu mẫu chưa xác nhận Xem trong Hồ sơ"
 ok   390 one download link next to the warning (warn, never block)
@@ -11,15 +13,19 @@ ok   390 the download is named bao-cao-tuan-2026-12-14.xlsx
 ok   390 Hồ sơ for the period lists 5 sheet(s), the count said 5
 ok   390 Hồ sơ names the period
 ok   axe 390 Hồ sơ for a period: 0 serious or critical
+ok   390 Tháng 2 of 2023 downloads bao-cao-thang-2023-02.xlsx
 ok   390 an empty month says so
+ok   390 an empty month shows 0 biểu mẫu chưa xác nhận
 ok   390 an empty month has no download
 ok   axe 390 empty period: 0 serious or critical
 ok   axe 1280 /office: 0 serious or critical
 ok   1280 keyboard reaches the period form: period=day > book-date-text > BUTTON > BUTTON
 ok   1280 arrow key moves to Tuần
 ok   1280 the focused segment has a 2px focus ring (solid 2px)
-ok   1280 Tháng shows the month picker only
-ok   1280 the form sends a plain GET to /office/book?period=week&date=2026-12-14&month=2026-12
+ok   1280 Tháng shows the year and month selects only
+ok   1280 Năm runs from 2026 down to 2023, the oldest sheet
+ok   1280 Tháng lists 1 to 12
+ok   1280 the form sends a plain GET to /office/book?period=week&date=2026-12-14&year=2026&month=12
 ok   axe 1280 result with count: 0 serious or critical
 ok   1280 the page says "5 biểu mẫu chưa xác nhận Xem trong Hồ sơ"
 ok   1280 one download link next to the warning (warn, never block)
@@ -27,10 +33,12 @@ ok   1280 the download is named bao-cao-tuan-2026-12-14.xlsx
 ok   1280 Hồ sơ for the period lists 5 sheet(s), the count said 5
 ok   1280 Hồ sơ names the period
 ok   axe 1280 Hồ sơ for a period: 0 serious or critical
+ok   1280 Tháng 2 of 2023 downloads bao-cao-thang-2023-02.xlsx
 ok   1280 an empty month says so
+ok   1280 an empty month shows 0 biểu mẫu chưa xác nhận
 ok   1280 an empty month has no download
 ok   axe 1280 empty period: 0 serious or critical
-ok   no JavaScript: the date and the month fields both show
+ok   no JavaScript: the date, year and month fields all show
 ok   no JavaScript: Tháng submits to the count page
 ok   no JavaScript: the count page says "6 biểu mẫu chưa xác nhận Xem trong Hồ sơ" with the Hồ sơ link
 ok   no JavaScript: the download is named bao-cao-thang-2026-12.xlsx
