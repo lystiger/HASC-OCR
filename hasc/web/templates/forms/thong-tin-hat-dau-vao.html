@@ -1,0 +1,64 @@
+{# Thông tin hạt đầu vào, rebuilt from photos of the paper form. Words and layout as on the paper. #}
+{% extends "forms/_print_base.html" %}
+{% block title %}Thông tin hạt đầu vào{% endblock %}
+{% block heading %}Thông tin hạt đầu vào{% endblock %}
+{% block intro %}Một tờ A4 dọc, hai bảng. Trong hộp thoại in chọn khổ A4, tỉ lệ 100% (Mặc định), in một mặt.{% endblock %}
+{% block page_size %}A4 portrait{% endblock %}
+{% block style %}
+.sheet { --w: 210mm; --h: 297mm; --pad: 10mm 10mm 6mm; font-family: var(--font-serif); font-size: 8pt; }
+.hd { display: flex; align-items: flex-end; gap: 3mm; height: 9mm; font-size: 8pt; font-weight: 700; }
+.hd .day { flex: 0 0 52%; display: flex; align-items: flex-end; gap: 1mm; }
+.hd .who { flex: 1; display: flex; align-items: flex-end; gap: 1mm; }
+.hd .fill { flex: 1; border-bottom: .2mm dotted var(--ink); height: 1mm; }
+.hd .logo { flex: 0 0 19mm; height: 8mm; border: .3mm solid var(--ink); border-radius: 50%; display: grid; place-items: center; padding: 0 2mm; }
+.hd .logo img { width: 100%; height: auto; display: block; }
+.hat { margin-bottom: 1mm; }
+.hat th, .hat td { font-size: 7.5pt; }
+.hat .big { font-size: 8.5pt; font-weight: 700; height: 6mm; }
+.hat .sub { font-size: 7pt; font-weight: 400; }
+.hat .ca { text-align: left; font-weight: 700; font-size: 8.5pt; padding-left: 1.5mm; }
+.hat .lab { text-align: left; font-weight: 700; font-size: 7.5pt; padding-left: 1.5mm; }
+.hat .lab.n { font-weight: 400; font-size: 7pt; }
+.hat .tot { font-weight: 400; font-size: 7pt; line-height: 1.25; }
+.hat .num { font-weight: 400; font-size: 7pt; height: 4.4mm; }
+.hat tbody td { height: 4.7mm; }
+.hat tr.tall td { height: 7.2mm; }
+.hat tr.low td { height: 5mm; }
+.hat .boxlab { font-weight: 700; font-size: 7.8pt; white-space: nowrap; vertical-align: bottom; padding: 0 .6mm .5mm; }
+.hat .fillrow { vertical-align: bottom; }
+.hat .fillline { display: block; margin: 0 1.6mm 1.8mm 3.4mm; border-bottom: .2mm solid var(--ink); }
+.hat .sumrow td { white-space: pre-wrap; text-align: left; font-weight: 700; font-size: 8pt; height: 6.6mm; padding-left: 1.5mm; }
+{% endblock %}
+{% macro hat_table(subtitle, logo) %}
+<div class="hd">
+  <span class="day">Ngày sản xuất : <span class="fill"></span></span>
+  <span class="who">Tên Nhân Viên : <span class="fill"></span></span>
+  {% if logo %}<span class="logo"><img alt="HASC (Vietnam Co.Ltd)" src="/static/img/hasc-logo-bw.webp"></span>{% endif %}
+</div>
+<table class="hat">
+  <colgroup><col style="width:16%">{% for i in range(9) %}<col style="width:7.75%">{% endfor %}<col style="width:14.25%"></colgroup>
+  <thead>
+    <tr><th class="ca">Ca :</th><th colspan="9" class="big">Thông Tin Hạt Đầu Vào</th><th rowspan="3" class="tot">Tổng<br>Lượng<br>Dùng</th></tr>
+    <tr><th rowspan="2" class="lab" style="text-align:center">Mã Hạt</th><th colspan="9" class="sub">{{ subtitle }}</th></tr>
+    <tr>{% for i in range(1, 10) %}<th class="num">{{ i }}</th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+    {% for r in range(15) %}<tr><td></td>{% for i in range(9) %}<td></td>{% endfor %}<td></td></tr>{% endfor %}
+    <tr class="low"><td class="lab n">Hạt Tái Trong</td>{% for i in range(9) %}<td></td>{% endfor %}<td></td></tr>
+    {# The paper's box starts at the left edge of column 9: column 9 and Tổng Lượng Dùng are one cell per row from Phế Băm Trong
+       down, so its lines are the rows on the left. Label row, a writing row for the value, a row with the short fill line, two empty rows. #}
+    <tr class="low"><td class="lab n">Phế Băm Trong</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2" class="boxlab">TỔNG LƯỢNG HẠT DÙNG</td></tr>
+    <tr class="tall"><td class="lab">TRỘN ĐẦU :</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2"></td></tr>
+    <tr class="tall"><td class="lab">MÃ CT :</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2" class="fillrow"><span class="fillline"></span></td></tr>
+    <tr class="tall"><td class="lab">MÁY TRỘN SỐ</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2"></td></tr>
+    <tr class="tall"><td class="lab">KHÁCH HÀNG</td>{% for i in range(8) %}<td></td>{% endfor %}<td colspan="2"></td></tr>
+    <tr class="sumrow"><td colspan="11">TỔNG KHỐI LƯỢNG  PHẾ HASC BĂM TẠO THÀNH HẠT</td></tr>
+  </tbody>
+</table>
+{% endmacro %}
+{% block sheets %}
+<section class="sheet" aria-label="Thông tin hạt đầu vào">
+  {{ hat_table("số lượng pha hạt", True) }}
+  {{ hat_table("số lần, số lượng pha hạt", False) }}
+</section>
+{% endblock %}

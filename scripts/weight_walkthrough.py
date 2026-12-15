@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw
 
 from hasc.db import create_user
 from hasc.web.security import hash_password
+from scripts.tour_seed import mark_tour_seen
 from tests.weight_kit import SENT, WeightDb
 
 KHACH = "Bao bì An Phát"
@@ -90,6 +91,7 @@ def main():
         (root / "photos").mkdir()
         sheet = build(builder, root)
         create_user(builder.conn, "lan", hash_password("walkthrough"), role="employee")
+        mark_tour_seen(builder.conn)
         env = {**os.environ, "HASC_DB_PATH": str(builder.db_path), "HASC_PHOTOS_DIR": str(root / "photos")}
         server = subprocess.Popen([sys.executable, "-m", "uvicorn", "hasc.web:create_app", "--factory", "--host",
                                    "127.0.0.1", "--port", str(args.port)], env=env, stdout=subprocess.DEVNULL,

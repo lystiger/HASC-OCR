@@ -742,7 +742,7 @@ class Carbon(PlanPageCase):
 
     def test_the_actions_menu_offers_only_what_fits_the_state(self):
         file_id = self.imported(RULE_LINES[9])
-        menu = lambda role: re.findall(r'<button[^>]*class="menu-item[^"]*"[^>]*>([^<]+)<', self.page(file_id, role))
+        menu = lambda role: re.findall(r'<button[^>]*class="menu-item[^"]*"[^>]*>([^<]+)<', self.page(file_id, role).split("</header>", 1)[1])  # the top bar's help menu is not the file's
         self.assertEqual(menu("employee"), ["Gỡ"])
         plan_store.withdraw(self.conn, file_id, self.ids["admin"], T0)
         self.conn.commit()
@@ -752,7 +752,7 @@ class Carbon(PlanPageCase):
             "INSERT INTO plan_files (sha256, content, display_name, source, received_at, status, error) "
             "VALUES ('f', x'00', 'f.xlsx', 'folder', '2026-12-11T03:00:00+00:00', 'failed', 'x')").lastrowid
         self.conn.commit()
-        self.assertEqual(menu_for := re.findall(r'<button[^>]*class="menu-item[^"]*"[^>]*>([^<]+)<', self.page(failed)), ["Thử lại", "Gỡ"])
+        self.assertEqual(re.findall(r'<button[^>]*class="menu-item[^"]*"[^>]*>([^<]+)<', self.page(failed).split("</header>", 1)[1]), ["Thử lại", "Gỡ"])
 
     def test_every_radio_is_the_sites_own_drawn_one_never_the_browsers(self):
         file_id = self.imported(RULE_LINES[9], standard(numbers=OFF))

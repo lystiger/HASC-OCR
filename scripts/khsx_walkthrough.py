@@ -19,6 +19,7 @@ from pathlib import Path
 from hasc import plan_store, plan_targets
 from hasc.db import create_user, get_connection
 from hasc.web.security import hash_password
+from scripts.tour_seed import mark_tour_seen
 from tests.plan_kit import KL_FORMULA, Formula, plan_xlsx, song_sao, standard
 
 UTC = timezone.utc
@@ -69,6 +70,7 @@ def build(root):
     conn = get_connection(root / "hasc.db")
     users = {name: create_user(conn, name, hash_password("walkthrough"), role=role, active=1)
              for name, role in (("lan", "employee"), ("minh", "admin"))}
+    mark_tour_seen(conn)
     now = datetime(2026, 12, 11, 4, 0, tzinfo=UTC)
     saved = datetime(2026, 12, 11, 3, 30, tzinfo=UTC)
     song = [song_sao(machine="T6", customer=CUSTOMERS[1]), song_sao(machine="T6", customer=None),

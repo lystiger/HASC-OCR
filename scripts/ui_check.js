@@ -12,8 +12,17 @@ const PAGES = {
          "/office/forms", "/office/plans", "/office/plans/1", "/office/plans/3", "/office/plans/4#line-41", "/ai", "/admin/accounts",
          "/admin/accounts/history", "/account", "/change-password"],
   an: ["/operator"],
+  lan: ["/office/forms"],
+  moi: ["/office"], // has not seen the tour: it starts by itself, and the page is measured with its card open
   "": ["/login", "/forgot-password"],
 };
+const PRINT_PAGES = {
+  "bao-cao-may-thoi": { sheets: 2, w: 297, h: 210 }, "bao-cao-san-xuat-ngay": { sheets: 1, w: 210, h: 297 },
+  "thong-tin-hat-dau-vao": { sheets: 1, w: 210, h: 297 }, "bao-cao-may-thoi-cu": { sheets: 2, w: 297, h: 210 },
+  "gui-anh-zalo": { sheets: 1, w: 210, h: 297 },
+};
+// Cards the library shows each role, by heading: employee 4 + 1, admin 5 (the 4 and the QR poster card) + 1.
+const LIBRARY = { lan: [["Đang dùng", 4], ["Mẫu cũ", 1]], minh: [["Đang dùng", 5], ["Mẫu cũ", 1]] };
 
 // Runs inside the page. Returns the rule breaks found there and how many badges the page has.
 function measure(width) {
@@ -45,12 +54,12 @@ function measure(width) {
   }
 
   // Nothing but the bar itself may draw text over the top bar (the page starts under it, a fixed sheet may cover it).
-  if (bar && !document.querySelector(".line-panel.is-open") ) { // an open phone sheet covers the page and the bar
+  if (bar && !document.querySelector(".line-panel.is-open, .tour")) { // an open phone sheet or the tour scrim covers the page and the bar
     const rect = bar.getBoundingClientRect();
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node; (node = walker.nextNode());) {
       const el = node.parentElement;
-      if (!node.textContent.trim() || el.closest(".app-topbar, .site-header, .toast-region, .line-panel, script, style, [hidden]")) continue;
+      if (!node.textContent.trim() || el.closest(".app-topbar, .site-header, .toast-region, .line-panel, .tour, script, style, [hidden]")) continue;
       const range = document.createRange(); range.selectNodeContents(node);
       const r = range.getBoundingClientRect();
       if (r.width && r.height && visible(el) && r.top < rect.bottom - 1 && r.bottom > rect.top + 1) { out.push(`text "${node.textContent.trim().slice(0, 30)}" is under the top bar`); break; }
@@ -281,6 +290,71 @@ function measure(width) {
   return { out, badges: badges.length, linkButtons };
 }
 
+// Library page: headings in order, cards per group, a status badge on each, "Dựng lại từ ảnh" on the rebuilt ones.
+async function libraryProblems(page, user) {
+  return page.evaluate((expected) => {
+    const out = [];
+    const groups = [...document.querySelectorAll(".form-group")].map((g) => ({ title: g.querySelector(".form-group__title").textContent.trim(), cards: [...g.querySelectorAll(".form-card")] }));
+    if (groups.map((g) => g.title).join("|") !== expected.map((e) => e[0]).join("|")) out.push(`library headings are ${groups.map((g) => g.title)}`);
+    groups.forEach((g, i) => {
+      if (expected[i] && g.cards.length !== expected[i][1]) out.push(`${g.title} has ${g.cards.length} cards, expected ${expected[i][1]}`);
+      g.cards.forEach((c) => {
+        const badge = c.querySelector(".status-text");
+        if (!badge || !badge.querySelector("svg") || badge.textContent.trim() !== g.title) out.push(`card "${c.querySelector(".form-card__title").textContent.trim()}" has no status icon + "${g.title}"`);
+        const img = c.querySelector(".form-card__preview");
+        if (!img.complete || img.naturalWidth === 0) out.push(`preview of "${c.dataset.form}" did not load`);
+      });
+    });
+    const rebuilt = [...document.querySelectorAll(".form-card__origin")].map((e) => e.textContent.trim());
+    if (rebuilt.length !== 3 || rebuilt.some((t) => t !== "Dựng lại từ ảnh")) out.push(`rebuilt notes: ${rebuilt}`);
+    return out;
+  }, LIBRARY[user]);
+}
+
+// The unlocked Trợ giúp icon: visible at every width, one menu item, the other three icons still locked.
+async function helpProblems(page, width) {
+  const out = [];
+  const help = page.locator("#tour-help");
+  if (!(await help.isVisible())) return ["Trợ giúp icon is not visible"];
+  const locked = await page.locator(".topbar-actions [aria-disabled=true]:visible").count();
+  if (width > 900 && locked !== 3) out.push(`${locked} locked icons visible, expected 3`);
+  if (width <= 900 && locked !== 0) out.push(`${locked} locked icons visible on a phone, expected 0`);
+  if (/sắp có/.test((await help.getAttribute("data-tooltip")) + (await help.getAttribute("aria-label")))) out.push("Trợ giúp still says sắp có");
+  await help.click();
+  const items = await page.locator(".topbar-help [role=menuitem]").allTextContents();
+  if (items.length !== 1 || items[0].trim() !== "Xem hướng dẫn") out.push(`help menu items: ${JSON.stringify(items)}`);
+  const panel = await page.locator(".topbar-help .row-menu__panel").boundingBox();
+  if (!panel || panel.x < 0 || panel.x + panel.width > width) out.push("help menu leaves the window");
+  await page.keyboard.press("Escape");
+  if (await page.locator(".topbar-help[open]").count()) out.push("Esc did not close the help menu");
+  return out;
+}
+
+// A print page: its own @page rule, one sheet per paper of the right size, a print button, Vietnamese only.
+async function printProblems(page, slug, spec, width) {
+  return page.evaluate(({ spec, width }) => {
+    const out = [];
+    const mm = (px) => Math.round((px / 96) * 25.4);
+    const sheets = [...document.querySelectorAll(".sheet")];
+    if (sheets.length !== spec.sheets) out.push(`${sheets.length} sheets, expected ${spec.sheets}`);
+    sheets.forEach((s) => {
+      const r = s.getBoundingClientRect();
+      if (Math.abs(mm(r.width) - spec.w) > 1 || Math.abs(mm(r.height) - spec.h) > 1) out.push(`sheet is ${mm(r.width)}x${mm(r.height)} mm, expected ${spec.w}x${spec.h}`);
+    });
+    const css = [...document.querySelectorAll("style")].map((s) => s.textContent).join("");
+    if (!new RegExp(`@page\\s*\\{\\s*size:\\s*A4 ${spec.w > spec.h ? "landscape" : "portrait"}; margin: 0;`).test(css)) out.push("no @page rule for the paper");
+    const print = document.querySelector("button.print");
+    if (!print || print.textContent.trim() !== "In biểu mẫu") out.push("print button is missing");
+    else if (getComputedStyle(print).borderRadius !== "0px") out.push("print button has a radius");
+    if (!document.querySelector('a.back[href="/office/forms"]')) out.push("no link back to the library");
+    if (document.documentElement.scrollWidth > width) out.push(`page scrolls sideways (${document.documentElement.scrollWidth}px in ${width}px)`);
+    const text = document.body.innerText;
+    const english = text.match(/(?<![\p{L}_])(ok|done|pending|failed|error|true|false|null|None|undefined|NaN)(?![\p{L}_])/gu); // OK is a column of the paper forms
+    if (english) out.push(`English or internal words: ${[...new Set(english)]}`);
+    return out;
+  }, { spec, width });
+}
+
 (async () => {
   const browser = await chromium.launch(exe ? { executablePath: exe } : {});
   let failures = 0, pages = 0;
@@ -296,10 +370,24 @@ function measure(width) {
       for (const p of paths) {
         await page.goto(base + p); await page.mouse.move(1, 1); await page.waitForTimeout(500); // nothing hovered: links are measured at rest
         const { out: found, badges, linkButtons } = await page.evaluate(measure, viewport.width);
+        if (p === "/office/forms" && LIBRARY[user]) found.push(...await libraryProblems(page, user));
+        if (user === "moi") { // the context closes with the tour unfinished, so the account stays unseen for the next size
+          if (!(await page.locator(".tour__card[role=dialog][aria-modal=true]").count())) found.push("the tour did not start by itself");
+        }
+        if (user === "minh" && p === "/office") found.push(...await helpProblems(page, viewport.width));
         pages++;
         const note = linkButtons && linkButtons.length ? `  [a.btn: ${linkButtons.join("; ")}]` : "";
         console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} ${p}  (${badges} badges)${note}`);
         found.forEach((f) => { console.log(`       ${f}`); failures++; });
+      }
+      if (user === "minh") {
+        for (const [slug, spec] of Object.entries(PRINT_PAGES)) {
+          await page.goto(`${base}/office/forms/${slug}`); await page.waitForTimeout(300);
+          const found = await printProblems(page, slug, spec, viewport.width);
+          pages++;
+          console.log(`${found.length ? "FAIL" : "ok  "} ${size.padStart(4)} /office/forms/${slug}  [print page]`);
+          found.forEach((f) => { console.log(`       ${f}`); failures++; });
+        }
       }
       await context.close();
     }

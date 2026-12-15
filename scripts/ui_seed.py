@@ -1,6 +1,6 @@
 """Made-up data for a UI audit: users, sheets in every status, rows with flags, photos, plans.
 Run from the repo root: python <this file> <empty folder>. Users: minh (admin), lan (employee), an (operator),
-boss (boss); password `walkthrough`."""
+boss (boss), moi (employee, has not seen the tour); password `walkthrough`."""
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +11,7 @@ sys.path.insert(0, ".")
 from hasc.db import create_event, create_photo, create_row, create_sheet, create_user, get_connection, upsert_cell
 from hasc.web.security import hash_password
 from scripts import khsx_walkthrough as kw
+from scripts.tour_seed import NEW_OFFICE_USER, mark_tour_seen
 
 root = Path(sys.argv[1]); root.mkdir(parents=True, exist_ok=True)
 photos = root / "photos"; photos.mkdir(exist_ok=True)
@@ -19,6 +20,7 @@ conn = get_connection(root / "hasc.db")
 pw = hash_password("walkthrough")
 an = create_user(conn, "an", pw, "operator", active=1)
 create_user(conn, "boss", pw, "boss", active=1)
+create_user(conn, NEW_OFFICE_USER, pw, "employee", active=1)  # has not seen the tour: for the tour screenshots
 FORM = "BMMT01-2022/HASC"
 today = datetime.now(timezone.utc).date()
 n = 0
@@ -58,4 +60,5 @@ create_event(conn, admin, "account_add", field=f"user:{lan}", new_value="employe
 create_event(conn, admin, "account_role", field=f"user:{lan}", old_value="employee", new_value="admin", at=stamp(200))
 create_event(conn, admin, "account_logout", field=f"user:{an}", at=stamp(120))
 create_event(conn, boss, "account_reset_request", field=f"user:{boss}", at=stamp(10))
+mark_tour_seen(conn)  # every account but NEW_OFFICE_USER has seen the tour, so its overlay stays off other checks
 conn.close(); print("seeded", root)

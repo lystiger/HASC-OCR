@@ -33,6 +33,7 @@ from hasc.db import create_photo, create_read_job, create_sheet, create_user, ge
 from hasc.excel.page import COLUMNS, FIRST_DATA_ROW
 from hasc.intake import VN
 from hasc.web.security import hash_password
+from scripts.tour_seed import mark_tour_seen
 from hasc.worker import config as worker_config
 from hasc.worker.__main__ import Loop
 from hasc.worker.config import WorkerSettings
@@ -263,6 +264,7 @@ class WalkEnv:
 
         self.conn = get_connection(self.db_path, check_same_thread=False)
         self.user_id = create_user(self.conn, "lan", hash_password("storywalk"), role="employee", active=1)
+        mark_tour_seen(self.conn)
 
         # 1) Store real KHSX .xlsx (saved 55 days ago -> eligible for both Sheet 2 [50d] and Sheet 1 [today])
         plan_time = self.now - timedelta(days=55)

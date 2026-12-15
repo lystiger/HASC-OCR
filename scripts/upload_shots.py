@@ -15,6 +15,7 @@ from pathlib import Path
 from khsx_walkthrough import wait_for
 from hasc.db import create_sheet, create_user, get_connection
 from hasc.web.security import hash_password
+from scripts.tour_seed import mark_tour_seen
 from tests.plan_kit import plan_xlsx, standard
 
 
@@ -30,6 +31,7 @@ def main():
         conn = get_connection(root / "hasc.db")
         for name, role in (("lan", "employee"), ("tho", "operator")):
             create_user(conn, name, hash_password("walkthrough"), role=role, active=1)
+        mark_tour_seen(conn)
         sheet = create_sheet(conn, form="BMMT01-2022/HASC", machine="T1", production_date="2026-12-10", shift=1,
                              page_no=1, status="in_review", version=1)
         conn.close()

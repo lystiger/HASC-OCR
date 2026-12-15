@@ -201,7 +201,7 @@ class TestOperatorUpload(unittest.TestCase):
         self.assertNotIn("operator1", html)  # no username next to Đăng xuất
         import hashlib
         static = Path(__file__).resolve().parents[1] / "hasc" / "web" / "static"
-        version = hashlib.sha256((static / "css/app.css").read_bytes() + (static / "js/ui.js").read_bytes()).hexdigest()[:10]
+        version = hashlib.sha256((static / "css/app.css").read_bytes() + (static / "js/ui.js").read_bytes() + (static / "js/tour.js").read_bytes()).hexdigest()[:10]
         self.assertIn(f'href="/static/css/app.css?v={version}"', html)
         office = TestClient(self.app)
         office.post("/api/login", json={"username": "employee1", "password": "pass"})
