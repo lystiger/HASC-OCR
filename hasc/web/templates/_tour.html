@@ -1,10 +1,11 @@
 {# The basic tour: its steps for tour.js, and the flag that starts it by itself while the account has not seen it. #}
-{% set tour = tour_config(user) %}
+{% set tour = tour_config(user, request) %}
 {% if tour %}
 <div id="tour-config" hidden
      data-steps='{{ tour.steps|tojson }}'
      data-seen-url="{{ tour.seen_url }}"
-     data-user="{{ tour.user_id }}"{% if tour.auto %}
+     data-user="{{ tour.user_id }}"
+     data-login="{{ tour.login }}"{% if tour.auto %}
      data-tour-auto{% endif %}></div>
 <script src="/static/js/tour.js?v={{ css_version }}" defer></script>
 {% endif %}

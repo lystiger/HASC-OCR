@@ -1,8 +1,9 @@
 /* Basic tour for office accounts. The steps and their words come from the server (#tour-config, hasc/web/tour.py).
    A grey scrim covers the page with the step's target cut out and ringed; a card beside it holds the words and the
    buttons Bỏ qua, Quay lại and Tiếp (Xong on the last step). Steps whose target is missing or hidden are skipped.
-   The position lives in sessionStorage, so the tour can cross pages. Finishing, skipping and Esc all tell the server
-   (POST seen-url) that this account has seen it. */
+   The position lives in sessionStorage, so the tour can cross pages, and is tied to this login (data-login, a hash of
+   the session the server rendered): the next login never resumes it, and the logout page clears it. Finishing,
+   skipping and Esc all tell the server (POST seen-url) that this account has seen it. */
 (function () {
   "use strict";
 
@@ -12,6 +13,7 @@
   var STEPS = JSON.parse(config.getAttribute("data-steps"));
   var SEEN_URL = config.getAttribute("data-seen-url");
   var USER = config.getAttribute("data-user");
+  var LOGIN = USER + ":" + config.getAttribute("data-login");
   var STATE_KEY = "hasc.tour";
   var DONE_KEY = "hasc.tour.done";
   var GAP = 12;
@@ -27,12 +29,12 @@
   function readState() {
     try {
       var state = JSON.parse(sessionStorage.getItem(STATE_KEY));
-      return state && state.user === USER ? state : null;
+      return state && state.login === LOGIN ? state : null;
     } catch (e) { return null; }
   }
 
   function writeState(index, dir) {
-    try { sessionStorage.setItem(STATE_KEY, JSON.stringify({ user: USER, i: index, dir: dir })); } catch (e) {}
+    try { sessionStorage.setItem(STATE_KEY, JSON.stringify({ login: LOGIN, i: index, dir: dir })); } catch (e) {}
   }
 
   function clearState() {
@@ -97,6 +99,10 @@
     parts.next.addEventListener("click", function () {
       if (current >= STEPS.length - 1) end(); else go(current + 1, 1);
     });
+    // A click on the scrim must not move focus out of the card: the button that had it keeps it.
+    root.addEventListener("mousedown", function (event) {
+      if (!card.contains(event.target)) event.preventDefault();
+    });
     root.appendChild(spot);
     root.appendChild(card);
     document.body.appendChild(root);
@@ -107,17 +113,20 @@
     returnFocus = document.activeElement;
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("focusin", onFocusIn, true);
-    window.addEventListener("resize", place);
+    window.addEventListener("resize", refresh);
     window.addEventListener("scroll", place, true);
-    document.addEventListener("htmx:afterSettle", place);
+    document.addEventListener("htmx:afterSettle", refresh);
+    // The folding sidebar slides out when the window narrows: look again once it has settled.
+    document.addEventListener("transitionend", refresh, true);
   }
 
   function teardown() {
     document.removeEventListener("keydown", onKey, true);
     document.removeEventListener("focusin", onFocusIn, true);
-    window.removeEventListener("resize", place);
+    window.removeEventListener("resize", refresh);
     window.removeEventListener("scroll", place, true);
-    document.removeEventListener("htmx:afterSettle", place);
+    document.removeEventListener("htmx:afterSettle", refresh);
+    document.removeEventListener("transitionend", refresh, true);
     inerted.forEach(function (el) { el.inert = false; });
     inerted = [];
     if (root) root.remove();
@@ -148,11 +157,39 @@
     parts.title.textContent = step.title;
     parts.line.textContent = step.line;
     parts.count.textContent = (index + 1) + "/" + STEPS.length;
-    parts.back.hidden = !hasEarlierStep(index);
     parts.next.textContent = index >= STEPS.length - 1 ? "Xong" : "Tiếp";
+    updateBack();
     el.scrollIntoView({ block: "center", inline: "nearest" });
     place();
     parts.next.focus();
+  }
+
+  function updateBack() {
+    parts.back.hidden = !hasEarlierStep(current);
+  }
+
+  // The window changed size or the page changed under the tour: a step whose target is gone moves on, as on load.
+  function refresh() {
+    if (!root || current < 0) return;
+    if (!target(STEPS[current])) { go(current + 1, 1); return; }
+    updateBack();
+    place();
+    if (!card.contains(document.activeElement)) parts.next.focus();
+  }
+
+  // Scroll the page so the card fits beside a target too tall for either side as it stands: the target moves down
+  // under a card at the top, or up above a card at the bottom, whichever the page can scroll to. False when neither.
+  function makeRoom(rect, h, pad, vh) {
+    var maxScroll = document.documentElement.scrollHeight - vh;
+    var downBy = rect.top - (h + 2 * GAP + pad + 1);
+    var upBy = rect.bottom - (vh - h - 2 * GAP - pad - 1);
+    var by = window.scrollY + downBy >= 0 && window.scrollY + downBy <= maxScroll ? downBy
+      : window.scrollY + upBy >= 0 && window.scrollY + upBy <= maxScroll ? upBy : null;
+    if (by === null) return false;
+    card.dataset.scrolled = "1";
+    window.scrollBy(0, by);
+    place();
+    return true;
   }
 
   function place() {
@@ -173,9 +210,15 @@
     var h = card.offsetHeight;
     var x, y;
     if (vw < 640) {
-      // A phone: the card sits across the half of the screen away from the target.
+      // A phone: the card sits full width above or below the target, on the side with room, and never over it. When
+      // neither side has room but target and card fit together, the page scrolls to make room (see makeRoom).
       x = GAP;
-      y = rect.top + rect.height / 2 < vh / 2 ? vh - h - GAP : GAP;
+      var roomBelow = vh - (rect.bottom + pad) - 2 * GAP;
+      var roomAbove = rect.top - pad - 2 * GAP;
+      if (h <= roomBelow && roomBelow >= roomAbove) y = rect.bottom + pad + GAP;
+      else if (h <= roomAbove) y = rect.top - pad - GAP - h;
+      else if (rect.height + 2 * pad + h + 3 * GAP <= vh && !card.dataset.scrolled && makeRoom(rect, h, pad, vh)) return;
+      else y = rect.top + rect.height / 2 < vh / 2 ? vh - h - GAP : GAP;
     } else {
       var clampX = function (v) { return Math.max(GAP, Math.min(v, vw - w - GAP)); };
       var clampY = function (v) { return Math.max(GAP, Math.min(v, vh - h - GAP)); };
@@ -189,6 +232,7 @@
     }
     card.style.left = x + "px";
     card.style.top = y + "px";
+    delete card.dataset.scrolled;
   }
 
   function onKey(event) {
@@ -216,7 +260,7 @@
     var back = returnFocus && document.contains(returnFocus) ? returnFocus : document.getElementById("tour-help");
     teardown();
     clearState();
-    try { sessionStorage.setItem(DONE_KEY, USER); } catch (e) {}
+    try { sessionStorage.setItem(DONE_KEY, LOGIN); } catch (e) {}
     try {
       fetch(SEEN_URL, { method: "POST", credentials: "same-origin", keepalive: true }).catch(function () {});
     } catch (e) {}
@@ -229,7 +273,7 @@
   }
 
   function wasDone() {
-    try { return sessionStorage.getItem(DONE_KEY) === USER; } catch (e) { return false; }
+    try { return sessionStorage.getItem(DONE_KEY) === LOGIN; } catch (e) { return false; }
   }
 
   document.addEventListener("click", function (event) {

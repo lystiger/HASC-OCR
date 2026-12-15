@@ -136,6 +136,27 @@ class Start(TourCase):
             self.assertIn("data-steps", self.config(html), path)  # Xem hướng dẫn still has its steps
         self.assertNotIn("data-tour-auto", self.config(self.login("employee").get("/office").text))  # a new login
 
+    def test_a4_f02_each_login_gets_its_own_label_and_it_is_not_the_user_id_or_the_session_cookie(self):
+        # tour.js saves the position under this label, so a position saved in one login is never resumed in another.
+        def label(client, path="/office"):
+            return re.search(r'data-login="([^"]*)"', self.config(client.get(path).text))[1]
+
+        first, second = self.login("employee"), self.login("employee")
+        a, b = label(first), label(second)
+        self.assertRegex(a, r"^[0-9a-f]{16}$")
+        self.assertNotEqual(a, b)  # two logins of one account
+        self.assertEqual(a, label(first, "/office/forms"))  # the same login on another page
+        self.assertEqual(a, label(first, "/operator"))
+        self.assertNotIn(first.cookies.get("hasc_session"), a)
+        self.assertNotEqual(label(self.login("boss")), a)
+
+    def test_a4_f02_the_logout_page_clears_the_saved_position(self):
+        client = self.login("employee")
+        html = client.get("/logout").text
+        for key in ("hasc.tour", "hasc.tour.done"):
+            self.assertIn(f'sessionStorage.removeItem("{key}")', html)
+        self.assertNotIn("tour-config", html)
+
     def test_a4_the_tour_is_on_every_office_frame_the_tour_crosses_including_the_upload_page(self):
         client = self.login("employee")
         for path in ("/office", "/operator", "/office/plans", "/office/forms"):

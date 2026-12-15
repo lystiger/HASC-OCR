@@ -4,12 +4,13 @@
 script finds each target, skips the ones that are missing or hidden, and calls `POST /office/tour/seen` when the walk
 ends (Xong, Bỏ qua or Esc). `users.tour_seen_at` (migration 017) is empty until then.
 """
+import hashlib
 import sqlite3
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Request, Response
 
-from hasc.web.auth import get_db
+from hasc.web.auth import get_db, get_session_id_from_request
 from hasc.web.roles import ROLE_GROUPS, require_role
 
 router = APIRouter()
@@ -28,11 +29,19 @@ TOUR_STEPS: tuple[dict, ...] = (
 )
 
 
-def tour_config(user: dict | None) -> dict | None:
+def login_token(request: Request | None) -> str:
+    """A label for this login (a hash of the session cookie, never the cookie). The script saves the tour position under it,
+    so a position saved in one login is never picked up by the next one."""
+    session_id = get_session_id_from_request(request) if isinstance(request, Request) else None
+    return hashlib.sha256(session_id.encode()).hexdigest()[:16] if session_id else ""
+
+
+def tour_config(user: dict | None, request: Request | None = None) -> dict | None:
     """What the page needs to run the tour for this user; None for roles that get no tour (the operator)."""
     if not user or user.get("role") not in TOUR_ROLES:
         return None
-    return {"steps": TOUR_STEPS, "auto": not user.get("tour_seen_at"), "user_id": user["id"], "seen_url": "/office/tour/seen"}
+    return {"steps": TOUR_STEPS, "auto": not user.get("tour_seen_at"), "user_id": user["id"],
+            "login": login_token(request), "seen_url": "/office/tour/seen"}
 
 
 @router.post("/office/tour/seen", status_code=204)
