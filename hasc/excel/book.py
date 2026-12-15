@@ -6,7 +6,7 @@ sheets that are not Reviewed, every worksheet carries one line under the date sa
 
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from openpyxl import Workbook
 
 from hasc.excel.daily_report import write_day
@@ -57,15 +57,15 @@ def unconfirmed_count(conn, first: date, last: date) -> int:
 
 
 def _days(found) -> list[date]:
-    """Stored days as dates. Uploads before v2.1.2 could store an unpadded day ("2026-12-2", TEST F07): read it as the
-    day it names rather than fail the whole book, and drop it if it is no day at all."""
+    """Stored days as dates. Migration 018 pads the unpadded days old uploads stored ("2026-12-2"); one it could not pad
+    (its padded twin exists) is left out rather than failing the whole book, since no day's report can find it."""
     days = []
     for (text,) in found:
         try:
-            days.append(datetime.strptime(text, "%Y-%m-%d").date())
+            days.append(date.fromisoformat(text))
         except (TypeError, ValueError):
             continue
-    return sorted(set(days))
+    return days
 
 
 def confirmed_days(conn, first: date, last: date) -> list[date]:

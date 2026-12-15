@@ -68,7 +68,7 @@ class Migration017(unittest.TestCase):
         columns = {t: [r[1] for r in conn.execute(f"PRAGMA table_info({t})")] for t in tables}
         snapshot = {t: [tuple(r) for r in conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2")] for t in tables}
 
-        self.assertEqual(migrate(conn), ["017_tour.sql"])
+        self.assertEqual(migrate(conn), ["017_tour.sql", "018_pad_sheet_dates.sql"])
 
         for table in tables:
             cols = ", ".join(columns[table])

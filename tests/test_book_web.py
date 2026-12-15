@@ -360,3 +360,42 @@ class TestR2Findings(Web):
                      status="received")
         res = self.clients["employee"].get("/api/book?period=month&month=2026-12")
         self.assertEqual(self.workbook(res).sheetnames, ["05-12"])
+
+
+class Migration018(unittest.TestCase):
+    """TEST r3 F08-F10: old uploads stored unpadded days; 018 pads them once."""
+
+    def test_f08_f10_migration_018_pads_unpadded_days_and_leaves_a_taken_key_alone(self):
+        from hasc.db import get_connection
+        from hasc.db.migrations import get_migrations_dir, migrate
+        import shutil
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(gc.collect)
+        before = Path(tmp.name) / "upto017"
+        before.mkdir()
+        for sql in get_migrations_dir().glob("*.sql"):
+            if sql.name < "018":
+                shutil.copy(sql, before)
+        conn = get_connection(Path(tmp.name) / "h.db", auto_migrate=False)
+        self.addCleanup(conn.close)
+        migrate(conn, before)
+        cases = [("T1", "2026-12-2", 1), ("T1", "2026-1-15", 1), ("T1", "2026-1-1", 2), ("T6", "2026-12-02", 1),
+                 ("T2", "2026-12-3", 1), ("T2", "2026-12-03", 1), ("T3", "khong-ro", 1)]
+        for machine, day, shift in cases:
+            create_sheet(conn, form=FORM, machine=machine, production_date=day, shift=shift, page_no=1, status="received")
+        self.assertEqual(migrate(conn), ["018_pad_sheet_dates.sql"])
+        stored = [r[0] for r in conn.execute("SELECT production_date FROM sheets ORDER BY id")]
+        self.assertEqual(stored, ["2026-12-02", "2026-01-15", "2026-01-01", "2026-12-02",
+                                  "2026-12-3", "2026-12-03", "khong-ro"])  # T2's padded key is taken: left alone
+        self.assertEqual(migrate(conn), [])
+
+
+class UnpaddedLeftover(Web):
+    def test_f08_f10_an_unpadded_day_that_could_not_be_padded_is_left_out_not_half_printed(self):
+        self.reviewed_day(date(2026, 12, 5))
+        sheet = create_sheet(self.conn, form=FORM, machine="T1", production_date="2026-12-2", shift=1, page_no=1,
+                             status="reviewed")
+        wb = self.workbook(self.clients["employee"].get("/api/book?period=month&month=2026-12"))
+        self.assertEqual(wb.sheetnames, ["05-12"])
+        self.assertNotIn("02/12", str(wb["05-12"]["A4"].value))
