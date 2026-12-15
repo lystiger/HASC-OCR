@@ -5,6 +5,7 @@ headings get a light blue tint, kept clear of the flag yellow, red and grey.
 """
 
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.page import PageMargins
 
 FONT_NAME = "Arial"
@@ -51,14 +52,38 @@ def shade_heading(ws, min_row: int, max_row: int, max_col: int, min_col: int = 1
             cell.border = GRID
 
 
-def print_setup(ws, title_rows: str | None = None) -> None:
-    """A4 landscape, fitted to one page wide, headings repeated on every printed page."""
+MARGINS = dict(left=0.4, right=0.4, top=0.5, bottom=0.5)  # inches
+A4_POINTS = (595.3, 841.9)  # portrait width, height
+DEFAULT_ROW_POINTS = 15
+
+
+def content_points(ws) -> tuple[float, float]:
+    """The sheet's printed width and height in points: a column of w characters is 7 w + 5 pixels, a pixel 0.75 pt."""
+    width = sum(((ws.column_dimensions[get_column_letter(c)].width or 8.43) * 7 + 5) * 0.75 for c in range(1, ws.max_column + 1))
+    height = sum(ws.row_dimensions[r].height or DEFAULT_ROW_POINTS for r in range(1, ws.max_row + 1))
+    return width, height
+
+
+def fit_scale(ws, orientation: str) -> float:
+    """The zoom Excel's fit-to-one-page gives the sheet on A4 in that orientation (1 is full size)."""
+    page_w, page_h = A4_POINTS if orientation == "portrait" else A4_POINTS[::-1]
+    avail_w = page_w - (MARGINS["left"] + MARGINS["right"]) * 72
+    avail_h = page_h - (MARGINS["top"] + MARGINS["bottom"]) * 72
+    width, height = content_points(ws)
+    return min(1.0, avail_w / width, avail_h / height)
+
+
+def print_setup(ws, title_rows: str | None = None, one_page: bool = False) -> None:
+    """A4 landscape, fitted to one page wide, headings repeated on every printed page. `one_page` also fits one page
+    tall, turning to portrait when a long day prints larger that way."""
     ws.page_setup.orientation = "landscape"
+    if one_page and fit_scale(ws, "portrait") > fit_scale(ws, "landscape"):
+        ws.page_setup.orientation = "portrait"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 0
+    ws.page_setup.fitToHeight = 1 if one_page else 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
-    ws.page_margins = PageMargins(left=0.4, right=0.4, top=0.5, bottom=0.5)
+    ws.page_margins = PageMargins(**MARGINS)
     ws.print_options.horizontalCentered = True
     if title_rows:
         ws.print_title_rows = title_rows
