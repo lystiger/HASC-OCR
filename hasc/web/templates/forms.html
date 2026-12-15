@@ -25,7 +25,7 @@
         <div class="form-card__body">
           <h3 class="form-card__title">{{ form.title }}</h3>
           <p class="form-card__status">{{ text(STATUS_TONES[form.status], group.heading, STATUS_ICONS[form.status]) }}</p>
-          <p class="form-card__meta">{% if form.code %}<span class="form-card__code">{{ form.code }}</span> · {% endif %}{{ form.version if form.version != '—' else 'không số bản' }} · {{ form.paper }}</p>
+          <p class="form-card__meta">{% if form.code %}<span class="form-card__code">{{ form.code }}</span> · {% endif %}{% if form.version != '—' %}{{ form.version }} · {% endif %}{{ form.paper }}</p>
           <p class="form-card__summary">{{ form.summary }}</p>
           {% if form.origin == 'rebuilt' %}<p class="form-card__origin">Dựng lại từ ảnh</p>{% endif %}
           <span class="cds-link form-card__action">Mở để in {{ icon("arrow-right", 16) }}</span>

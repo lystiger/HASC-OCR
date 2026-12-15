@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
+from PIL import Image, ImageChops
 from pypdf import PdfReader
 
 from hasc.db import create_user, get_connection
@@ -118,6 +119,16 @@ class Library(LibraryCase):
             self.assertTrue((previews / f'{form["slug"]}.webp').is_file(), form["slug"])
         self.assertEqual(sorted(p.suffix for p in previews.iterdir()), [".webp"] * len(forms.FORMS))
 
+    def test_a1_a_card_without_a_version_shows_no_version_text(self):
+        html = self.clients["admin"].get("/office/forms").text
+        metas = [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", m)).strip()
+                 for m in re.findall(r'(?s)<p class="form-card__meta">(.*?)</p>', html)]
+        expected = [" · ".join(x for x in (f["code"], "" if f["version"] == "—" else f["version"], f["paper"]) if x)
+                    for group in forms.GROUPS for f in forms.FORMS if f["status"] == group[0]]
+        self.assertEqual(metas, expected)
+        self.assertNotIn("không số bản", html)
+        self.assertEqual(len(metas), len(forms.FORMS))
+
 
 class PrintPages(LibraryCase):
     def test_a2_each_new_page_has_one_blank_sheet_per_side_and_its_own_page_rule(self):
@@ -175,6 +186,39 @@ class PrintPages(LibraryCase):
                       "Ca/ngày trộn hạt", "Cà bì", "Sau trừ bì", "Đầu thu 1(A)", "Đầu thu 2(B)", "MÀNG ỐNG", "BÁO CÁO XÉN HÀNG",
                       "Thời gian sản xuất", "Định lượng", "KL đã trừ", "Hàng xén", "Hàng OK"):
             self.assertIn(words, html)
+
+    def test_a2_one_black_and_white_logo_file_serves_every_print_page(self):
+        logo = ROOT / "hasc" / "web" / "static" / "img" / "hasc-logo-bw.webp"
+        self.assertTrue(logo.is_file())
+        with Image.open(logo) as image:
+            red, green, blue = image.convert("RGB").split()
+            self.assertIsNone(ImageChops.difference(red, green).getbbox())
+            self.assertIsNone(ImageChops.difference(red, blue).getbbox())
+        shown = {"bao-cao-may-thoi": 2, "bao-cao-may-thoi-cu": 1, "thong-tin-hat-dau-vao": 1}
+        for slug in PAPER:
+            html = self.clients["employee"].get(f"/office/forms/{slug}").text
+            body = re.sub(r'<link rel="icon"[^>]*>', "", html)  # the tab icon may stay the colour logo
+            self.assertNotIn("logo.webp", body.replace("hasc-logo-bw.webp", ""), slug)
+            self.assertNotIn("data:image", html, slug)
+            self.assertEqual(body.count('src="/static/img/hasc-logo-bw.webp"'), shown.get(slug, 0), slug)
+        self.assertEqual(self.clients["employee"].get("/static/img/hasc-logo-bw.webp").status_code, 200)
+
+    def test_a2_the_serif_pages_use_the_bundled_tinos_first(self):
+        client = self.clients["employee"]
+        html = client.get("/office/forms/bao-cao-san-xuat-ngay").text
+        self.assertRegex(html, r'--font-serif: "Tinos", "Times New Roman"')
+        fonts = sorted(set(re.findall(r'url\("(/static/fonts/tinos-[^"]+\.woff2)"\)', html)))
+        self.assertEqual([f.rsplit("/", 1)[1] for f in fonts],
+                         [f"tinos-{subset}-{weight}.woff2" for subset in ("latin", "symbols", "vietnamese") for weight in (400, 700)])
+        for font in fonts:
+            self.assertEqual(client.get(font).status_code, 200, font)
+        self.assertTrue((ROOT / "hasc" / "web" / "static" / "fonts" / "tinos-LICENSE.txt").is_file())
+
+    def test_a2_old_blower_body_rows_are_thin_solid_lines(self):
+        html = self.clients["employee"].get("/office/forms/bao-cao-may-thoi-cu").text
+        rule = re.search(r"\.body tbody td \{[^}]*\}", html)[0]
+        self.assertIn("border-bottom: .15mm solid", rule)
+        self.assertNotIn("dotted", rule)
 
     def test_a3_the_side_by_side_images_stay_out_of_git(self):
         self.assertIn("evidence/v2.1.1/compare/", (ROOT / ".gitignore").read_text().splitlines())
