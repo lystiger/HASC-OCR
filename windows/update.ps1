@@ -81,7 +81,8 @@ function Update-Hasc {
         }
         if ($Choose) {
             Step "Asking GitHub for the releases"
-            $all = @(Invoke-GitHub "$api`?per_page=15" "application/vnd.github+json" "" (Get-Token) @($TokenFile, $CheckTokenFile) | ConvertFrom-Json |
+            # 100 is GitHub's most per page: with 15, an install older than the 15th release was not found and the default became the latest.
+            $all = @(Invoke-GitHub "$api`?per_page=100" "application/vnd.github+json" "" (Get-Token) @($TokenFile, $CheckTokenFile) | ConvertFrom-Json |
                 Where-Object { $_.assets | Where-Object { $_.name -like "hasc-*-win64.zip" } })
             if ($all.Count -eq 0) { throw "GitHub lists no release with a Windows bundle." }
             $tags = @($all | ForEach-Object { $_.tag_name })
