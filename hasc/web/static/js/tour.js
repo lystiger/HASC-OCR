@@ -168,10 +168,16 @@
     parts.back.hidden = !hasEarlierStep(current);
   }
 
-  // The window changed size or the page changed under the tour: a step whose target is gone moves on, as on load.
-  function refresh() {
+  // The window changed size or the page changed under the tour: a step whose target is gone moves on, as on load; a
+  // target the new layout pushed out of the window is scrolled back to the middle, as on a step change, before the
+  // card is placed beside it.
+  function refresh(event) {
     if (!root || current < 0) return;
-    if (!target(STEPS[current])) { go(current + 1, 1); return; }
+    if (event && event.type === "transitionend" && card.contains(event.target)) return;
+    var el = target(STEPS[current]);
+    if (!el) { go(current + 1, 1); return; }
+    var rect = el.getBoundingClientRect();
+    if (rect.top < 0 || rect.bottom > window.innerHeight) el.scrollIntoView({ block: "center", inline: "nearest" });
     updateBack();
     place();
     if (!card.contains(document.activeElement)) parts.next.focus();

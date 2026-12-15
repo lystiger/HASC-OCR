@@ -2,7 +2,8 @@
 // (account `moi` has not seen the tour, `lan` has). Run on a fresh seed: the run ends the tour for `moi`.
 //   node scripts/tour_regress.js <base url> [chromium path]
 // TEST v2.1.1 findings: F02 a saved position never resumes in another login, F03 a click on the scrim keeps focus in
-// the card, F04 a resize re-checks the step, and on a phone the card never covers its own target.
+// the card, F04 a resize re-checks the step, F07 after a resize the target and the card's buttons are in the window,
+// and on a phone the card never covers its own target.
 // Each section runs in its own browser context and reports on its own. Needs `playwright` for Node on NODE_PATH. Demo data only.
 const { chromium } = require("playwright");
 const [base, exe] = process.argv.slice(2);
@@ -132,9 +133,41 @@ async function phone(browser) {
   await context.close();
 }
 
+// F07: a live resize 1440x900 -> 375x812 at every step the tour shows: the target and the card with its primary button
+// end inside the window, in normal and reduced motion. A step that the narrow window hides (the sidebar link) moves on.
+async function f07(browser) {
+  for (const reducedMotion of ["no-preference", "reduce"]) {
+    const seenSteps = [];
+    for (let want = 1; want <= 7; want++) {
+      const context = await browser.newContext({ viewport: BIG, locale: "vi-VN", reducedMotion });
+      const page = await context.newPage();
+      await login(page, "lan");
+      await page.goto(`${base}/office`); await page.waitForTimeout(300);
+      await page.click("#tour-help"); await page.click("[data-tour-start]");
+      await page.locator(".tour__card").waitFor({ timeout: 5000 });
+      if ((await goTo(page, `${want}/7`)) !== `${want}/7`) { fail(`F07 ${reducedMotion} step ${want}: setup, the tour shows ${await count(page)}`); await context.close(); continue; }
+      await page.waitForTimeout(500);
+      await page.setViewportSize(PHONE);
+      await page.waitForTimeout(1000);
+      const shown = await count(page);
+      const at = await page.evaluate(() => {
+        const step = JSON.parse(document.getElementById("tour-config").getAttribute("data-steps"))[Number(document.querySelector(".tour__count").textContent.split("/")[0]) - 1];
+        const rect = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
+        return { target: rect(document.querySelector(step.target)), card: rect(document.querySelector(".tour__card")), next: rect(document.querySelector(".tour__next")), back: document.querySelector(".tour__back").hidden ? null : rect(document.querySelector(".tour__back")), skip: rect(document.querySelector(".tour__skip")) };
+      });
+      const inside = (r) => r.top >= -0.5 && r.bottom <= PHONE.height + 0.5 && r.left >= -0.5 && r.right <= PHONE.width + 0.5;
+      const label = `F07 ${reducedMotion} ${want}/7 -> ${shown}`;
+      const bad = ["target", "card", "next", "skip"].filter((k) => !inside(at[k])).concat(at.back && !inside(at.back) ? ["back"] : []);
+      check(!bad.length, `${label}: target, card and buttons are in the 375x812 window`, `${label}: outside the window: ${bad.map((k) => `${k} ${at[k].top.toFixed(0)}-${at[k].bottom.toFixed(0)}`).join(", ")}`);
+      seenSteps.push(shown);
+      await context.close();
+    }
+  }
+}
+
 (async () => {
   const browser = await chromium.launch(exe ? { executablePath: exe } : {});
-  const sections = [f02SameTab, f02OtherSessionSkipped, f02ReplayStillCrossesPages, f03f04, phone];
+  const sections = [f02SameTab, f02OtherSessionSkipped, f02ReplayStillCrossesPages, f03f04, phone, f07];
   for (const run of sections) {
     try { await run(browser); } catch (error) { fail(`${run.name}: ${String(error.message || error).split("\n")[0]}`); }
   }
