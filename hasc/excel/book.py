@@ -6,7 +6,7 @@ sheets that are not Reviewed, every worksheet carries one line under the date sa
 
 from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from openpyxl import Workbook
 
 from hasc.excel.daily_report import write_day
@@ -56,13 +56,25 @@ def unconfirmed_count(conn, first: date, last: date) -> int:
     ).fetchone()[0]
 
 
+def _days(found) -> list[date]:
+    """Stored days as dates. Uploads before v2.1.2 could store an unpadded day ("2026-12-2", TEST F07): read it as the
+    day it names rather than fail the whole book, and drop it if it is no day at all."""
+    days = []
+    for (text,) in found:
+        try:
+            days.append(datetime.strptime(text, "%Y-%m-%d").date())
+        except (TypeError, ValueError):
+            continue
+    return sorted(set(days))
+
+
 def confirmed_days(conn, first: date, last: date) -> list[date]:
     found = conn.execute(
         "SELECT DISTINCT production_date FROM sheets WHERE status = 'reviewed' AND production_date BETWEEN ? AND ? "
         "ORDER BY production_date",
         (first.isoformat(), last.isoformat()),
     )
-    return [date.fromisoformat(row[0]) for row in found]
+    return _days(found)
 
 
 def skipped_days(conn, first: date, last: date) -> list[date]:
@@ -74,7 +86,7 @@ def skipped_days(conn, first: date, last: date) -> list[date]:
         "ORDER BY production_date",
         (first.isoformat(), last.isoformat()),
     )
-    return [date.fromisoformat(row[0]) for row in found]
+    return _days(found)
 
 
 def build_book(conn, first_day: date, last_day: date) -> Workbook:

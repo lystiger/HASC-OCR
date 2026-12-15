@@ -90,7 +90,8 @@ def _download_url(kind: str, chosen_day: date | None, chosen: Period | None) -> 
     if kind == "day":
         return f"/api/days/{chosen_day.isoformat()}/report?clean=1"
     if kind == "week":
-        return "/api/book?" + urlencode({"period": "week", "date": chosen.first.isoformat()})
+        # the picked day, not Monday: the week of 2000-01-01 starts in 1999, which the API would refuse (TEST F06)
+        return "/api/book?" + urlencode({"period": "week", "date": chosen_day.isoformat()})
     return "/api/book?" + urlencode({"period": "month", "month": f"{chosen.first:%Y-%m}"})
 
 
@@ -113,7 +114,7 @@ def office_book(
         chosen_day = parse_day(date)
         chosen = Period("day", chosen_day, chosen_day)
     else:
-        chosen_day = None
+        chosen_day = parse_day(date) if period == "week" else None
         if period == "month" and year is not None:
             chosen = month_of(*parse_year_month(year, month))
         else:

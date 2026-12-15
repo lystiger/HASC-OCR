@@ -315,7 +315,8 @@ def process_photo_upload(
         )
 
     try:
-        datetime.strptime(production_date, "%Y-%m-%d")
+        # stored as YYYY-MM-DD: strptime takes "2026-12-2", which no date filter or the book would match (TEST F07)
+        production_date = datetime.strptime(production_date, "%Y-%m-%d").date().isoformat()
     except ValueError:
         raise AppError(
             code="invalid_date",

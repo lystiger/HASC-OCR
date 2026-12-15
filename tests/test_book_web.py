@@ -226,7 +226,7 @@ class A6A9Screen(Web):
         self.reviewed_day(date(2026, 12, 14))
         res = client.get("/office/book?period=week&date=2026-12-16", follow_redirects=False)
         self.assertEqual(res.status_code, 303)
-        self.assertEqual(res.headers["location"], "/api/book?period=week&date=2026-12-14")
+        self.assertEqual(res.headers["location"], "/api/book?period=week&date=2026-12-16")  # the picked day; the API takes its week (F06)
         res = client.get("/office/book?period=month&month=2026-12&date=2026-12-14", follow_redirects=False)
         self.assertEqual(res.headers["location"], "/api/book?period=month&month=2026-12")
         res = client.get("/office/book?period=day&date=2026-12-14", follow_redirects=False)
@@ -242,7 +242,7 @@ class A6A9Screen(Web):
         self.assertIn("3 biểu mẫu chưa xác nhận", res.text)
         self.assertIn('href="/office?status=unconfirmed&amp;from=2026-12-14&amp;to=2026-12-20"', res.text)
         link = res.text[res.text.index('href="/api/book?'):]
-        self.assertTrue(link.startswith('href="/api/book?period=week&amp;date=2026-12-14"'))
+        self.assertTrue(link.startswith('href="/api/book?period=week&amp;date=2026-12-16"'))
         self.assertIn(" download", link[:link.index(">")])
         self.assertNotIn(NO_CONFIRMED_DAYS, res.text)
 
@@ -330,3 +330,33 @@ if __name__ == "__main__":
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestR2Findings(Web):
+    """Codex TEST r2 (823ad19): F06 and F07."""
+
+    def test_f06_the_week_of_2000_01_01_downloads_from_the_office(self):
+        self.reviewed_day(date(2000, 1, 1))
+        res = self.clients["employee"].get("/office/book?period=week&date=2000-01-01", follow_redirects=False)
+        self.assertEqual(res.status_code, 303)
+        download = self.clients["employee"].get(res.headers["location"])
+        self.assertEqual(download.status_code, 200)
+        self.assertIn("bao-cao-tuan-1999-12-27.xlsx", self.disposition(download))
+
+    def test_f07_an_upload_with_an_unpadded_day_is_stored_padded(self):
+        from tests.test_criteria_1_16 import make_test_table_jpeg
+        res = self.clients["operator"].post(
+            "/api/photos",
+            data={"machine": "T1", "production_date": "2026-12-2", "shift": 1, "page_no": 1},
+            files={"file": ("p.jpg", make_test_table_jpeg(), "image/jpeg")},
+        )
+        self.assertEqual(res.status_code, 201, res.text)
+        stored = self.conn.execute("SELECT production_date FROM sheets").fetchall()
+        self.assertEqual([row[0] for row in stored], ["2026-12-02"])
+
+    def test_f07_an_unpadded_day_already_stored_does_not_break_the_month_book(self):
+        self.reviewed_day(date(2026, 12, 5))
+        create_sheet(self.conn, form=FORM, machine="T1", production_date="2026-12-2", shift=1, page_no=1,
+                     status="received")
+        res = self.clients["employee"].get("/api/book?period=month&month=2026-12")
+        self.assertEqual(self.workbook(res).sheetnames, ["05-12"])
