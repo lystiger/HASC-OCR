@@ -5,8 +5,9 @@ straight to the download. Otherwise the page says how many sheets wait and links
 warn, never block.
 """
 
-from datetime import date, datetime
+from datetime import date
 import io
+import re
 import sqlite3
 from typing import Optional
 from urllib.parse import urlencode
@@ -26,23 +27,32 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PERIOD_LABELS = {"day": "Ngày sạch", "week": "Tuần", "month": "Tháng"}
 
 
+FIRST_YEAR, LAST_YEAR = 2000, 2999
+DAY_FORM = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
+MONTH_FORM = re.compile(r"([0-9]{4})-([0-9]{2})")
+
+
 def parse_day(text: str | None) -> date:
+    """Exactly YYYY-MM-DD, a real day, in 2000-2999: the year is four digits in every file name and link."""
+    found = DAY_FORM.fullmatch(text or "")
     try:
-        if text is None or len(text) != 10:
+        if not found or not FIRST_YEAR <= int(found[1]) <= LAST_YEAR:
             raise ValueError
-        return datetime.strptime(text, "%Y-%m-%d").date()
+        return date(int(found[1]), int(found[2]), int(found[3]))
     except ValueError:
         raise AppError(code="invalid_date", message="Ngày sản xuất không hợp lệ (định dạng YYYY-MM-DD)", status_code=422) from None
 
 
 def parse_month(text: str | None) -> tuple[int, int]:
-    try:
-        if text is None or len(text) != 7:
-            raise ValueError
-        parsed = datetime.strptime(text, "%Y-%m")
-        return parsed.year, parsed.month
-    except ValueError:
-        raise AppError(code="invalid_month", message="Tháng không hợp lệ (định dạng YYYY-MM)", status_code=422) from None
+    found = MONTH_FORM.fullmatch(text or "")
+    if not found or not FIRST_YEAR <= int(found[1]) <= LAST_YEAR or not 1 <= int(found[2]) <= 12:
+        raise AppError(code="invalid_month", message="Tháng không hợp lệ (định dạng YYYY-MM)", status_code=422)
+    return int(found[1]), int(found[2])
+
+
+def parse_year_month(year: str | None, month: str | None) -> tuple[int, int]:
+    """The office form's pair of selects: a four-digit year and a month of one or two digits."""
+    return parse_month(f"{year}-{(month or ''):0>2}")
 
 
 def xlsx_response(workbook, filename: str) -> Response:
@@ -94,6 +104,7 @@ def office_book(
     period: Optional[str] = None,
     date: Optional[str] = None,
     month: Optional[str] = None,
+    year: Optional[str] = None,
     user: dict = Depends(require_role(*REPORT_ROLES)),
     conn: sqlite3.Connection = Depends(get_db),
 ):
@@ -103,7 +114,10 @@ def office_book(
         chosen = Period("day", chosen_day, chosen_day)
     else:
         chosen_day = None
-        chosen = parse_period(period, date, month)
+        if period == "month" and year is not None:
+            chosen = month_of(*parse_year_month(year, month))
+        else:
+            chosen = parse_period(period, date, month)
     waiting = unconfirmed_count(conn, chosen.first, chosen.last)
     has_days = bool(confirmed_days(conn, chosen.first, chosen.last))
     link = _download_url(period, chosen_day, chosen)

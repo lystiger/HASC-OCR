@@ -2,6 +2,7 @@
 from datetime import date
 import gc
 import io
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -9,12 +10,12 @@ import unittest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from hasc.db import create_user
+from hasc.db import create_sheet, create_user
 from hasc.excel.book import NO_CONFIRMED_DAYS
 from hasc.excel.daily_report import PENDING_NOTE
 from hasc.web.app import create_app
 from hasc.web.security import hash_password
-from tests.book_kit import Days, alpha, lines_of
+from tests.book_kit import FORM, Days, alpha, lines_of
 
 
 class Web(Days, unittest.TestCase):
@@ -102,6 +103,47 @@ class A3A8Endpoints(Web):
                 self.assertEqual(res.status_code, 422)
                 self.assertEqual(res.json()["error"], {"code": code, "message": message})
 
+    def test_a8_f05_only_exact_iso_text_in_the_years_2000_to_2999_is_a_day_or_a_month(self):
+        day = ("invalid_date", "Ngày sản xuất không hợp lệ (định dạng YYYY-MM-DD)")
+        month = ("invalid_month", "Tháng không hợp lệ (định dạng YYYY-MM)")
+        bad_days = ["2026-12-%207", "%202026-12-07", "2026-12-07%20", "2026-12-07%0A", "2026-12-+7", "2026-1-07", "2026-12-7",
+                    "2026-12-007", "２０２６-12-07", "2026-１２-07", "٢٠٢٦-12-07", "9999-12-31", "0001-02-01", "1999-12-31", "3000-01-01",
+                    "0000-01-01", "20261207", "2026-12-07T00"]
+        bad_months = ["2026-%2012", "%202026-12", "2026-12%20", "2026-12%0A", "2026-+1", "2026-1", "2026-012", "２０２６-12", "2026-１２",
+                      "0001-02", "1999-12", "3000-01", "0000-01", "2026-00", "2026-13", "202612", "2026/12"]
+        for text in bad_days:
+            for url in (f"/api/book?period=week&date={text}", f"/office/book?period=week&date={text}",
+                        f"/office/book?period=day&date={text}", f"/api/days/{text}/report?clean=1"):
+                with self.subTest(url):
+                    res = self.clients["employee"].get(url)
+                    self.assertEqual(res.status_code, 422)
+                    self.assertEqual((res.json()["error"]["code"], res.json()["error"]["message"]), day)
+            with self.subTest("form", text=text):
+                self.assertEqual(self.clients["employee"].get(f"/office/report?date={text}").status_code, 422)
+        for text in bad_months:
+            for url in (f"/api/book?period=month&month={text}", f"/office/book?period=month&month={text}"):
+                with self.subTest(url):
+                    res = self.clients["employee"].get(url)
+                    self.assertEqual(res.status_code, 422)
+                    self.assertEqual((res.json()["error"]["code"], res.json()["error"]["message"]), month)
+
+    def test_a8_f05_the_file_names_carry_a_four_digit_year_at_both_ends_of_the_range(self):
+        self.reviewed_day(date(2000, 1, 2))
+        self.reviewed_day(date(2999, 12, 31))
+        client = self.clients["employee"]
+        for url, name in (("/api/book?period=month&month=2000-01", "bao-cao-thang-2000-01.xlsx"),
+                          ("/api/book?period=week&date=2000-01-01", "bao-cao-tuan-1999-12-27.xlsx"),
+                          ("/api/book?period=week&date=2999-12-31", "bao-cao-tuan-2999-12-30.xlsx"),
+                          ("/api/book?period=month&month=2999-12", "bao-cao-thang-2999-12.xlsx")):
+            with self.subTest(url):
+                res = client.get(url)
+                self.assertEqual(self.disposition(res), f'attachment; filename="{name}"')
+
+    def test_a8_f05_the_screen_hands_the_download_a_four_digit_year(self):
+        self.reviewed_day(date(2000, 1, 5))
+        res = self.clients["employee"].get("/office/book?period=month&month=2000-01", follow_redirects=False)
+        self.assertEqual(res.headers["location"], "/api/book?period=month&month=2000-01")
+
     def test_a8_the_operator_gets_403_and_a_visitor_401_on_every_report_address(self):
         self.reviewed_day(date(2026, 12, 14))
         for url in ("/api/book?period=week&date=2026-12-16", "/api/book?period=month&month=2026-12",
@@ -143,12 +185,41 @@ class A6A9Screen(Web):
         self.assertIn("Tải báo cáo ngày", html)
         self.assertIn('id="daily-report-date"', html)
 
-    def test_a9_the_month_picker_lists_this_month_first_and_two_years_back(self):
+    def test_a9_f02_the_month_choice_is_two_plain_selects_year_and_month(self):
         html = self.office()
-        values = [part.split('"')[0] for part in html.split('<option value="20')[1:]]
-        months = [v for v in values if len(v) == 5 and v[2] == "-"]
-        self.assertEqual(len(months), 24)
-        self.assertEqual(months[0], f"{date.today():%Y-%m}"[2:])
+        form = html[html.index('action="/office/book"'):]
+        form = form[:form.index("</form>")]
+        self.assertEqual(form.count("<select"), 2)
+        years = form[form.index('name="year"'):]
+        years = years[:years.index("</select>")]
+        months = form[form.index('name="month"'):]
+        months = months[:months.index("</select>")]
+        self.assertEqual(re.findall(r'<option value="(\d+)"', months), [str(m) for m in range(1, 13)])
+        self.assertEqual(re.findall(r'<option value="(\d+)"', years), [str(date.today().year)])
+
+    def test_a9_f02_the_years_run_from_the_oldest_sheet_to_this_year(self):
+        self.reviewed_day(date(2023, 2, 10))
+        self.reviewed_day(date(2025, 6, 10))
+        html = self.office()
+        years = html[html.index('name="year"'):]
+        years = re.findall(r'<option value="(\d+)"', years[:years.index("</select>")])
+        self.assertEqual(years, [str(y) for y in range(date.today().year, 2022, -1)])
+
+    def test_a9_f02_the_oldest_month_with_a_sheet_can_be_chosen_and_downloaded(self):
+        self.reviewed_day(date(2023, 2, 10))
+        res = self.clients["employee"].get("/office/book?period=month&year=2023&month=2", follow_redirects=False)
+        self.assertEqual(res.status_code, 303)
+        self.assertEqual(res.headers["location"], "/api/book?period=month&month=2023-02")
+        self.assertEqual(self.workbook(self.clients["employee"].get(res.headers["location"])).sheetnames, ["10-02"])
+
+    def test_a9_f02_a_bad_year_and_month_pair_is_422(self):
+        for query in ("year=2023&month=13", "year=2023&month=0", "year=2023&month=ab", "year=2023&month=", "year=2023",
+                      "year=1999&month=5", "year=3000&month=5", "year=20x3&month=5", "year=&month=5", "year=2023&month=005",
+                      "year=%202023&month=5", "year=2023&month=-1"):
+            with self.subTest(query):
+                res = self.clients["employee"].get(f"/office/book?period=month&{query}")
+                self.assertEqual(res.status_code, 422)
+                self.assertEqual(res.json()["error"]["code"], "invalid_month")
 
     def test_a9_the_form_needs_no_script_it_is_a_plain_get_to_a_server_page(self):
         client = self.clients["employee"]
@@ -186,10 +257,20 @@ class A6A9Screen(Web):
         self.assertIn('href="/office?status=unconfirmed&amp;from=2026-12-01&amp;to=2026-12-31"', res.text)
         self.assertNotIn("/api/book", res.text)
 
-    def test_a6_an_empty_period_with_nothing_waiting_shows_only_the_message(self):
-        res = self.clients["employee"].get("/office/book?period=day&date=2026-12-15")
-        self.assertIn("Chưa có biểu mẫu đã xác nhận trong kỳ này", res.text)
-        self.assertNotIn("chưa xác nhận</strong>", res.text)
+    def test_a6_f01_an_empty_period_with_nothing_waiting_shows_the_message_and_a_zero_count(self):
+        for url in ("/office/book?period=day&date=2026-12-15", "/office/book?period=week&date=2027-02-10",
+                    "/office/book?period=month&month=2027-02", "/office/book?period=month&year=2027&month=2"):
+            with self.subTest(url):
+                res = self.clients["employee"].get(url, follow_redirects=False)
+                self.assertEqual(res.status_code, 200)
+                self.assertIn("Chưa có biểu mẫu đã xác nhận trong kỳ này", res.text)
+                self.assertIn("0 biểu mẫu chưa xác nhận", res.text)
+                self.assertNotIn("/api/", res.text)
+
+    def test_a6_f01_a_period_with_confirmed_days_and_nothing_waiting_still_downloads_directly(self):
+        self.reviewed_day(date(2026, 10, 5))
+        res = self.clients["employee"].get("/office/book?period=month&month=2026-10", follow_redirects=False)
+        self.assertEqual(res.status_code, 303)
 
     def test_a6_the_clean_day_screen_counts_only_that_day(self):
         sheet, photo = self.sheet(date(2026, 12, 15), status="needs_review")
@@ -204,6 +285,17 @@ class A6A9Screen(Web):
             with self.subTest(query):
                 res = self.clients["employee"].get("/office/book?" + query)
                 self.assertEqual((res.status_code, res.json()["error"]["code"]), (422, code))
+
+    def test_a4_f04_a_sheet_with_no_photo_is_counted_and_listed_but_an_invalid_only_sheet_is_not(self):
+        self.reviewed_day(date(2026, 12, 14))
+        self.sheet(date(2026, 12, 15), status="needs_review")
+        self.sheet(date(2026, 12, 16), status="needs_review", invalid_photo=True)
+        empty = create_sheet(self.conn, form=FORM, machine="T1", production_date="2026-12-17", shift=1, page_no=1, status="received")
+        res = self.clients["employee"].get("/office/book?period=week&date=2026-12-16", follow_redirects=False)
+        self.assertIn("2 biểu mẫu chưa xác nhận", res.text)
+        listed = self.office("?status=unconfirmed&from=2026-12-14&to=2026-12-20")
+        self.assertIn(f"/office/sheets/{empty}", listed)
+        self.assertEqual(listed.count('href="/office/sheets/'), 2)
 
     def test_a9_the_hoso_link_lists_the_unconfirmed_sheets_of_the_period_and_the_same_ones_the_count_counts(self):
         counted = []

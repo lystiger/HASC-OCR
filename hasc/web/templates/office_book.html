@@ -16,8 +16,8 @@
     </div>
   </header>
 
-  {% if waiting %}
-  <div class="alert alert--warn book-result__count" role="status">
+  {% if waiting or not has_days %}
+  <div class="alert{% if waiting %} alert--warn{% endif %} book-result__count" role="status">
     <strong class="num">{{ waiting }} biểu mẫu chưa xác nhận</strong>
     <a href="{{ hoso }}" class="cds-link cds-link--md">Xem trong Hồ sơ</a>
   </div>

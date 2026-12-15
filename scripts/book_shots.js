@@ -64,7 +64,10 @@ async function axe(page, label) {
     await page.mouse.move(0, 0);
     await page.waitForTimeout(300);  // the segment colour fades for 70 ms
     await page.locator(".office-book").screenshot({ path: `${out}/period-month-${size}.png` });
-    check(await page.locator("#book-month").isVisible() && !(await page.locator("#book-date-text, #book-date").first().isVisible()), `${size} Tháng shows the month picker only`);
+    check(await page.locator("#book-year").isVisible() && await page.locator("#book-month").isVisible() && !(await page.locator("#book-date-text, #book-date").first().isVisible()), `${size} Tháng shows the year and month selects only`);
+    const years = await page.locator("#book-year option").evaluateAll((os) => os.map((o) => o.value));
+    check(years.includes("2023") && years[0] === String(new Date().getFullYear()), `${size} Năm runs from ${years[0]} down to ${years[years.length - 1]}, the oldest sheet`);
+    check((await page.locator("#book-month option").count()) === 12, `${size} Tháng lists 1 to 12`);
     await page.locator('input[name="period"][value="week"]').check({ force: true });
 
     // Tuần for today: the count page
@@ -93,9 +96,25 @@ async function axe(page, label) {
     await page.screenshot({ path: `${out}/hoso-period-${size}.png`, fullPage: false });
     await axe(page, `${size} Hồ sơ for a period`);
 
-    // a month with nothing confirmed: the message, no download
-    await page.goto(`${base}/office/book?period=month&month=2020-01`);
+    // the oldest month with a sheet downloads straight away
+    await page.goto(`${base}/office`);
+    await page.locator('input[name="period"][value="month"]').check({ force: true });
+    await page.selectOption("#book-year", "2023");
+    await page.selectOption("#book-month", "2");
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(300);
+    await page.locator(".office-book").screenshot({ path: `${out}/period-old-month-${size}.png` });
+    const [old] = await Promise.all([page.waitForEvent("download"), page.click('.office-book button[type="submit"]')]);
+    check(old.suggestedFilename() === "bao-cao-thang-2023-02.xlsx", `${size} Tháng 2 of 2023 downloads ${old.suggestedFilename()}`);
+
+    // a month with nothing confirmed and nothing waiting: the message and a zero count, no download
+    await page.goto(`${base}/office`);
+    await page.locator('input[name="period"][value="month"]').check({ force: true });
+    await page.selectOption("#book-year", "2023");
+    await page.selectOption("#book-month", "3");
+    await page.click('.office-book button[type="submit"]');
     check((await page.locator(".book-result__empty").innerText()).trim() === "Chưa có biểu mẫu đã xác nhận trong kỳ này", `${size} an empty month says so`);
+    check((await page.locator(".book-result__count").innerText()).replace(/\s+/g, " ").startsWith("0 biểu mẫu chưa xác nhận"), `${size} an empty month shows 0 biểu mẫu chưa xác nhận`);
     check(await page.locator("a[download]").count() === 0, `${size} an empty month has no download`);
     await page.screenshot({ path: `${out}/result-empty-${size}.png`, fullPage: false });
     await axe(page, `${size} empty period`);
@@ -110,10 +129,11 @@ async function axe(page, label) {
   await page.fill("#password", "walkthrough");
   await Promise.all([page.waitForNavigation(), page.click("form[action='/login'] button[type=submit]")]);
   await page.goto(`${base}/office`);
-  check(await page.locator("#book-month").isVisible() && await page.locator("#book-date").isVisible(), "no JavaScript: the date and the month fields both show");
+  check(await page.locator("#book-year").isVisible() && await page.locator("#book-month").isVisible() && await page.locator("#book-date").isVisible(), "no JavaScript: the date, year and month fields all show");
   await page.screenshot({ path: `${out}/office-nojs-1280.png`, fullPage: false });
   await page.locator('input[name="period"][value="month"]').check({ force: true });
-  await page.selectOption("#book-month", month);
+  await page.selectOption("#book-year", month.slice(0, 4));
+  await page.selectOption("#book-month", String(Number(month.slice(5))));
   await Promise.all([page.waitForNavigation(), page.click('.office-book button[type="submit"]')]);
   check(new URL(page.url()).pathname === "/office/book", "no JavaScript: Tháng submits to the count page");
   const text = (await page.locator(".book-result__count").innerText()).replace(/\s+/g, " ");

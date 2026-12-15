@@ -23,6 +23,7 @@ from hasc.db import (
 )
 from hasc.excel import build_page_workbook, page_filename
 from hasc.excel.book import unconfirmed_sql
+from hasc.web.book import FIRST_YEAR
 from hasc.images import display_copy
 from hasc.intake import MOVED_EVENT, UNSURE_UNMOVED, ZALO_FORM, machine_label, needs_check
 from hasc.web.auth import get_active_user, get_db
@@ -275,14 +276,12 @@ def _office_url(
     return "/office?" + urlencode(params) if params else "/office"
 
 
-def month_choices(today: date, count: int = 24) -> list[dict]:
-    """The months the period form offers, this one first: a drop-down works in every browser and without JavaScript."""
-    year, month = today.year, today.month
-    choices = []
-    for _ in range(count):
-        choices.append({"value": f"{year:04d}-{month:02d}", "label": f"Tháng {month:02d}/{year}"})
-        year, month = (year, month - 1) if month > 1 else (year - 1, 12)
-    return choices
+def year_choices(conn: sqlite3.Connection, today: date) -> list[int]:
+    """The years the period form offers, this one first, down to the year of the oldest sheet: a plain select works in
+    every browser and without JavaScript."""
+    oldest = conn.execute("SELECT MIN(substr(production_date, 1, 4)) FROM sheets").fetchone()[0]
+    first = int(oldest) if oldest and oldest.isdigit() else today.year
+    return list(range(today.year, min(max(first, FIRST_YEAR), today.year) - 1, -1))
 
 
 def render_office_screen(
@@ -345,7 +344,8 @@ def render_office_screen(
             "summary": summary,
             "has_filters": has_filters,
             "yesterday": yesterday,
-            "months": month_choices(datetime.now().date()),
+            "years": year_choices(conn, datetime.now().date()),
+            "this_month": datetime.now().month,
             "filters": {
                 "machine": machine or "",
                 "date": date or "",

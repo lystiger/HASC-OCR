@@ -4614,6 +4614,17 @@ html.js .choice__submit {
   margin: 0;
 }
 
+.office-book .office-book__month {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-4);
+}
+
+.office-book .office-book__month .form-field {
+  flex: 0 1 8rem;
+  min-width: 6rem;
+}
+
 .office-book__note {
   margin: var(--space-3) 0 0;
   font-size: 0.8125rem;
@@ -4717,8 +4728,14 @@ html.js .office-book:has(input[value="month"]:checked) .office-book__day {
   }
 
   .office-book .form-field,
-  .office-book__go {
+  .office-book__go,
+  .office-book .office-book__month {
     flex: 1 1 100%;
+  }
+
+  .office-book .office-book__month .form-field {
+    flex: 1 1 0;
+    min-width: 0;
   }
 
   .office-book__go .btn {
