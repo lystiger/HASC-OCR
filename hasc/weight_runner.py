@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from hasc import plan_targets, weight_check
 from hasc.db.queries import get_sheet_data
 from hasc.excel.page import _prepare_rows
+from hasc.plan_store import parse_stamp
 from hasc.plans import _aliases, _canon, _read_known_names
 
 log = logging.getLogger(__name__)
@@ -105,6 +106,63 @@ def drain(conn, now, aliases=None):
     return counts
 
 
+REQUEUE_KEY = "weight_requeue_no_plan_v2_1_3"
+
+
+def requeue_no_plan(conn, now):
+    """v2.1.3 first start, once per database, queue (a) every checkable sheet with a non-invalid row whose current check
+    is `no_plan`, whatever its age (R2.3: the plans that now apply to rows made before them are found), and (b) every
+    checkable sheet with a non-invalid Máy Chia row whose newest check is not already `machine_not_checked` (R1.2: an
+    upgrade must not leave an older `over_limit` / `ok` / `plan_conflict` on a roll that is never weighed). The marker
+    and the queue rows commit together, so a second call finds the marker and queues nothing. Returns the number of
+    sheets queued, or None when it already ran."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (REQUEUE_KEY,)).fetchone():
+            conn.rollback()
+            return None
+        stamp = now.astimezone(timezone.utc).isoformat()
+        wanted = {row[0] for row in conn.execute(f"""
+            SELECT c.sheet_id FROM weight_checks c
+            JOIN rows r ON r.id = c.row_id AND r.invalid = 0 JOIN sheets s ON s.id = c.sheet_id
+            WHERE {_CHECKED_SHEET} AND c.status = 'no_rule' AND c.reason = 'no_plan'
+                AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)
+        """)}
+        wanted |= _unchecked_machine_sheets(conn)
+        sheets = sorted(wanted)
+        conn.executemany("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?) "
+                         "ON CONFLICT(sheet_id) DO NOTHING", [(sheet_id, stamp) for sheet_id in sheets])
+        conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                     (REQUEUE_KEY, str(len(sheets)), stamp))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    log.info("weight recheck: %s sheets queued once", len(sheets))
+    return len(sheets)
+
+
+def _unchecked_machine_sheets(conn):
+    """Ids of checkable sheets with a non-invalid row on Máy Chia (its own machine cell, else the sheet's, or the machine
+    its newest check used) that the newest check does not already call `machine_not_checked`."""
+    found = set()
+    for row in conn.execute(f"""
+        SELECT r.sheet_id, m.value AS cell, s.machine AS sheet_machine, c.machine AS checked_machine,
+               c.status, c.reason
+        FROM rows r JOIN sheets s ON s.id = r.sheet_id
+        LEFT JOIN cells m ON m.row_id = r.id AND m.field = 'machine'
+        LEFT JOIN weight_checks c ON c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = r.id)
+        WHERE r.invalid = 0 AND {_CHECKED_SHEET}
+    """):
+        if row["sheet_id"] in found or (row["status"], row["reason"]) == ("no_rule", weight_check.MACHINE_NOT_CHECKED):
+            continue
+        written = (row["cell"] or "").strip()
+        machines = (written,) if written else (row["sheet_machine"], row["checked_machine"])
+        if any(weight_check.is_unchecked_machine(machine) for machine in machines):
+            found.add(row["sheet_id"])
+    return found
+
+
 def sweep(conn, now, aliases=None):
     """K14 d: every non-invalid row of a checkable sheet with a photo time in the last 45 days. Writes a check only
     when the fingerprint or the result changed."""
@@ -172,13 +230,18 @@ def _check_row(conn, sheet, raw_row, shown, index, now, aliases, formulas, formu
                   customer_canon=None, plan=None, formula=None)
     record = weight_check.build_record(**common)
     shadow_error = None
-    if weight_check.input_problem(record) is None:
+    if weight_check.input_problem(record) is None and not weight_check.is_unchecked_machine(record["machine"]):
         customer, thickness, width = weight_check.plan_key(display)
-        lines = plan_targets.candidate_lines(conn, customer, thickness, width, photo_time, aliases)
         common["customer_canon"] = _canon(aliases, customer)
+        lines = _locked_lines(conn, raw_row["id"], customer, thickness, width, photo_id, photo_time, aliases,
+                              common["customer_canon"])
+        if not lines:
+            lines = plan_targets.candidate_lines(conn, customer, thickness, width, photo_time, aliases)
         common["plan"] = {"file_id": lines[0]["file_id"] if lines else None, "lines": [
             {"id": l["id"], "version": l["version"], "sheet": l["sheet"], "row": l["row"], "kl": l["target"],
              "metres": l["metres"], "code": l["code"]} for l in lines]}
+        if lines and parse_stamp(lines[0]["plan_time"]) >= photo_time:  # R2.2: the plan came after the day it covers
+            common["plan"]["later"] = True
         shadow_error = formula_error
         if not shadow_error:
             try:
@@ -192,6 +255,37 @@ def _check_row(conn, sheet, raw_row, shown, index, now, aliases, formulas, formu
         result = replace(result, shadow_status="error", shadow_reason=shadow_error, shadow_target=None,
                          shadow_source=None)
     return _store(conn, sheet["id"], raw_row["id"], record, result, now)
+
+
+def _locked_lines(conn, row_id, customer, thickness, width, photo_id, photo_time, aliases, customer_canon):
+    """v2.1.3 R2.4: a row whose newest check used a plan line keeps that plan file while its customer, thickness, width
+    and photo are unchanged, whatever imports came since. Returns the lines of the key in that exact file, or [] when
+    the row has no such check, an input changed, or the file was withdrawn or no longer holds the key (the caller then
+    selects afresh)."""
+    current = conn.execute("SELECT * FROM weight_checks WHERE row_id = ? ORDER BY id DESC LIMIT 1", (row_id,)).fetchone()
+    if current is None or current["plan_file_id"] is None or not (current["source"] or "").startswith("plan:"):
+        return []
+    try:
+        inputs = json.loads(current["inputs"])
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(inputs, dict):
+        return []
+    was = inputs.get("customer_canon")
+    if was is None:  # an older record without the canonical name: compare the customer as written, folded
+        same_customer = weight_check.fold(current["customer"]) == weight_check.fold(customer)
+    else:  # the same case-insensitive match plan_targets.customer_keys makes
+        same_customer = isinstance(was, str) and was.casefold() == customer_canon.casefold()
+    if photo_time is None:
+        same_time = current["photo_time"] is None
+    else:  # equal instants, however the offset was written
+        try:
+            same_time = parse_stamp(current["photo_time"]) == photo_time
+        except (ValueError, TypeError):
+            return []
+    same = (same_customer and current["thickness"] == float(thickness) and current["width"] == float(width)
+            and current["photo_id"] == photo_id and same_time)
+    return plan_targets.lines_in_file(conn, current["plan_file_id"], customer, thickness, width, aliases) if same else []
 
 
 def _photo(conn, raw_row):

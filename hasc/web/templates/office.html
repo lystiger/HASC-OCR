@@ -13,13 +13,6 @@
       <h1>Quản lý biểu mẫu sản xuất</h1>
       <p class="page-header__sub">Biểu mẫu Cần kiểm tra, Đang kiểm tra và Lỗi (ưu tiên quá hạn lên đầu)</p>
     </div>
-    <form method="get" action="/office/report" class="office-report" data-no-loading>
-      <label for="daily-report-date" class="office-report__label">Bản nháp ngày</label>
-      <div class="office-report__controls">
-        <input type="date" id="daily-report-date" name="date" value="{{ yesterday }}" required />
-        {{ button("Tải bản nháp", variant="primary", size="md", type="submit", icon_name="download") }}
-      </div>
-    </form>
   </header>
 
   <section class="office-book card" aria-labelledby="book-title">
@@ -36,25 +29,30 @@
         <label for="book-date">Ngày</label>
         <input type="date" id="book-date" name="date" value="{{ yesterday }}" />
       </div>
-      <div class="office-book__month">
-        <div class="form-field">
-          <label for="book-year">Năm</label>
-          <select id="book-year" name="year">
+      <fieldset class="office-book__month form-field">
+        <legend>Tháng</legend>
+        <div class="office-book__month-pair">
+          <select id="book-month" name="month" aria-label="Tháng">
+            {% for m in range(1, 13) %}<option value="{{ m }}"{% if m == this_month %} selected{% endif %}>{{ "%02d"|format(m) }}</option>{% endfor %}
+          </select>
+          <span class="office-book__slash" aria-hidden="true">/</span>
+          <select id="book-year" name="year" aria-label="Năm">
             {% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}
           </select>
         </div>
-        <div class="form-field">
-          <label for="book-month">Tháng</label>
-          <select id="book-month" name="month">
-            {% for m in range(1, 13) %}<option value="{{ m }}"{% if m == this_month %} selected{% endif %}>{{ m }}</option>{% endfor %}
-          </select>
-        </div>
+      </fieldset>
+      <div class="form-field office-book__scope">
+        <label for="book-scope">Biểu mẫu</label>
+        <select id="book-scope" name="scope">
+          <option value="checked" selected>Đã kiểm tra</option>
+          <option value="all">Tất cả</option>
+        </select>
       </div>
       <div class="office-book__go">
-        {{ button("Tải bản in", variant="tertiary", size="md", type="submit", icon_name="download") }}
+        {{ button("Tải bản in", variant="primary", size="md", type="submit", icon_name="download") }}
       </div>
     </form>
-    <p class="office-book__note">Chỉ gồm biểu mẫu đã xác nhận. Tuần: thứ Hai đến Chủ nhật.</p>
+    <p class="office-book__note">Đã kiểm tra: chỉ biểu mẫu đã xác nhận. Tất cả: cả biểu mẫu chưa xác nhận. Tuần: thứ Hai đến Chủ nhật.</p>
   </section>
 
   <section class="office-summary" aria-label="Tổng hợp hàng chờ">

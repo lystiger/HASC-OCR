@@ -42,7 +42,7 @@ async function axe(page, label) {
     await axe(page, `${size} /office`);
 
     // keyboard: the period form is reachable in order, and arrow keys move between the three choices
-    await page.locator("#daily-report-date-text, #daily-report-date").first().focus();
+    await page.locator("#book-date-text, #book-date").first().focus();
     const order = [];
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press("Tab");
@@ -83,7 +83,7 @@ async function axe(page, label) {
     const download = page.locator('a[download]');
     check(await download.count() === 1, `${size} one download link next to the warning (warn, never block)`);
     const [file] = await Promise.all([page.waitForEvent("download"), download.click()]);
-    check(/^bao-cao-tuan-\d{4}-\d{2}-\d{2}\.xlsx$/.test(file.suggestedFilename()), `${size} the download is named ${file.suggestedFilename()}`);
+    check(/^bao-cao-tuan-\d{4}-\d{2}-\d{2}-ban-in\.xlsx$/.test(file.suggestedFilename()), `${size} the download is named ${file.suggestedFilename()}`);
 
     // Hồ sơ link: lists exactly the sheets the count counted
     await page.click(".book-result__count a");
@@ -105,7 +105,7 @@ async function axe(page, label) {
     await page.waitForTimeout(300);
     await page.locator(".office-book").screenshot({ path: `${out}/period-old-month-${size}.png` });
     const [old] = await Promise.all([page.waitForEvent("download"), page.click('.office-book button[type="submit"]')]);
-    check(old.suggestedFilename() === "bao-cao-thang-2023-02.xlsx", `${size} Tháng 2 of 2023 downloads ${old.suggestedFilename()}`);
+    check(old.suggestedFilename() === "bao-cao-thang-2023-02-ban-in.xlsx", `${size} Tháng 2 of 2023 downloads ${old.suggestedFilename()}`);
 
     // a month with nothing confirmed and nothing waiting: the message and a zero count, no download
     await page.goto(`${base}/office`);
@@ -140,7 +140,7 @@ async function axe(page, label) {
   check(/\d+ biểu mẫu chưa xác nhận/.test(text) && await page.locator('a[href^="/office?status=unconfirmed"]').count() === 1, `no JavaScript: the count page says "${text}" with the Hồ sơ link`);
   await page.screenshot({ path: `${out}/result-nojs-1280.png`, fullPage: false });
   const [file] = await Promise.all([page.waitForEvent("download"), page.click("a[download]")]);
-  check(file.suggestedFilename() === `bao-cao-thang-${month}.xlsx`, `no JavaScript: the download is named ${file.suggestedFilename()}`);
+  check(file.suggestedFilename() === `bao-cao-thang-${month}-ban-in.xlsx`, `no JavaScript: the download is named ${file.suggestedFilename()}`);
   await plain.close();
 
   await browser.close();

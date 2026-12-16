@@ -5,6 +5,7 @@
 rows were read from one photo that came from Zalo (send time) or the website (upload time).
 """
 import itertools
+import json
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,11 @@ SENT = datetime(2026, 12, 13, 2, 0, tzinfo=UTC)
 ROW = {"customer": "ACME", "film_type": "PE trong", "thickness_mic": "45", "width_mm": "1200", "length_mm": "1000",
        "net_kg": "49.7", "roll_code": None, "gross_kg": "52.0"}
 _counter = itertools.count(1)
+
+
+def plan_came_later(check):
+    """True when the stored check used a plan received after the photo time (v2.1.3 R2.2)."""
+    return bool((json.loads(check["inputs"]).get("plan") or {}).get("later"))
 
 
 class WeightDb(unittest.TestCase):

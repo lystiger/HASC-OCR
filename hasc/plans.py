@@ -218,20 +218,21 @@ def _whole(text):
 def assign_row_machines(rows, plans, shift_start):
     """Set each row's machine cell for a Zalo sheet (spec R6), in place.
 
-    A written Máy cell stays, and a written machine is carried to the rows below it. Otherwise the plan's machine
-    is stored with doubt and the note "theo kế hoạch: <file>"; a plan machine is never carried to other rows.
-    No match leaves the cell blank with doubt.
+    A written Máy cell stays, and every written machine replaces the carried one for the rows below it. A recognised
+    machine (T1, M2 ...) is carried clean; any other name (Máy Chia) is carried as written with doubt. Otherwise the
+    plan's machine is stored with doubt and the note "theo kế hoạch: <file>"; a plan machine is never carried to
+    other rows. No match leaves the cell blank with doubt.
     """
-    carried = None
+    carried = None  # (value, doubt)
     for row in rows:
         cells = row["cells"]
         written = _cell_text(cells, "machine")
         if written:
             normal = WRITTEN_MACHINE.sub("", written).upper()
-            carried = normal if MACHINE.fullmatch(normal) else carried
+            carried = (normal, False) if MACHINE.fullmatch(normal) else (written, True)
             continue
         if carried:
-            cells["machine"] = {"value": carried, "inherited": True, "doubt": False}
+            cells["machine"] = {"value": carried[0], "inherited": True, "doubt": carried[1]}
             continue
         match = plan_match(plans, shift_start, _cell_text(cells, "customer") or None,
                            _whole(_cell_text(cells, "thickness_mic")), _whole(_cell_text(cells, "width_mm")))

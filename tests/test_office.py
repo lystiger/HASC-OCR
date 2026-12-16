@@ -159,16 +159,17 @@ class TestOfficeScreens(unittest.TestCase):
         self.assertIn("Ca", html)
         self.assertIn("Trang", html)
         self.assertIn("Trạng thái", html)
-        self.assertIn("Trưởng ca tải lên", html)
+        self.assertNotIn("Trưởng ca tải lên", html)  # v2.1.3 R4.1: the column is gone
         self.assertIn("Thời gian chờ", html)
+        self.assertIn("<th>Cân</th>", html)  # v2.1.3 R4.2
 
         # Expected status labels in Vietnamese
         self.assertIn("Cần kiểm tra", html)
         self.assertIn("Đang kiểm tra", html)
         self.assertIn("Lỗi", html)
 
-        # Shift leader displayed
-        self.assertIn("op_lead", html)
+        # v2.1.3 R4.1: the uploader is no longer a column of the list
+        self.assertNotIn("op_lead", html[html.index("<tbody"):])
 
         # Machines displayed
         self.assertIn("T1", html)

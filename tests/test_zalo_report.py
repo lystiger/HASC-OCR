@@ -220,15 +220,20 @@ class ZaloPageExcel(unittest.TestCase):
         self.assertEqual((cell["value"], cell["source"]), ("T3", "person"))
 
     def test_office_list_shows_zalo_per_row_and_the_machine_filter(self):
+        # v2.1.3 R4.3, R4.4: the Máy cell lists the row machines next to a Zalo tag, and the filter finds a Zalo sheet by any of them
         html = self.client.get("/office?status=all").text
-        self.assertIn("Zalo · theo dòng", html)
+        self.assertIn("T1 · T6", html)
+        self.assertIn('<span class="tag">Zalo</span>', html)
+        self.assertNotIn("Zalo · theo dòng", html)
         self.assertIn('<option value="Zalo"', html)
         only_zalo = self.client.get("/office/sheets/partial?machine=Zalo&status=all").text
-        self.assertIn("Zalo · theo dòng", only_zalo)
+        self.assertIn("T1 · T6", only_zalo)
         self.assertNotIn(f"/office/sheets/{self.web}\"", only_zalo)
         only_t1 = self.client.get("/office/sheets/partial?machine=T1&status=all").text
         self.assertIn(f"/office/sheets/{self.web}\"", only_t1)
-        self.assertNotIn("Zalo · theo dòng", only_t1)
+        self.assertIn(f"/office/sheets/{self.zalo}\"", only_t1)  # a row of the Zalo sheet says T1
+        only_t3 = self.client.get("/office/sheets/partial?machine=T3&status=all").text
+        self.assertNotIn(f"/office/sheets/{self.zalo}\"", only_t3)
 
     def test_gui_lai_shows_on_the_list_and_the_review_screen_also_after_review(self):
         self.assertNotIn("gửi lại", self.client.get("/office?status=all").text)

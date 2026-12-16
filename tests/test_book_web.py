@@ -67,13 +67,13 @@ class A3A8Endpoints(Web):
         self.reviewed_day(date(2026, 12, 14))
         self.reviewed_day(date(2026, 12, 20))
         res = self.clients["boss"].get("/api/book?period=week&date=2026-12-16")
-        self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-tuan-2026-12-14.xlsx"')
+        self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-tuan-2026-12-14-ban-in.xlsx"')
         self.assertEqual(self.workbook(res).sheetnames, ["14-12", "20-12"])
 
     def test_a3_the_month_book_endpoint_names_the_file_by_month(self):
         self.reviewed_day(date(2028, 2, 29))
         res = self.clients["admin"].get("/api/book?period=month&month=2028-02")
-        self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-thang-2028-02.xlsx"')
+        self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-thang-2028-02-ban-in.xlsx"')
         self.assertEqual(self.workbook(res).sheetnames, ["29-02"])
 
     def test_a6_an_empty_period_gives_no_file(self):
@@ -131,10 +131,10 @@ class A3A8Endpoints(Web):
         self.reviewed_day(date(2000, 1, 2))
         self.reviewed_day(date(2999, 12, 31))
         client = self.clients["employee"]
-        for url, name in (("/api/book?period=month&month=2000-01", "bao-cao-thang-2000-01.xlsx"),
-                          ("/api/book?period=week&date=2000-01-01", "bao-cao-tuan-1999-12-27.xlsx"),
-                          ("/api/book?period=week&date=2999-12-31", "bao-cao-tuan-2999-12-30.xlsx"),
-                          ("/api/book?period=month&month=2999-12", "bao-cao-thang-2999-12.xlsx")):
+        for url, name in (("/api/book?period=month&month=2000-01", "bao-cao-thang-2000-01-ban-in.xlsx"),
+                          ("/api/book?period=week&date=2000-01-01", "bao-cao-tuan-1999-12-27-ban-in.xlsx"),
+                          ("/api/book?period=week&date=2999-12-31", "bao-cao-tuan-2999-12-30-ban-in.xlsx"),
+                          ("/api/book?period=month&month=2999-12", "bao-cao-thang-2999-12-ban-in.xlsx")):
             with self.subTest(url):
                 res = client.get(url)
                 self.assertEqual(self.disposition(res), f'attachment; filename="{name}"')
@@ -179,17 +179,18 @@ class A6A9Screen(Web):
         self.assertIn('name="date"', form)
         self.assertIn('method="get"', html[html.index('action="/office/book"') - 80:html.index('action="/office/book"') + 40])
 
-    def test_a9_the_working_daily_form_is_kept_as_it_was(self):
+    def test_a9_the_working_daily_has_no_form_of_its_own_any_more(self):
+        # v2.1.3 R6.1: it is the "Tất cả" choice of the one form
         html = self.office()
-        self.assertIn('action="/office/report"', html)
-        self.assertIn("Tải bản nháp", html)
-        self.assertIn('id="daily-report-date"', html)
+        self.assertNotIn('action="/office/report"', html)
+        self.assertNotIn("Tải bản nháp", html)
+        self.assertNotIn('id="daily-report-date"', html)
 
     def test_a9_f02_the_month_choice_is_two_plain_selects_year_and_month(self):
         html = self.office()
         form = html[html.index('action="/office/book"'):]
         form = form[:form.index("</form>")]
-        self.assertEqual(form.count("<select"), 2)
+        self.assertEqual(form.count("<select"), 3)  # month, year and (v2.1.3) the Đã kiểm tra / Tất cả choice
         years = form[form.index('name="year"'):]
         years = years[:years.index("</select>")]
         months = form[form.index('name="month"'):]
@@ -341,7 +342,7 @@ class TestR2Findings(Web):
         self.assertEqual(res.status_code, 303)
         download = self.clients["employee"].get(res.headers["location"])
         self.assertEqual(download.status_code, 200)
-        self.assertIn("bao-cao-tuan-1999-12-27.xlsx", self.disposition(download))
+        self.assertIn("bao-cao-tuan-1999-12-27-ban-in.xlsx", self.disposition(download))
 
     def test_f07_an_upload_with_an_unpadded_day_is_stored_padded(self):
         from tests.test_criteria_1_16 import make_test_table_jpeg

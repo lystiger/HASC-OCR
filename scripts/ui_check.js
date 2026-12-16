@@ -40,11 +40,12 @@ function measure(width) {
   if (doc.scrollWidth > width) out.push(`page is ${doc.scrollWidth}px wide in a ${width}px window`);
 
   // Users read Vietnamese: no internal status keys or English state words in the text, hidden panels included.
+  // The capital "OK" is the one word the office uses for a good weight check and a good AI call (v2.1.3), so only lowercase ok is flagged.
   const body = document.body.cloneNode(true);
   body.querySelectorAll("script, style, code, pre, .formula, details.formula-details").forEach((e) => e.remove());
   const words = (body.textContent + " " + [...document.querySelectorAll("[title], [placeholder], [aria-label]")]
     .map((e) => [e.title, e.getAttribute("placeholder"), e.getAttribute("aria-label")].join(" ")).join(" "));
-  const raw = words.match(/(?<![\p{L}_])(ok|OK|done|pending|failed|error|true|false|null|None|undefined|NaN|needs_review|in_review)(?![\p{L}_])/gu);
+  const raw = words.match(/(?<![\p{L}_])(ok|done|pending|failed|error|true|false|null|None|undefined|NaN|needs_review|in_review)(?![\p{L}_])/gu);
   if (raw) out.push(`internal or English words shown: ${[...new Set(raw)].join(", ")}`);
 
   const sidebar = document.querySelector(".office-sidebar");

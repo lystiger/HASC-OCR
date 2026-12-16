@@ -2527,6 +2527,54 @@ tbody tr:last-child .row-menu__panel {
   margin: 0;
 }
 
+/* Phones: label above value, one pair per block. */
+@media (max-width: 640px) {
+  .info-list {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .info-list dt {
+    margin-top: 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .info-list dt:first-child {
+    margin-top: 0;
+  }
+}
+
+/* A closed-by-default block of technical lines inside a card (AI call page). */
+.tech-details {
+  margin-top: var(--space-5);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.tech-details > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--btn-height-sm);
+  padding: 0;
+  color: var(--cds-link-primary);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.tech-details > summary:hover {
+  color: var(--cds-link-primary-hover);
+  text-decoration: underline;
+}
+
+.tech-details > summary:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+
+.tech-details[open] > summary {
+  margin-bottom: var(--space-3);
+}
+
 .card-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2909,36 +2957,6 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   min-width: 0;
 }
 
-.office-report {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  flex: none;
-  margin: 0;
-}
-
-.office-report__label {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--color-muted);
-  line-height: 1.2;
-}
-
-.office-report__controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.office-report__controls .date-field {
-  width: 10.5rem;
-  flex: none;
-}
-
-.office-report__controls .btn {
-  white-space: nowrap;
-}
-
 .office-summary {
   margin-bottom: var(--space-5);
 }
@@ -3114,6 +3132,19 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   }
 }
 
+/* A small neutral tag: a fact about the row that is not a status (Hồ sơ: "Zalo" next to the page). */
+.tag {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border-radius: var(--badge-radius);
+  background: var(--color-table-header);
+  color: var(--color-text);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
 /* Hồ sơ list: an overdue row is tinted. */
 .sheet-table tr.row-overdue {
   background: var(--color-error-bg);
@@ -3158,12 +3189,14 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   .sheet-table .c-page { grid-area: 2 / 3; }
   .sheet-table .c-shift::before,
   .sheet-table .c-page::before { content: "·"; margin-right: 0.5rem; color: var(--color-muted); }
-  .sheet-table .c-uploader { grid-area: 3 / 1 / 4 / 3; }
+  .sheet-table .c-weight { grid-area: 3 / 1 / 4 / 3; }
   .sheet-table .c-wait { grid-area: 3 / 3; justify-self: end; }
-  .sheet-table .c-uploader,
+  .sheet-table .c-weight,
   .sheet-table .c-wait { color: var(--color-muted); font-size: 0.875rem; }
-  .sheet-table .c-uploader::before,
+  .sheet-table .c-weight::before,
   .sheet-table .c-wait::before { content: attr(data-label) ": "; }
+  .sheet-table .c-weight { display: flex; align-items: center; gap: 0.35rem; }
+  .sheet-table .c-weight .status-text { font-size: 0.875rem; }
   .sheet-table .c-action { grid-area: 4 / 1 / 5 / 4; margin-top: 0.25rem; border-top: 1px solid var(--color-border); padding-top: 0.35rem; }
   .sheet-table .c-action .table-link {
     display: inline-flex;
@@ -3172,24 +3205,6 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     padding: 0;
     color: var(--cds-link-primary);
     font-weight: 400;
-  }
-
-  .office-report {
-    width: 100%;
-  }
-
-  .office-report__controls {
-    flex-wrap: wrap;
-  }
-
-  .office-report__controls .date-field {
-    flex: 1 1 9.5rem;
-    width: auto;
-  }
-
-  .office-report__controls .btn {
-    width: auto;
-    flex: 1 1 auto;
   }
 
   .office-tiles {
@@ -4614,15 +4629,49 @@ html.js .choice__submit {
   margin: 0;
 }
 
-.office-book .office-book__month {
-  display: flex;
-  flex: 0 1 auto;
-  gap: var(--space-4);
+/* The month reads mm / yyyy: two selects side by side under one label, month first. */
+.office-book fieldset.office-book__month {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
 }
 
-.office-book .office-book__month .form-field {
-  flex: 0 1 8rem;
-  min-width: 6rem;
+.office-book__month legend {
+  display: block;
+  height: 1rem;
+  padding: 0;
+  margin: 0 0 var(--space-2);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-muted);
+  line-height: 1rem;
+}
+
+.office-book__month-pair {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.office-book__month-pair select {
+  min-width: 0;
+}
+
+.office-book__month-pair select:first-child {
+  flex: 0 0 5.5rem;
+}
+
+.office-book__month-pair select:last-child {
+  flex: 0 0 7rem;
+}
+
+.office-book__slash {
+  color: var(--color-muted);
+}
+
+.office-book .office-book__scope {
+  flex: 0 1 11rem;
 }
 
 .office-book__note {
@@ -4729,13 +4778,16 @@ html.js .office-book:has(input[value="month"]:checked) .office-book__day {
 
   .office-book .form-field,
   .office-book__go,
-  .office-book .office-book__month {
+  .office-book fieldset.office-book__month {
     flex: 1 1 100%;
   }
 
-  .office-book .office-book__month .form-field {
+  .office-book__month-pair select:first-child {
     flex: 1 1 0;
-    min-width: 0;
+  }
+
+  .office-book__month-pair select:last-child {
+    flex: 2 1 0;
   }
 
   .office-book__go .btn {

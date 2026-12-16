@@ -1,0 +1,83 @@
+ok   390 list columns: Máy | Ngày | Ca | Trang | Trạng thái | Thời gian chờ | Cân | Thao tác
+ok   390 no "Trưởng ca tải lên" on the list
+[{"machine":"T6 · Máy Chia","page":"Trang 1 Zalo","weight":"OK"},{"machine":"T1","page":"Trang 2","weight":"2 lệch"},{"machine":"T3","page":"Trang 1","weight":"Đang tính…"},{"machine":"T2","page":"Trang 4","weight":"Đang tính…"},{"machine":"T1","page":"Trang 2","weight":"—"},{"machine":"T6 · Máy Chia +2","page":"Trang 3 Zalo","weight":"—"}]
+ok   390 a Zalo sheet: T6 · Máy Chia, tag Zalo, Cân OK
+ok   390 a sheet with 2 lệch
+ok   390 two sheets with an older result and a queued recheck show Đang tính…
+ok   390 no stale "1 lệch" while its recheck is queued
+ok   390 a sheet with — for Cân
+ok   390 machines list at most two
+ok   390 6 rows
+ok   axe 390 Hồ sơ list: 0 serious or critical
+ok   390 Máy filter T6 finds the Zalo sheet: T6 · Máy Chia, T6 · Máy Chia +2
+ok   390 filter T6 lists the Zalo sheet 1
+ok   390 Zalo filter still finds the Zalo sheets
+ok   390 ok: Chi tiết kỹ thuật is closed
+ok   390 ok: cost and time read "Chi phí ≈ 0,00484 USD"
+ok   390 ok: technical lines are hidden
+ok   axe 390 AI call ok: 0 serious or critical
+ok   390 error: Chi tiết kỹ thuật is closed
+ok   390 error: Lỗi and the plain reason show: Kết quả 
+ok   390 error: no raw English text on top
+ok   390 error: technical lines are hidden
+ok   axe 390 AI call error: 0 serious or critical
+ok   390 error: Lỗi gốc inside Chi tiết kỹ thuật reads "HTTP 503: Service Unavailable"
+ok   390 the summary takes keyboard focus
+ok   390 labels above values
+ok   390 /ai list: no 8-decimal numbers, "6,5 s" shown
+ok   390 no separate "Bản nháp ngày"
+ok   390 one download button
+ok   390 choices: Đã kiểm tra* | Tất cả
+ok   390 en-US browser: the date reads 25/12/2026
+ok   390 placeholder dd/mm/yyyy
+ok   390 month reads mm / yyyy: Tháng 01 02 03 04 05 06 07 08 09 10 11 12 / 2026
+ok   axe 390 /office: 0 serious or critical
+ok   390 keyboard changes the choice to Tất cả
+ok   390 day all: HASC_BaoCaoNgay_2026-12-13-tat-ca.xlsx
+ok   390 week all: bao-cao-tuan-2026-12-07-tat-ca.xlsx
+ok   390 month all: bao-cao-thang-2026-12-tat-ca.xlsx
+ok   390 Đã kiểm tra: the count page shows first
+ok   390 Đã kiểm tra: HASC_BaoCaoNgay_2026-12-13-ban-in.xlsx
+ok   1280 list columns: Máy | Ngày | Ca | Trang | Trạng thái | Thời gian chờ | Cân | Thao tác
+ok   1280 no "Trưởng ca tải lên" on the list
+[{"machine":"T6 · Máy Chia","page":"Trang 1 Zalo","weight":"OK"},{"machine":"T1","page":"Trang 2","weight":"2 lệch"},{"machine":"T3","page":"Trang 1","weight":"Đang tính…"},{"machine":"T2","page":"Trang 4","weight":"Đang tính…"},{"machine":"T1","page":"Trang 2","weight":"—"},{"machine":"T6 · Máy Chia +2","page":"Trang 3 Zalo","weight":"—"}]
+ok   1280 a Zalo sheet: T6 · Máy Chia, tag Zalo, Cân OK
+ok   1280 a sheet with 2 lệch
+ok   1280 two sheets with an older result and a queued recheck show Đang tính…
+ok   1280 no stale "1 lệch" while its recheck is queued
+ok   1280 a sheet with — for Cân
+ok   1280 machines list at most two
+ok   1280 6 rows
+ok   axe 1280 Hồ sơ list: 0 serious or critical
+ok   1280 Máy filter T6 finds the Zalo sheet: T6 · Máy Chia, T6 · Máy Chia +2
+ok   1280 filter T6 lists the Zalo sheet 1
+ok   1280 Zalo filter still finds the Zalo sheets
+ok   1280 ok: Chi tiết kỹ thuật is closed
+ok   1280 ok: cost and time read "Chi phí ≈ 0,00484 USD"
+ok   1280 ok: technical lines are hidden
+ok   axe 1280 AI call ok: 0 serious or critical
+ok   1280 error: Chi tiết kỹ thuật is closed
+ok   1280 error: Lỗi and the plain reason show: Kết quả 
+ok   1280 error: no raw English text on top
+ok   1280 error: technical lines are hidden
+ok   axe 1280 AI call error: 0 serious or critical
+ok   1280 error: Lỗi gốc inside Chi tiết kỹ thuật reads "HTTP 503: Service Unavailable"
+ok   1280 the summary takes keyboard focus
+ok   1280 labels beside values
+ok   1280 /ai list: no 8-decimal numbers, "6,5 s" shown
+ok   1280 no separate "Bản nháp ngày"
+ok   1280 one download button
+ok   1280 choices: Đã kiểm tra* | Tất cả
+ok   1280 en-US browser: the date reads 25/12/2026
+ok   1280 placeholder dd/mm/yyyy
+ok   1280 month reads mm / yyyy: Tháng 01 02 03 04 05 06 07 08 09 10 11 12 / 2026
+ok   axe 1280 /office: 0 serious or critical
+ok   1280 keyboard changes the choice to Tất cả
+ok   1280 day all: HASC_BaoCaoNgay_2026-12-13-tat-ca.xlsx
+ok   1280 week all: bao-cao-tuan-2026-12-07-tat-ca.xlsx
+ok   1280 month all: bao-cao-thang-2026-12-tat-ca.xlsx
+ok   1280 Đã kiểm tra: the count page shows first
+ok   1280 Đã kiểm tra: HASC_BaoCaoNgay_2026-12-13-ban-in.xlsx
+ok   no JavaScript: the choice is a plain select with one submit
+ok   no JavaScript: Ngày Tất cả downloads HASC_BaoCaoNgay_2026-12-13-tat-ca.xlsx
+v2.1.3 shots: no problems

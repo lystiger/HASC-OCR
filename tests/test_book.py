@@ -317,8 +317,8 @@ class A4A5Book(Days, unittest.TestCase):
         self.assertEqual(self.book(period.first, period.last).sheetnames, ["01-02", "29-02"])
 
     def test_a5_the_file_names(self):
-        self.assertEqual(week_of(date(2026, 12, 16)).filename, "bao-cao-tuan-2026-12-14.xlsx")
-        self.assertEqual(month_of(2026, 12).filename, "bao-cao-thang-2026-12.xlsx")
+        self.assertEqual(week_of(date(2026, 12, 16)).filename, "bao-cao-tuan-2026-12-14-ban-in.xlsx")
+        self.assertEqual(month_of(2026, 12).filename, "bao-cao-thang-2026-12-ban-in.xlsx")
 
 
 class A7PrintFit(Days, unittest.TestCase):

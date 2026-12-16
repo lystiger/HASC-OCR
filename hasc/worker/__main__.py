@@ -4,7 +4,7 @@ Reads HASC_DB_PATH for the database and HASC_WORKER_ENV for the reader's setting
 --once it keeps polling for queued jobs. With --once it works the queue until it is empty and exits.
 With HASC_GATE_MINUTES set, it also gates delivered Zalo photos before reading (zalo-intake spec R1).
 Each loop runs the gate when due, the plan folder scan when due, imports at most one KHSX plan, then drains the reads
-(khsx-import spec R4). A weight check follows each read, and a sweep rechecks the last 45 days at start and then every
+(khsx-import spec R4). A weight check follows each read, and the first start of v2.1.3 queues every sheet with a no-plan row once, a sweep rechecks the last 45 days at start and then every
 10 minutes (weight-check spec K14). Without --once, a loop that did nothing sleeps POLL_SECONDS.
 """
 import argparse
@@ -46,6 +46,7 @@ class Loop:
         self.folder_noted = False
         self.reset_due = False
         self.last_sweep = None
+        self.requeued = False
         self.weight = weight_runner.Counts()
 
     def step(self):
@@ -53,11 +54,25 @@ class Loop:
         self._gate(now)
         self._plan_folder(now)
         imported = self._plan_import()
+        self._weight_requeue(now)
         self._weight_drain(now)
         reads = run_pending(self.conn, self.reader, self.scratch, photos_dir=self.photos_dir,
                             plan_dir=self.settings.plan_dir, clock=self.clock, weight=self.weight)
         self._weight_sweep(now)
         return bool(imported or reads)
+
+    def _weight_requeue(self, now):
+        if self.requeued:
+            return
+        try:
+            queued = weight_runner.requeue_no_plan(self.conn, now)
+        except Exception as error:  # reading must go on; the next pass retries
+            self.weight.failed += 1
+            print(f"Weight requeue failed: {type(error).__name__}", flush=True)
+            return
+        self.requeued = True
+        if queued is not None:
+            print(f"Weight recheck: {queued} sheets queued once", flush=True)
 
     def _weight_drain(self, now):
         try:

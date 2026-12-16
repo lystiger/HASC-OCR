@@ -76,10 +76,11 @@ class AssignRowMachines(unittest.TestCase):
         self.assertEqual(rows[0]["cells"]["machine"]["value"], "T1")
 
     def test_a_written_machine_that_is_not_a_machine_stays_and_is_not_carried(self):
+        # v2.1.3 R1.1: a written name that is not [TM]\d replaces the carried machine and is carried, with doubt
         rows = [product(machine="xx"), product()]
         assign_row_machines(rows, PLANS, START)
         self.assertEqual(rows[0]["cells"]["machine"]["value"], "xx")
-        self.assertEqual(rows[1]["cells"]["machine"]["value"], "T1")
+        self.assertEqual(rows[1]["cells"]["machine"], {"value": "xx", "inherited": True, "doubt": True})
 
     def test_a_plan_updated_at_exactly_the_shift_start_does_not_count(self):
         late = plans_of(plan("KHSX 21.10.pdf", START, ("T1", "VinFast", 45, 1200)))

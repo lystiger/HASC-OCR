@@ -13,24 +13,24 @@
         <th>Ca</th>
         <th>Trang</th>
         <th>Trạng thái</th>
-        <th>Trưởng ca tải lên</th>
         <th>Thời gian chờ</th>
+        <th>Cân</th>
         <th>Thao tác</th>
       </tr>
     </thead>
     <tbody>
       {% for s in sheets %}
       <tr class="{% if s.is_overdue %}row-overdue{% endif %}">
-        <td class="c-machine"><strong class="num">{{ s.machine_label }}</strong></td>
+        <td class="c-machine"><strong class="num">{{ s.machine_cell }}</strong></td>
         <td class="c-date num">{{ s.production_date|vndate }}</td>
         <td class="c-shift">Ca {{ s.shift }}</td>
-        <td class="c-page">Trang {{ s.page_no }}{% if s.resent %} {{ text("warning", "gửi lại") }}{% endif %}{% if s.needs_check %} {{ badge("warning", "cần kiểm tra ngày/ca") }}{% endif %}</td>
+        <td class="c-page">Trang {{ s.page_no }}{% if s.zalo %} <span class="tag">Zalo</span>{% endif %}{% if s.resent %} {{ text("warning", "gửi lại") }}{% endif %}{% if s.needs_check %} {{ badge("warning", "cần kiểm tra ngày/ca") }}{% endif %}</td>
         <td class="c-status">
           {{ status(s.status, s.status_label) }}
           {% if s.is_overdue %}{{ status("overdue", "Quá hạn") }}{% endif %}
         </td>
-        <td class="c-uploader" data-label="Trưởng ca">{{ s.uploader_username or '-' }}</td>
         <td class="c-wait num" data-label="Chờ">{{ s.time_waited }}</td>
+        <td class="c-weight" data-label="Cân">{% if s.weight.label == "—" %}<span class="muted">—</span>{% else %}{{ text(s.weight.tone, s.weight.label, "half" if s.weight.tone == "danger" else None) }}{% endif %}</td>
         <td class="c-action">
           <a href="/office/sheets/{{ s.id }}" class="table-link">Xem</a>
         </td>

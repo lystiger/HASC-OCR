@@ -428,8 +428,8 @@ class NoBrowserDefaults(PagesCase):
                 names.append((path, attrs["name"]))
                 self.assertTrue(attrs.get("id"), (path, attrs))
                 self.assertRegex(attrs.get("value") or "2026-01-01", r"^\d{4}-\d{2}-\d{2}$")
-        self.assertEqual(sorted(n for _, n in names), ["date", "date", "date", "production_date", "production_date"])
-        self.assertEqual(len(names), len(set(names)) + 2)  # /office has three: the daily report, the clean period and the filter
+        self.assertEqual(sorted(n for _, n in names), ["date", "date", "production_date", "production_date"])
+        self.assertEqual(len(names), len(set(names)) + 1)  # /office has two (v2.1.3 R6.1: the period form and the filter)
         self.assertIn(("/office", "date"), names)
         self.assertIn(("/operator", "production_date"), names)
 
@@ -461,9 +461,10 @@ class Layout(PagesCase):
         html = self.adm.get("/office?status=all").text
         row = html[html.index('<tr class="row-overdue">'):]
         row = row[:row.index("</tr>")]
-        for cell in ("c-machine", "c-date", "c-shift", "c-page", "c-status", "c-uploader", "c-wait", "c-action"):
+        for cell in ("c-machine", "c-date", "c-shift", "c-page", "c-status", "c-wait", "c-weight", "c-action"):
             self.assertIn(f'class="{cell}', row)
-        self.assertIn('data-label="Trưởng ca"', row)
+        self.assertNotIn("c-uploader", row)  # v2.1.3 R4.1
+        self.assertIn('data-label="Cân"', row)
         self.assertIn('href="/office/sheets/3"', row)
         css = self.css()
         card = css[css.index("@media (max-width: 640px) {\n  .sheet-table thead"):]
