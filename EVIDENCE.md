@@ -727,6 +727,10 @@ Branch `feat/v2.1.3`, from `origin/main` at 97b3c86 (v2.1.2). Spec: `v2.1.3-spec
 | 9 | After release, on the PC | **POST-RELEASE PC CHECK** (orchestrator, read-only) | not run here |
 | 10 | R6: one download place at 1280 and 390; `Đã kiểm tra` byte-identical to v2.1.2 clean; `Tất cả` Ngày byte-identical to v2.1.2 draft; `Tất cả` Tháng gives a worksheet for a day with only unconfirmed sheets; date dd/mm/yyyy under en-US; works without JavaScript | `tests/test_v213_download.py` (11 tests); `python scripts/compare_v212_downloads.py` run in a `git archive 97b3c86` tree and here, then `--check old.json new.json` printed `IDENTICAL` (zip members hashed except `docProps/core.xml`, which holds the save time): clean day, working daily, clean week and clean month equal the 97b3c86 files, and the new `scope=all` day equals the 97b3c86 working daily; `scripts/v213_shots.js` (en-US browser reads `25/12/2026`, placeholder `dd/mm/yyyy`, month `12 / 2026`, keyboard changes the choice, four file names, axe); screenshots `download-office-1280.png`, `download-office-390.png`, `download-day-*.png`, `download-month-*.png`, `download-choice-*.png`, `download-nojs-1280.png` | pass |
 
+## v2.1.3 check result
+
+`./scripts/check` (Python venv outside the repo): import-boundary test 6 OK, full suite 1363 tests OK, scorer tests 22 OK, last line `==> All checks passed successfully.` The first run found five old tests that still described the v2.1.2 behaviour (listed below); they were updated and the suite was run again from the start. Also run: `scripts/ui_check.js` on the seeded demo site, `63 page checks, 0 problems`; `scripts/v213_walkthrough.py`, `v2.1.3 shots: no problems`.
+
 ## v2.1.3 existing tests changed (the spec changes the behaviour)
 
 - `tests/test_weight_check.py` `PlanSelection.test_a2_the_plan_time_must_be_strictly_before_the_photo_time`: a plan at the photo time was `no_plan`; it is now the later plan a row with none falls back to (status `ok`, marked later). R2.1.
