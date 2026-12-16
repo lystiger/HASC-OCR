@@ -707,3 +707,78 @@ An office user with only Excel would not have known which download to use or wha
 - Excel's or LibreOffice's own print preview (not installed here): see line 7.
 - No real network or paid AI call. `hasc/zalo/`, `hasc/worker/`, the reader, the gate, the plan import and the weight check are untouched.
 - The two `git worktree` commands that made the golden file (`git worktree add /tmp/orig 1923b76`, then `git worktree prune`) pruned the record of this checkout's own worktree (`.git/worktrees/feat-book/gitdir` is gone). Commits still work; on the host run `git worktree repair <path of this checkout>`.
+
+# PR: v2.1.3 small fixes from the live site
+
+Branch `feat/v2.1.3`, from `origin/main` at 97b3c86 (v2.1.2). Spec: `v2.1.3-spec.md` (R1, R2, R4, R5, R6; acceptance 1-4, 6-8 and 10). **R3 (two plan lines for one key, choose by metres per roll) is PARKED and not built**: a key with two disagreeing lines stays `plan_conflict` (`KH chưa rõ`). No migration. Code: `hasc/plans.py` (`assign_row_machines`), `hasc/weight_check.py` (`machine_not_checked`), `hasc/weight_runner.py` (later-plan flag, `requeue_no_plan`), `hasc/plan_targets.py` (`candidate_lines`), `hasc/worker/__main__.py` (first-start requeue), `hasc/web/weight_view.py` (popover lines), `hasc/web/office.py` (Hồ sơ list: row machines, Cân, filter), `hasc/web/ai_calls.py`, `hasc/web/app.py` (number filters), `hasc/excel/book.py` and `hasc/web/book.py` (`scope`), templates `office_sheets_partial.html`, `ai_call.html`, `ai_calls_partial.html`, `office.html`, `office_book.html`, `app.css`.
+
+## v2.1.3 acceptance
+
+| # | Line | Proof | Result |
+|---|---|---|---|
+| 1 | R1.1: `[T6, blank, Máy Chia, blank, blank]` gives `[T6, T6 inherited, Máy Chia, Máy Chia inherited + doubt, Máy Chia inherited + doubt]`; `[T6, blank, T1, blank]` unchanged | `tests/test_v213_weight.py` `RowMachines.test_a1_a_written_other_machine_replaces_the_carry_and_is_carried_with_doubt`, `..._recognised_machines_carry_as_before`, `..._a_recognised_machine_after_maychia_carries_clean`; `test_row_machines` (one changed test, below) | pass |
+| 2 | R1.2: a Máy Chia row with full inputs and a plan line gets `no_rule/machine_not_checked`, shows `—` with `Máy Chia: không kiểm cân`, is not counted in the clean daily NG note or the Cân count | `MachineNotChecked.test_a2_a_maychia_row_is_not_checked_and_shows_a_dash_with_a_line` (status, reason, no plan file, no line ids, no shadow target, view label and line, `_over_limit_rows` = the other row only), `..._the_machine_is_folded_for_case_accents_spaces_and_d_stroke`, `..._a_website_sheet_with_maychia_in_its_row_cell_is_not_checked_either`, `..._with_missing_inputs_is_still_not_a_check_problem`; `test_v213_list.test_a6_maychia_rows_count_as_a_dash_and_never_as_lech` | pass |
+| 3 | R2: photo 03/12 with only plan 14/12 uses it and the popover says `KH nhận sau ngày làm`; photo 15/12 with plans 14/12 and 20/12 uses 14/12; a row checked against plan A keeps A after plan B is imported | `LaterPlans.test_a3_photo_03_12_with_only_plan_14_12_uses_it`, `..._a_plan_after_the_photo_is_used_when_no_plan_came_before` (popover line), `..._photo_15_12_with_plans_14_12_and_20_12_uses_14_12`, `..._the_oldest_later_plan_wins`, `..._equal_later_plan_times_take_the_earlier_received_file`, `..._a_plan_before_the_photo_is_unchanged_and_not_marked_later`, `..._a_withdrawn_later_plan_is_not_used`, `..._a_row_keeps_its_plan_when_a_second_import_comes_after_its_photo` (R2.4), `..._a_row_checked_against_a_later_plan_keeps_it_when_a_newer_plan_comes` | pass |
+| 4 | R2.3: the first worker start queues every `no_plan` row once (a second start does not), also a row older than 45 days | `RequeueNoPlan.test_a4_every_no_plan_sheet_is_queued_once_even_when_older_than_45_days` (a 60-day-old sheet, a recent one, one that is not `no_plan`), `..._the_requeued_old_sheet_finds_the_later_plan`, `..._a_second_worker_start_does_not_queue_again` (a second connection), `..._the_worker_loop_requeues_on_its_first_pass_only_and_logs_the_count` (the log line is printed once) | pass |
+| 5 | R3 order matching | **PARKED (R3)** | not built |
+| 6 | R4: Hồ sơ at 1280 and 390 with a Zalo sheet (T6 + Máy Chia), a sheet with 2 Lệch cân, a recheck waiting; no `Trưởng ca tải lên`; Máy filter T6 finds the Zalo sheet | `tests/test_v213_list.py` (9 tests: columns, tag, machine order and `+N`, filter T6 / Máy Chia / Zalo, Cân priority, Máy Chia as `—`, newest check only, query count flat at 2 to 11 sheets); screenshots `evidence/v2.1.3/hoso-list-1280.png`, `hoso-list-390.png`, `hoso-list-full-1280.png`, `hoso-list-full-390.png` (the script `scripts/v213_shots.js` also checks the columns, the filter and axe on the page) | pass |
+| 7 | R5: AI call page at 1280 and 390, with an error and without; `Chi tiết kỹ thuật` closed; cost `≈ 0,00484 USD` | `tests/test_v213_ai.py` (formats, top and technical lines in order, closed block, error text, list formats); screenshots `ai-call-ok-1280.png`, `ai-call-ok-390.png`, `ai-call-error-1280.png`, `ai-call-error-390.png`, `ai-call-details-open-*.png`, `ai-list-*.png` | pass |
+| 8 | `./scripts/check` passes; existing weight-check tests unchanged except where the spec changes behaviour | see "Check result" below; changed tests listed below | see below |
+| 9 | After release, on the PC | **POST-RELEASE PC CHECK** (orchestrator, read-only) | not run here |
+| 10 | R6: one download place at 1280 and 390; `Đã kiểm tra` byte-identical to v2.1.2 clean; `Tất cả` Ngày byte-identical to v2.1.2 draft; `Tất cả` Tháng gives a worksheet for a day with only unconfirmed sheets; date dd/mm/yyyy under en-US; works without JavaScript | `tests/test_v213_download.py` (11 tests); `python scripts/compare_v212_downloads.py` run in a `git archive 97b3c86` tree and here, then `--check old.json new.json` printed `IDENTICAL` (zip members hashed except `docProps/core.xml`, which holds the save time): clean day, working daily, clean week and clean month equal the 97b3c86 files, and the new `scope=all` day equals the 97b3c86 working daily; `scripts/v213_shots.js` (en-US browser reads `25/12/2026`, placeholder `dd/mm/yyyy`, month `12 / 2026`, keyboard changes the choice, four file names, axe); screenshots `download-office-1280.png`, `download-office-390.png`, `download-day-*.png`, `download-month-*.png`, `download-choice-*.png`, `download-nojs-1280.png` | pass |
+
+## v2.1.3 existing tests changed (the spec changes the behaviour)
+
+- `tests/test_weight_check.py` `PlanSelection.test_a2_the_plan_time_must_be_strictly_before_the_photo_time`: a plan at the photo time was `no_plan`; it is now the later plan a row with none falls back to (status `ok`, marked later). R2.1.
+- `tests/test_weight_check.py` `Eligibility.test_a10_photo_time_is_the_zalo_send_time_else_the_upload_time_never_the_sheets_latest_photo` and `..._a_zalo_photo_with_no_send_time_uses_its_receipt_time`: each used a plan made after the photo to get `no_plan`; they now expect that plan used and marked later, and still prove which photo time decides (the web photo's upload time is after the plan, so it is not marked later). R2.1.
+- `tests/test_row_machines.py` `test_a_written_machine_that_is_not_a_machine_stays_and_is_not_carried`: the row below `xx` was filled from the plan (`T1`); it now carries `xx` with `inherited` and `doubt`. R1.1.
+- `tests/test_office.py` `test_office_sheet_list_default_and_columns`: `Trưởng ca tải lên` and the uploader name are no longer on the list; `Cân` is. R4.
+- `tests/test_ui_polish.py` `test_the_sheet_list_has_the_cells_the_phone_card_lays_out_with_the_same_link`: `c-uploader` becomes `c-weight` (`data-label="Cân"`). R4.
+- `tests/test_book_web.py` `test_a9_the_working_daily_form_is_kept_as_it_was` is now `test_a9_the_working_daily_has_no_form_of_its_own_any_more`; `test_a9_f02_the_month_choice_is_two_plain_selects_year_and_month` counts three selects (month, year, and the Đã kiểm tra / Tất cả choice). R6.1.
+- `tests/test_daily_report_endpoint.py` `test_office_link_and_date_picker`: the office page has one form to `/office/book` and no `Bản nháp ngày`; the old `/office/report` address still redirects. R6.1.
+- `tests/test_tour.py` `SPEC_STEPS`: step 4 line is `Chọn Đã kiểm tra hoặc Tất cả.`. R6.6.
+- `tests/weight_kit.py` gains `plan_came_later`. No other existing test changed.
+
+## v2.1.3 new and changed words (`ux_rules.md`, for Lystiger to pick)
+
+| Where | Word |
+|---|---|
+| Hồ sơ list header | `Trưởng ca tải lên` removed; `Cân` added |
+| Cân cell | `N lệch` (red), `OK`, `Đang tính…`, `—` |
+| Máy cell of a Zalo sheet | `T6 · Máy Chia`, `T1 · T3 +2`, `—` |
+| Tag next to Trang | `Zalo` |
+| Popover of a row | `Máy Chia: không kiểm cân`, `KH nhận sau ngày làm` |
+| AI call page | `Lúc`, `Kết quả` (`OK`, or the result word and the error text), `Ảnh` with `Xem ảnh #n`, `Biểu mẫu` with `Xem biểu mẫu #n`, `Thời gian` (`6,5 s`), `Chi phí` (`≈ 0,00484 USD`), block `Chi tiết kỹ thuật` with `Mô hình`, `Mã lời nhắc`, `Lần thử`, `Token vào / ra`, `Việc đọc`, `Lượt cổng Zalo` |
+| `/ai` result filter and list | `Tốt` becomes `OK` |
+| Download card | `Bản nháp ngày` and `Tải bản nháp` removed; new field `Biểu mẫu` with `Đã kiểm tra` and `Tất cả`; button `Tải bản in`; month field `Tháng` reads `12 / 2026`; note `Đã kiểm tra: chỉ biểu mẫu đã xác nhận. Tất cả: cả biểu mẫu chưa xác nhận. Tuần: thứ Hai đến Chủ nhật.` |
+| Count page for `Tất cả` with nothing | `Chưa có biểu mẫu nào trong kỳ này` |
+| Tour step 4 | `In báo cáo · Chọn Đã kiểm tra hoặc Tất cả.` |
+
+"Đã kiểm tra" is also the Hồ sơ word for a confirmed sheet, so the dropdown, the sheet status and the note's "đã xác nhận" are three words for one idea; the spec fixed the dropdown words, so they stay, and the note keeps "xác nhận" because that is the button the office presses.
+
+## v2.1.3 UI work (ui-work skill)
+
+- **Read:** `ui-work/SKILL.md`, `ux_rules.md`, `carbon-interaction.md` and `taste.md` (Review workspace: Astryx Neutral, Stone; the page keeps the Carbon look it has). `ui-ux-pro-max` was not run: the brief says to match the existing office pages and add no new design system, so no new direction was chosen.
+- **Interaction rules applied.** One primary on `/office` ("Tải bản in", it used to share the page with "Tải bản nháp"); the choice is a plain 40 px select next to the 40 px fields; label left, icon right; no radius, no shadow. "Xem" stays a link. The `Zalo` tag is a flat grey tag, not a status.
+- **Without JavaScript** the choice is the plain `<select>` and one submit; with JavaScript it is the same control (no split button: not needed).
+- **Looked at:** every screenshot in `evidence/v2.1.3/` at 1280 and 390. Fixed after looking: month selects were cut to `1…` and `20…` (widths set), the phone card's `Cân:` label was off the line of its value (flex), the AI call page's bare `#1` links now read `Xem ảnh #1` and `Xem biểu mẫu #1`, `60,0 s` now reads `60 s`.
+
+## v2.1.3 choices the spec left open
+
+- **Cân priority.** Spec order: `N lệch`, then `OK`, then `Đang tính…`, then `—`. A sheet with a recheck waiting and an old `OK` therefore shows `OK` until the worker writes the new check; the sheet page, which says `Đang tính…` on every row while a recheck waits, is not changed. Say if the list should show `Đang tính…` first.
+- **Máy Chia is read from the machine the check used** (the row's Máy cell, else the sheet's machine), so a website sheet whose own machine is Máy Chia would also be skipped; the sheet machine is a T-number today. It is decided before the inputs are checked, so a Máy Chia row with a missing number is `machine_not_checked`, not `Thiếu số`.
+- **Later plan.** Chosen when no plan was received strictly before the photo time; the oldest plan from the photo time on (a plan at the photo time counts as later). Ties on plan time go to the earlier received file. The flag lives in the check's stored inputs (`plan.later`, written only when true), so existing checks keep their fingerprints and no sweep rewrites them.
+- **Requeue marker** is the `app_settings` key `weight_requeue_no_plan_v2_1_3`, written in the same transaction as the queue rows, so a crash queues all or nothing.
+- **Zalo row machines** are shown as written for recognised names (`T 6`, `t6` read `T6`) and as written for others; two names are the same when they match folded (case, accents, spaces). The Máy filter matches a recognised machine ignoring spaces, dots and dashes and any other name exactly.
+- **`Tất cả` for Ngày never asks** (it downloads at once, even for a day with nothing: the old draft did the same). For Tuần and Tháng a period with no usable sheet shows the message `Chưa có biểu mẫu nào trong kỳ này` (API 404 `no_sheets`). A sheet counts as usable when it is not made only of invalid photos, the same rule as the unconfirmed count; the days are listed with that rule.
+- **Filenames.** `Tất cả`: `HASC_BaoCaoNgay_<date>-tat-ca.xlsx`, `bao-cao-tuan-<monday>-tat-ca.xlsx`, `bao-cao-thang-<yyyy-mm>-tat-ca.xlsx`. `Đã kiểm tra` book names are unchanged (no `-ban-in`, as in v2.1.2). `/api/days/{date}/report` without `scope` keeps the old draft name; `/office/report` is kept so an old bookmark works.
+- **Month field** is two selects (Tháng 01 to 12, Năm) side by side, so the form still sends `year` and `month` and every v2.1.2 test and link works; it reads mm / yyyy.
+- **Dates without JavaScript.** The native date control follows the browser language (an English browser shows mm/dd/yyyy); the form still sends yyyy-mm-dd and downloads. With JavaScript every date field reads dd/mm/yyyy.
+- **`/ai` outcome word `Tốt` became `OK`** to match `OK` in Hồ sơ and the spec's `Kết quả (OK / lỗi)`. The error text on the AI call page is shown as stored.
+- **`scripts/ui_check.js`** no longer flags the capital `OK` as an English word (the office's word for a good check); lowercase `ok` is still flagged. `scripts/book_shots.js` starts its keyboard walk at `#book-date-text` (the old `#daily-report-date-text` is gone). Its later steps need the 2023 sheet that `scripts/book_old_sheet.py` adds and were not re-run.
+- **Pre-existing, not changed:** a hovered Hồ sơ row is grey (#EBEBEB) and its blue "Xem" link reads 4.19:1 on it, under the 4.5:1 axe asks for; `v213_shots.js` lets the table ignore the pointer while axe runs.
+
+## v2.1.3 not done, not run
+
+- Not built: R3 and acceptance line 5 (parked); acceptance line 9 is the orchestrator's PC check.
+- Not run: any real network or paid AI call, the Windows bundle, the print proof.
