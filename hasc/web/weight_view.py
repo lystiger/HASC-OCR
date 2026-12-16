@@ -18,6 +18,7 @@ INCOMPLETE_REASONS = {
 }
 MACHINE_NOT_CHECKED = "Máy Chia: không kiểm cân"
 PLAN_CAME_LATER = "KH nhận sau ngày làm"
+NO_METRES = "KH thiếu số mét"
 STATUS = {  # key: (tone, progress-circle icon, label)
     "ok": ("success", "check", "OK"),
     "over_limit": ("warning", "half", "Lệch cân"),
@@ -25,6 +26,16 @@ STATUS = {  # key: (tone, progress-circle icon, label)
 
 
 def kg(value):
+    """Kilograms to one decimal with a comma: 77,8."""
+    return f"{value:.1f}".replace(".", ",")
+
+
+def kg_per_metre(value):
+    return f"{value:.4f}".replace(".", ",")
+
+
+def metres(value):
+    """A length without a trailing .0: 3190, or 3190,5."""
     return f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")
 
 
@@ -57,7 +68,7 @@ def _view(conn, check):
     if status in STATUS:
         tone, icon, label = STATUS[status]
         if check["target_kg"] is not None:
-            lines.append(f"Kế hoạch {kg(check['target_kg'])} kg")
+            lines.append(_plan_line(check))
             lines.append(f"Thực tế {kg(check['net_kg'])} kg")
             if status == "over_limit" and check["diff_kg"] is not None:
                 word = "Dư" if check["diff_kg"] > 0 else "Thiếu"
@@ -78,6 +89,11 @@ def _view(conn, check):
             if check["plan_file_id"] is not None:
                 source = _plan_name(conn, check["plan_file_id"])
                 lines.extend(_later_line(check))
+        elif reason == "plan_no_metres":
+            label = NO_METRES
+            if check["plan_file_id"] is not None:
+                source = _source(conn, check)
+                lines.extend(_later_line(check))
         else:
             label = "Chưa có KH"
             if check["plan_file_id"] is not None:
@@ -90,13 +106,30 @@ def _view(conn, check):
     return {"key": status, "tone": tone, "icon": icon, "label": label, "lines": lines, "source": source}
 
 
+def _inputs(check):
+    try:
+        found = json.loads(check["inputs"])
+    except (TypeError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
 def _later_line(check):
     """R2.2: the plan this check used was received after the day the roll was made."""
+    return [PLAN_CAME_LATER] if (_inputs(check).get("plan") or {}).get("later") else []
+
+
+def _plan_line(check):
+    """v2.1.4 R2.1: `Kế hoạch 0,0244 kg/m × 3190 m = 77,8 kg`. A check written before v2.1.4 has no rate in its record
+    (or no Dài), so it shows the target alone."""
+    target = f"{kg(check['target_kg'])} kg"
     try:
-        later = (json.loads(check["inputs"]).get("plan") or {}).get("later")
+        rate = float(_inputs(check).get("kg_per_m"))
     except (TypeError, ValueError):
-        later = None
-    return [PLAN_CAME_LATER] if later else []
+        rate = None
+    if rate is None or not check["length"]:
+        return f"Kế hoạch {target}"
+    return f"Kế hoạch {kg_per_metre(rate)} kg/m × {metres(check['length'])} m = {target}"
 
 
 def _conflict_line(conn, check):

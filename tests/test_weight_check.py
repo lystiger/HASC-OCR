@@ -200,14 +200,15 @@ class NothingIsSent(WeightDb):
 
 
 class Shadow(WeightDb):
-    def test_a5_live_and_shadow_can_differ_and_the_live_status_does_not_follow_the_shadow(self):
-        _, (line,) = self.plan({"kl": 49.7, "metres": 1005})
-        sheet, (row,) = self.sheet({"net_kg": "49.7", "length_mm": "500"})
+    def test_a5_live_and_shadow_take_the_same_plan_rate_times_dai_and_each_keeps_its_own_source(self):
+        _, (line,) = self.plan({"kl": 49.7, "metres": 1000})
+        sheet, (row,) = self.sheet({"net_kg": "24.9", "length_mm": "500"})
         self.check(sheet)
         check = self.current(row)
-        self.assertEqual((check["status"], check["target_kg"]), ("ok", 49.7))
-        self.assertEqual((check["shadow_status"], check["shadow_source"]), ("over_limit", f"plan_rate:{line}"))
-        self.assertAlmostEqual(check["shadow_target"], 49.7 / 1005 * 500, places=6)
+        self.assertEqual((check["status"], check["source"]), ("ok", f"plan:{line}"))
+        self.assertAlmostEqual(check["target_kg"], 49.7 / 1000 * 500, places=6)
+        self.assertEqual((check["shadow_status"], check["shadow_source"]), ("ok", f"plan_rate:{line}"))
+        self.assertAlmostEqual(check["shadow_target"], check["target_kg"], places=6)
 
     def test_a5_without_a_plan_the_formula_row_is_the_shadow_target_and_live_stays_no_rule(self):
         sheet, (std, song) = self.sheet({"customer": "OTHER", "net_kg": "49.7"},
@@ -259,8 +260,8 @@ class Shadow(WeightDb):
         self.conn.commit()
         self.check(sheet)
         check = self.current(row)
-        self.assertEqual((check["status"], check["shadow_status"], check["shadow_reason"], check["shadow_target"]),
-                         ("ok", "no_rule", "bag_needs_hong", None))
+        self.assertEqual((check["status"], check["reason"], check["shadow_status"], check["shadow_reason"],
+                          check["shadow_target"]), ("no_rule", "plan_no_metres", "no_rule", "bag_needs_hong", None))
 
     def test_a5_a_tube_row_doubles_the_flat_weight_and_minus_one_takes_a_micron_off(self):
         rows = [{"id": 1, "version": 1, "shape": "tube", "density": "0.92", "minus_one": 1, "multiplier": "1.0",
@@ -335,7 +336,7 @@ class ShadowFailure(WeightDb):
 class Fingerprint(WeightDb):
     def test_a8_an_edit_of_the_previous_rows_dai_changes_the_next_rows_ditto_result(self):
         self.plan({"kl": 49.7})
-        sheet, (first, second) = self.sheet({"length_mm": "1000"}, {"length_mm": "11"})
+        sheet, (first, second) = self.sheet({"length_mm": "1000"}, {"length_mm": "11", "net_kg": "0.5"})
         self.check(sheet)
         ditto = self.current(second)
         self.assertEqual((ditto["status"], ditto["reason"]), ("incomplete", "length_ditto"))
@@ -347,7 +348,8 @@ class Fingerprint(WeightDb):
 
     def test_a8_a_dai_carried_down_from_a_ditto_row_is_compared_with_the_row_above_as_displayed(self):
         self.plan({"kl": 49.7})
-        sheet, (first, second, third) = self.sheet({"length_mm": "1000"}, {"length_mm": "11"}, {"length_mm": None})
+        sheet, (first, second, third) = self.sheet({"length_mm": "1000"}, {"length_mm": "11", "net_kg": "0.5"},
+                                                    {"length_mm": None, "net_kg": "0.5"})
         self.check(sheet)
         self.assertEqual(self.current(second)["reason"], "length_ditto")
         # C2 flags a Dài of 11 only when the row above shows a different Dài; row 3 shows 11 under row 2's 11
@@ -387,7 +389,7 @@ class Fingerprint(WeightDb):
         record = json.loads(check["inputs"])
         self.assertEqual(weight_check.fingerprint(record), check["fingerprint"])
         self.assertEqual(set(record), {"v", "cells", "prev_length", "film_type", "machine", "customer_canon", "photo",
-                                       "plan", "formula", "tolerance"})
+                                       "plan", "kg_per_m", "formula", "tolerance"})
         self.assertEqual((record["film_type"], record["machine"], record["formula"]["id"], record["v"]),
                          ("HCK túi", "T1", 1, weight_check.CHECK_VERSION))
         self.assertEqual(record["photo"]["time"], SENT.isoformat())
