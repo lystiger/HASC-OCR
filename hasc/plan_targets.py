@@ -104,7 +104,9 @@ def customer_keys(aliases, customer):
 
 def candidate_lines(conn, customer, thickness, width, at, aliases=None):
     """The lines R9 chooses from: every line of the key in the newest import before `at` that holds the key (equal
-    plan times: the later received file). A read-only selector, shared by `current_plan_line` and the weight check
+    plan times: the later received file). When no import before `at` holds the key, the OLDEST import from `at` on
+    that holds it (v2.1.3 R2: a plan applies to rows that had none; equal plan times: the earlier received file).
+    A read-only selector, shared by `current_plan_line` and the weight check
     (spec K5). Each row has id, file_id, sheet, row, version, target (effective KL/cuộn or None), metres and code.
     An empty list when the key is not in any eligible import. Lines keep the customer as written, so the alias map
     used here, not the one at import, decides which spellings match."""
@@ -122,11 +124,16 @@ def candidate_lines(conn, customer, thickness, width, at, aliases=None):
         ORDER BY l.id
     """, (*keys, thickness, width)).fetchall()
     eligible = [row for row in rows if parse_stamp(row["plan_time"]) < at]
-    if not eligible:
-        return []
-    newest = max({row["file_id"]: (parse_stamp(row["plan_time"]), parse_stamp(row["received_at"]), row["file_id"])
-                  for row in eligible}.items(), key=lambda item: item[1])[0]
-    return [row for row in eligible if row["file_id"] == newest]
+    stamps = lambda chosen: {row["file_id"]: (parse_stamp(row["plan_time"]), parse_stamp(row["received_at"]),
+                                              row["file_id"]) for row in chosen}.items()
+    if eligible:
+        pick, chosen = max(stamps(eligible), key=lambda item: item[1])[0], eligible
+    else:
+        chosen = [row for row in rows if parse_stamp(row["plan_time"]) >= at]
+        if not chosen:
+            return []
+        pick = min(stamps(chosen), key=lambda item: item[1])[0]
+    return [row for row in chosen if row["file_id"] == pick]
 
 
 def current_plan_line(conn, customer, thickness, width, at, aliases=None):

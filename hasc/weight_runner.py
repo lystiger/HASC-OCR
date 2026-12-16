@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from hasc import plan_targets, weight_check
 from hasc.db.queries import get_sheet_data
 from hasc.excel.page import _prepare_rows
+from hasc.plan_store import parse_stamp
 from hasc.plans import _aliases, _canon, _read_known_names
 
 log = logging.getLogger(__name__)
@@ -105,6 +106,38 @@ def drain(conn, now, aliases=None):
     return counts
 
 
+REQUEUE_KEY = "weight_requeue_no_plan_v2_1_3"
+
+
+def requeue_no_plan(conn, now):
+    """v2.1.3 R2.3: once per database, queue every sheet with a row whose current check is `no_plan`, whatever its age,
+    so the plans that now apply to rows made before them are found. The marker and the queue rows commit together,
+    so a second call finds the marker and queues nothing. Returns the number of sheets queued, or None when it
+    already ran."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (REQUEUE_KEY,)).fetchone():
+            conn.rollback()
+            return None
+        stamp = now.astimezone(timezone.utc).isoformat()
+        sheets = [row[0] for row in conn.execute("""
+            SELECT DISTINCT c.sheet_id FROM weight_checks c
+            WHERE c.status = 'no_rule' AND c.reason = 'no_plan'
+                AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)
+            ORDER BY c.sheet_id
+        """)]
+        conn.executemany("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?) "
+                         "ON CONFLICT(sheet_id) DO NOTHING", [(sheet_id, stamp) for sheet_id in sheets])
+        conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                     (REQUEUE_KEY, str(len(sheets)), stamp))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    log.info("weight recheck: %s sheets with no plan queued once", len(sheets))
+    return len(sheets)
+
+
 def sweep(conn, now, aliases=None):
     """K14 d: every non-invalid row of a checkable sheet with a photo time in the last 45 days. Writes a check only
     when the fingerprint or the result changed."""
@@ -172,13 +205,15 @@ def _check_row(conn, sheet, raw_row, shown, index, now, aliases, formulas, formu
                   customer_canon=None, plan=None, formula=None)
     record = weight_check.build_record(**common)
     shadow_error = None
-    if weight_check.input_problem(record) is None:
+    if weight_check.input_problem(record) is None and not weight_check.is_unchecked_machine(record["machine"]):
         customer, thickness, width = weight_check.plan_key(display)
         lines = plan_targets.candidate_lines(conn, customer, thickness, width, photo_time, aliases)
         common["customer_canon"] = _canon(aliases, customer)
         common["plan"] = {"file_id": lines[0]["file_id"] if lines else None, "lines": [
             {"id": l["id"], "version": l["version"], "sheet": l["sheet"], "row": l["row"], "kl": l["target"],
              "metres": l["metres"], "code": l["code"]} for l in lines]}
+        if lines and parse_stamp(lines[0]["plan_time"]) >= photo_time:  # R2.2: the plan came after the day it covers
+            common["plan"]["later"] = True
         shadow_error = formula_error
         if not shadow_error:
             try:

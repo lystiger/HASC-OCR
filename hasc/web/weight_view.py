@@ -16,6 +16,8 @@ INCOMPLETE_REASONS = {
     "length_ditto": "Dài",
     "no_photo_time": "ảnh rõ",
 }
+MACHINE_NOT_CHECKED = "Máy Chia: không kiểm cân"
+PLAN_CAME_LATER = "KH nhận sau ngày làm"
 STATUS = {  # key: (tone, progress-circle icon, label)
     "ok": ("success", "check", "OK"),
     "over_limit": ("warning", "half", "Lệch cân"),
@@ -62,6 +64,10 @@ def _view(conn, check):
                 lines.append(f"{word} {kg(abs(check['diff_kg']))} kg")
         if check["plan_file_id"] is not None:
             source = _source(conn, check)
+            lines.extend(_later_line(check))
+    elif status == "no_rule" and reason == "machine_not_checked":
+        tone, icon, label = "neutral", "empty", "—"
+        lines.append(MACHINE_NOT_CHECKED)
     elif status == "no_rule":
         tone, icon = "neutral", "dashed"
         if reason == "plan_conflict":
@@ -71,6 +77,7 @@ def _view(conn, check):
                 lines.append(conflict)
             if check["plan_file_id"] is not None:
                 source = _plan_name(conn, check["plan_file_id"])
+                lines.extend(_later_line(check))
         else:
             label = "Chưa có KH"
             if check["plan_file_id"] is not None:
@@ -81,6 +88,15 @@ def _view(conn, check):
         if what:
             lines.append(f"Thiếu: {what}")
     return {"key": status, "tone": tone, "icon": icon, "label": label, "lines": lines, "source": source}
+
+
+def _later_line(check):
+    """R2.2: the plan this check used was received after the day the roll was made."""
+    try:
+        later = (json.loads(check["inputs"]).get("plan") or {}).get("later")
+    except (TypeError, ValueError):
+        later = None
+    return [PLAN_CAME_LATER] if later else []
 
 
 def _conflict_line(conn, check):

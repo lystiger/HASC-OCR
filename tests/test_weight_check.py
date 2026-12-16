@@ -11,7 +11,7 @@ from unittest import mock
 
 from hasc import plan_targets, weight_check, weight_runner
 from hasc.db import create_user
-from tests.weight_kit import NOW, PLAN_TIME, SENT, UTC, WeightDb
+from tests.weight_kit import NOW, PLAN_TIME, SENT, UTC, WeightDb, plan_came_later
 
 
 class LiveTarget(WeightDb):
@@ -139,10 +139,11 @@ class PlanSelection(WeightDb):
         self.assertEqual((self.current(row)["plan_file_id"], self.current(row)["status"]), (newest, "ok"))
 
     def test_a2_the_plan_time_must_be_strictly_before_the_photo_time(self):
+        # v2.1.3 R2.1: a plan at the photo time is not "before"; it is the later plan a row with none falls back to
         self.plan({"kl": 52}, plan_time=SENT)
         sheet, (row,) = self.sheet({"net_kg": "52"})
         self.check(sheet)
-        self.assertEqual(self.current(row)["reason"], "no_plan")
+        self.assertEqual((self.current(row)["status"], plan_came_later(self.current(row))), ("ok", True))
 
     def test_a2_the_customer_alias_map_matches_a_written_variant_like_r9(self):
         _, (line,) = self.plan({"customer": "Acme Co", "kl": 49.7})
@@ -505,7 +506,10 @@ class Eligibility(WeightDb):
         web, (web_row,) = self.sheet({}, photo="web", shift=2)
         self.check(sheet)
         self.check(web)
-        self.assertEqual((self.current(row)["reason"], self.current(row)["photo_time"]), ("no_plan", SENT.isoformat()))
+        # v2.1.3 R2.1: the plan after the send time is used (and marked later); the web photo's upload time is after it
+        self.assertEqual((self.current(row)["status"], self.current(row)["photo_time"], plan_came_later(self.current(row))),
+                         ("ok", SENT.isoformat(), True))
+        self.assertFalse(plan_came_later(self.current(web_row)))
         uploaded = SENT + timedelta(minutes=10)
         self.assertEqual((self.current(web_row)["status"], self.current(web_row)["photo_time"]),
                          ("ok", uploaded.isoformat()))
@@ -521,8 +525,9 @@ class Eligibility(WeightDb):
         self.conn.execute("UPDATE zalo_inbox SET sent_at = NULL, received_at = ?", ((SENT - timedelta(hours=2)).isoformat(),))
         self.conn.commit()
         self.check(sheet)
-        self.assertEqual((self.current(row)["reason"], self.current(row)["photo_time"]),
-                         ("no_plan", (SENT - timedelta(hours=2)).isoformat()))
+        # v2.1.3 R2.1: the plan at SENT - 30 min is after the receipt time, so it is used as a later plan
+        self.assertEqual((self.current(row)["status"], self.current(row)["photo_time"], plan_came_later(self.current(row))),
+                         ("ok", (SENT - timedelta(hours=2)).isoformat(), True))
 
     def test_a10_the_check_names_the_first_problem_inputs_before_the_photo(self):
         sheet, (row,) = self.sheet({"customer": None, "photo_for": {"net_kg": None}})

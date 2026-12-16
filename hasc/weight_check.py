@@ -6,8 +6,8 @@ computed beside it and read by nothing yet (W1s, K7). Everything a decision read
 `compute` reads only that record and `fingerprint` hashes it, so the same record always gives the same result and a
 recheck with an unchanged fingerprint writes nothing. `hasc.weight_runner` gathers the record and stores the result.
 
-Statuses: `ok`, `over_limit` (slice 1 has no second read, so never `ng`), `no_rule` (reason `plan_conflict` or
-`no_plan`) and `incomplete` (reason: the field, `length_ditto` or `no_photo_time`).
+Statuses: `ok`, `over_limit` (slice 1 has no second read, so never `ng`), `no_rule` (reason `plan_conflict`, `no_plan` or
+`machine_not_checked`) and `incomplete` (reason: the field, `length_ditto` or `no_photo_time`).
 """
 import hashlib
 import json
@@ -26,6 +26,8 @@ INPUT_FIELDS = ("customer", "thickness_mic", "width_mm", "length_mm", "net_kg") 
 NUMBER = re.compile(r"\s*([0-9]+(?:[.,][0-9]+)?)\s*")
 DITTO = Decimal(11)  # a ditto mark the reader took for a number (C2)
 NO_PHOTO_TIME = "no_photo_time"
+MACHINE_NOT_CHECKED = "machine_not_checked"
+UNCHECKED_MACHINE = "maychia"  # Máy Chia receives and stores rolls; its rolls are never weighed against a plan
 
 
 def parse_positive(text):
@@ -49,6 +51,10 @@ def plan_key(cells):
     if not customer or thickness is None or width is None:
         return None
     return customer, float(thickness), float(width)
+
+
+def is_unchecked_machine(machine):
+    return fold(machine).replace(" ", "") == UNCHECKED_MACHINE
 
 
 def build_record(*, cells, film_type, machine, prev_length, photo, customer_canon, plan, formula,
@@ -141,6 +147,8 @@ def input_problem(record):
 
 
 def compute(record):
+    if is_unchecked_machine(record["machine"]):
+        return Result("no_rule", MACHINE_NOT_CHECKED, shadow_reason=MACHINE_NOT_CHECKED)
     problem = input_problem(record)
     if problem:
         return Result("incomplete", problem, shadow_status="incomplete")
