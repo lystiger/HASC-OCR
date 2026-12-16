@@ -81,7 +81,13 @@ class Pages(WeightDb):
                  ("transport_error", "HTTP 500: Internal Server Error", "Máy chủ AI lỗi (500)"),
                  ("invalid_reply", "not json", "AI trả lời sai dạng"), ("invalid_reply", None, "AI trả lời sai dạng"),
                  ("transport_error", "connection reset by peer", "Lỗi khác"), ("interrupted", None, "Lỗi khác"),
-                 ("transport_error", None, "Lỗi khác")]
+                 ("transport_error", None, "Lỗi khác"),
+                 # R2-01: a bare number is not a status; only HTTP/status text counts, and invalid_reply wins
+                 ("invalid_reply", "bad first line 'row 503'", "AI trả lời sai dạng"),
+                 ("transport_error", "connection refused on port 503", "Lỗi khác"),
+                 ("transport_error", "HTTP 503: diagnostic row 429", "Máy chủ AI lỗi (503)"),
+                 ("transport_error", "HTTP 502: request ID 429", "Máy chủ AI lỗi (502)"),
+                 ("transport_error", "HTTP Error 503: Service Unavailable", "Máy chủ AI lỗi (503)")]
         for outcome, error, expected in cases:
             self.assertEqual(plain_error(outcome, error), expected, (outcome, error))
 

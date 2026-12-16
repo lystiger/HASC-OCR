@@ -19,24 +19,29 @@ LIST_COLUMNS = ("id, at, kind, model, attempt, latency_ms, prompt_tokens, comple
                 "photo_id, read_job_id, gate_call_id")  # never raw_reply: the list carries none
 
 
-RATE_LIMIT = re.compile(r"\b429\b|quota|rate[ _-]?limit|too many requests", re.IGNORECASE)
-SERVER_ERROR = re.compile(r"\b(5\d\d)\b")
+HTTP_STATUS = re.compile(r"\b(?:http(?:\s+error)?|status(?:[ _-]?code)?)\s*[:=]?\s*(\d{3})\b", re.IGNORECASE)
+QUOTA_TEXT = re.compile(r"quota|rate[ _-]?limit|too many requests", re.IGNORECASE)
 
 
 def plain_error(outcome: str | None, error: str | None) -> str | None:
     """The reason a call failed in the office's words (ux_rules: never the raw English error); None for a call that
-    worked. The raw text stays under `Chi tiết kỹ thuật` for the admin."""
+    worked. The raw text stays under `Chi tiết kỹ thuật` for the admin. A status number counts only after `HTTP` or
+    `status`, so `row 503` or `port 503` in a message is not a server error."""
     if outcome == "ok":
         return None
     if outcome == "timeout":
         return "AI không trả lời kịp"
-    text = error or ""
-    if RATE_LIMIT.search(text):
-        return "Hết lượt gọi AI"
-    if found := SERVER_ERROR.search(text):
-        return f"Máy chủ AI lỗi ({found[1]})"
     if outcome == "invalid_reply":
         return "AI trả lời sai dạng"
+    text = error or ""
+    if found := HTTP_STATUS.search(text):
+        code = int(found[1])
+        if code == 429:
+            return "Hết lượt gọi AI"
+        if 500 <= code <= 599:
+            return f"Máy chủ AI lỗi ({code})"
+    if QUOTA_TEXT.search(text):
+        return "Hết lượt gọi AI"
     return "Lỗi khác"
 
 

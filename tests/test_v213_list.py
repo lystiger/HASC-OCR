@@ -143,6 +143,13 @@ class OfficeList(WeightDb):
             self.assertIn(sheet, self.listed(machine=wanted), wanted)
         self.assertNotIn(sheet, self.listed(machine="T1"))
 
+    def test_r2_04_a_non_breaking_space_inside_a_written_machine_shows_t6_and_the_t6_filter_finds_it(self):
+        sheet, _ = self.zalo(*machine_rows("T\u00a06", "\u00a0Máy Chia\u00a0"))
+        self.assertEqual(self.listed()[sheet]["machine_cell"], "T6 · Máy Chia")
+        for wanted in ("T6", "t6", "T 6", "T\u00a06"):
+            self.assertIn(sheet, self.listed(machine=wanted), wanted)
+        self.assertNotIn(sheet, self.listed(machine="T1"))
+
     def test_f04_newlines_and_returns_are_blanks_too(self):
         sheet, _ = self.zalo(*machine_rows(" T\n6\r", "\tMáy Chia\r\n"))
         self.assertEqual(self.listed()[sheet]["machine_cell"], "T6 · Máy Chia")

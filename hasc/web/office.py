@@ -108,9 +108,9 @@ def format_time_waited(status_since: str | None, now_dt: datetime | None = None)
 
 ZALO_FILTER = "Zalo"  # the machine filter's choice for sheets whose machines are per row
 MACHINES_SHOWN = 2  # a Zalo sheet's Máy cell names this many machines, then +N
-SPACE_SQL = "' ' || CHAR(9) || CHAR(10) || CHAR(13)"  # the blanks WRITTEN_MACHINE (`[\s.-]+`) strips, as SQL sees them
+SPACE_SQL = "' ' || CHAR(9) || CHAR(10) || CHAR(13) || CHAR(160)"  # the blanks WRITTEN_MACHINE (`[\s.-]+`) strips, as SQL sees them
 TRIM_SQL = f"TRIM(c.value, {SPACE_SQL})"
-ROW_MACHINE_SQL = ("UPPER(" + "REPLACE(" * 6 + TRIM_SQL + ", ' ', ''), CHAR(9), ''), CHAR(10), ''), CHAR(13), ''), "
+ROW_MACHINE_SQL = ("UPPER(" + "REPLACE(" * 7 + TRIM_SQL + ", ' ', ''), CHAR(9), ''), CHAR(10), ''), CHAR(13), ''), CHAR(160), ''), "
                    "'.', ''), '-', '')) ")
 
 
