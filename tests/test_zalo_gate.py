@@ -164,7 +164,7 @@ class GateTest(unittest.TestCase):
 class FilingFronts(GateTest):
     def test_agreeing_front_becomes_page_one_with_gate_turn_and_a_read_job(self):
         row = self.deliver(vn(2026, 10, 19, 15))
-        self.assertEqual(self.batch(front(turn="left"))["new"], 1)
+        self.assertEqual(self.batch(front(turn="left"), front())["new"], 1)
         item = self.inbox(row)
         self.assertEqual((item["status"], item["outcome"], item["page_no"]), ("filed", "new", 1))
         sheet = self.sheet(row)
@@ -193,7 +193,8 @@ class FilingFronts(GateTest):
     def test_resend_attaches_to_the_first_sheet_without_a_job_or_rows(self):
         first = self.deliver(vn(2026, 10, 19, 15))
         again = self.deliver(vn(2026, 10, 19, 15, 5))
-        counts = self.batch(front(nets=("13.6", "14.2", "14.4")), front(nets=("13,6", "14,20", "14,4"), turn="180"))
+        counts = self.batch(front(nets=("13.6", "14.2", "14.4")), front(nets=("13,6", "14,20", "14,4"), turn="180"),
+                            front(nets=("13,6", "14,20", "14,4")))
         self.assertEqual((counts["new"], counts["resend"]), (1, 1))
         item = self.inbox(again)
         self.assertEqual((item["status"], item["outcome"], item["sheet_id"], item["page_no"]),
@@ -238,7 +239,7 @@ class FilingBacks(GateTest):
     def test_back_within_30_minutes_of_its_front_becomes_the_next_page(self):
         self.deliver(vn(2026, 10, 19, 15))
         side = self.deliver(vn(2026, 10, 19, 15, 30))
-        self.assertEqual(self.batch(front(), back(turn="180"))["back"], 1)
+        self.assertEqual(self.batch(front(), back(turn="180"), back())["back"], 1)
         sheet = self.sheet(side)
         self.assertEqual((sheet["production_date"], sheet["shift"], sheet["page_no"], sheet["layout"], sheet["machine"]),
                          ("2026-10-19", 1, 2, "back", ""))
@@ -579,7 +580,7 @@ class Calls(GateTest):
 
     def test_full_read_of_a_gated_photo_makes_no_turn_call(self):
         row = self.deliver(vn(2026, 10, 19, 15))
-        self.batch(front(turn="180"))
+        self.batch(front(turn="180"), front())
         raw = Path(self.inbox(row)["path"]).read_bytes()
 
         class Reader:
