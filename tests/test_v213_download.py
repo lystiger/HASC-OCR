@@ -88,6 +88,46 @@ class AllDay(Web):
             self.assertEqual((res.status_code, res.json()["error"]["code"]), (422, "invalid_scope"), url)
 
 
+    # --- TEST r1 F07: the daily API honours `scope` and always validates it ----------------------------------
+    def cells(self, res):
+        return [str(c) for row in lines_of(self.workbook(res)["Báo cáo"]) for c in row if c is not None]
+
+    def test_f07_api_scope_checked_is_the_confirmed_only_file_named_ban_in(self):
+        self.seed()
+        res = self.clients["employee"].get("/api/days/2026-12-14/report?scope=checked")
+        self.assertEqual(self.disposition(res), 'attachment; filename="HASC_BaoCaoNgay_2026-12-14-ban-in.xlsx"')
+        self.assertNotIn(PENDING_NOTE, self.cells(res))
+        self.assertEqual(values(self.workbook(res)["Báo cáo"]), values(build_daily_report(self.conn, DAY, clean=True).active))
+
+    def test_f07_api_scope_all_is_the_working_file_named_tat_ca(self):
+        self.seed()
+        res = self.clients["employee"].get("/api/days/2026-12-14/report?scope=all")
+        self.assertEqual(self.disposition(res), 'attachment; filename="HASC_BaoCaoNgay_2026-12-14-tat-ca.xlsx"')
+        self.assertIn(PENDING_NOTE, self.cells(res))
+
+    def test_f07_a_bad_scope_is_422_even_with_clean_1(self):
+        for query in ("?clean=1&scope=bad", "?scope=bad", "?clean=true&scope=bad"):
+            res = self.clients["employee"].get("/api/days/2026-12-14/report" + query)
+            self.assertEqual((res.status_code, res.json()["error"]["code"]), (422, "invalid_scope"), query)
+
+    def test_f07_scope_wins_over_clean_when_both_are_given(self):
+        self.seed()
+        res = self.clients["employee"].get("/api/days/2026-12-14/report?clean=1&scope=all")
+        self.assertIn("-tat-ca.xlsx", self.disposition(res))
+        self.assertIn(PENDING_NOTE, self.cells(res))
+
+    def test_f07_without_scope_the_legacy_requests_are_unchanged(self):
+        self.seed()
+        plain = self.clients["employee"].get("/api/days/2026-12-14/report")
+        self.assertEqual(self.disposition(plain), 'attachment; filename="HASC_BaoCaoNgay_2026-12-14.xlsx"')
+        self.assertIn(PENDING_NOTE, self.cells(plain))
+        for query in ("?clean=1", "?clean=true", "?scope="):
+            res = self.clients["employee"].get("/api/days/2026-12-14/report" + query)
+            clean = query != "?scope="
+            self.assertEqual(("-ban-in" in self.disposition(res)), clean, query)
+            self.assertEqual(PENDING_NOTE in self.cells(res), not clean, query)
+
+
 class AllBook(Web):
     def test_a10_tuan_and_thang_tat_ca_give_a_worksheet_for_a_day_with_only_unconfirmed_sheets(self):
         self.reviewed_day(date(2026, 12, 14), net=10)
@@ -115,6 +155,29 @@ class AllBook(Web):
         self.assertEqual(wb.sheetnames, ["14-12"])
         self.assertIn(UNCONFIRMED_WARNING.format(1).splitlines()[0], wb["14-12"]["A4"].value)
         self.assertIn("16/12", wb["14-12"]["A4"].value)
+
+    def test_f08_checked_books_are_named_ban_in_and_all_sheet_books_tat_ca(self):
+        self.reviewed_day(date(2026, 12, 14), net=10)
+        for url, name in (("/api/book?period=week&date=2026-12-16", "bao-cao-tuan-2026-12-14-ban-in.xlsx"),
+                          ("/api/book?period=week&date=2026-12-16&scope=checked", "bao-cao-tuan-2026-12-14-ban-in.xlsx"),
+                          ("/api/book?period=month&month=2026-12", "bao-cao-thang-2026-12-ban-in.xlsx"),
+                          ("/api/book?period=month&month=2026-12&scope=checked", "bao-cao-thang-2026-12-ban-in.xlsx"),
+                          ("/api/book?period=week&date=2026-12-16&scope=all", "bao-cao-tuan-2026-12-14-tat-ca.xlsx"),
+                          ("/api/book?period=month&month=2026-12&scope=all", "bao-cao-thang-2026-12-tat-ca.xlsx")):
+            self.assertEqual(self.disposition(self.clients["boss"].get(url)), f'attachment; filename="{name}"', url)
+
+    def test_f09_the_scope_error_is_plain_vietnamese_without_the_internal_words(self):
+        for url in ("/office/book?period=day&date=2026-12-14&scope=x", "/api/book?period=week&date=2026-12-14&scope=x",
+                    "/api/days/2026-12-14/report?scope=x"):
+            message = self.clients["employee"].get(url).json()["error"]["message"]
+            self.assertEqual(message, "Lựa chọn biểu mẫu không hợp lệ. Chọn Đã kiểm tra hoặc Tất cả.", url)
+            self.assertNotRegex(message, r"\b(checked|all)\b")
+
+    def test_f09_an_empty_tat_ca_period_names_the_next_step(self):
+        screen = self.clients["employee"].get("/office/book?period=month&month=2026-12&scope=all", follow_redirects=False)
+        self.assertEqual(screen.status_code, 200)
+        self.assertIn("Chưa có biểu mẫu nào trong kỳ này. Quay lại Hồ sơ để chọn kỳ khác.", screen.text)
+        self.assertIn('href="/office" class="back-link">&larr; Quay lại Hồ sơ</a>', screen.text)
 
     def test_a10_tat_ca_of_an_empty_period_says_so_on_the_page_and_the_api_404s(self):
         screen = self.clients["employee"].get("/office/book?period=week&date=2026-12-14&scope=all", follow_redirects=False)

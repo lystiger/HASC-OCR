@@ -727,8 +727,11 @@ def create_app(
         conn: sqlite3.Connection = Depends(get_db),
     ):
         parsed_date = parse_day(production_date)
-        is_clean = clean in ("1", "true")
-        every = not is_clean and parse_scope(scope) == "all"  # Tất cả: the working daily, named for the choice
+        if scope in (None, ""):  # the legacy form: ?clean=1 for the confirmed-only file, else the working daily
+            is_clean, every = clean in ("1", "true"), False
+        else:  # a named choice always wins and is always checked, whatever `clean` says
+            chosen = parse_scope(scope)
+            is_clean, every = chosen == "checked", chosen == "all"
         wb = build_daily_report(conn, parsed_date, clean=is_clean)
         return xlsx_response(wb, daily_report_filename(parsed_date, clean=is_clean, all_sheets=every))
 

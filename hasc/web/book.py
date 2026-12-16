@@ -65,12 +65,15 @@ def xlsx_response(workbook, filename: str) -> Response:
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
+EMPTY_NEXT_STEP = "Quay lại Hồ sơ để chọn kỳ khác."
+
+
 def parse_scope(text: str | None) -> str:
     """`checked` (Đã kiểm tra, the default) or `all` (Tất cả)."""
     if text in (None, ""):
         return "checked"
     if text not in SCOPES:
-        raise AppError(code="invalid_scope", message="Lựa chọn báo cáo không hợp lệ (checked hoặc all)", status_code=422)
+        raise AppError(code="invalid_scope", message="Lựa chọn biểu mẫu không hợp lệ. Chọn Đã kiểm tra hoặc Tất cả.", status_code=422)
     return text
 
 
@@ -142,7 +145,7 @@ def office_book(
     if every:
         if period == "day" or sheet_days(conn, chosen.first, chosen.last):
             return RedirectResponse(url=link, status_code=303)
-        waiting, has_days, empty_message = 0, False, NO_SHEET_DAYS
+        waiting, has_days, empty_message = 0, False, f"{NO_SHEET_DAYS}. {EMPTY_NEXT_STEP}"
     else:
         waiting = unconfirmed_count(conn, chosen.first, chosen.last)
         has_days = bool(confirmed_days(conn, chosen.first, chosen.last))

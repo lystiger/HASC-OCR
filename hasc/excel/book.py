@@ -34,7 +34,8 @@ class Period:
 
     def named(self, all_sheets: bool = False) -> str:
         start = self.first.isoformat() if self.kind == "week" else f"{self.first:%Y-%m}"
-        return f"bao-cao-{'tuan' if self.kind == 'week' else 'thang'}-{start}{'-tat-ca' if all_sheets else ''}.xlsx"
+        suffix = "-tat-ca" if all_sheets else "-ban-in"
+        return f"bao-cao-{'tuan' if self.kind == 'week' else 'thang'}-{start}{suffix}.xlsx"
 
 
 def week_of(day: date) -> Period:

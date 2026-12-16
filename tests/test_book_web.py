@@ -67,13 +67,13 @@ class A3A8Endpoints(Web):
         self.reviewed_day(date(2026, 12, 14))
         self.reviewed_day(date(2026, 12, 20))
         res = self.clients["boss"].get("/api/book?period=week&date=2026-12-16")
-        self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-tuan-2026-12-14.xlsx"')
+        self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-tuan-2026-12-14-ban-in.xlsx"')
         self.assertEqual(self.workbook(res).sheetnames, ["14-12", "20-12"])
 
     def test_a3_the_month_book_endpoint_names_the_file_by_month(self):
         self.reviewed_day(date(2028, 2, 29))
         res = self.clients["admin"].get("/api/book?period=month&month=2028-02")
-        self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-thang-2028-02.xlsx"')
+        self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-thang-2028-02-ban-in.xlsx"')
         self.assertEqual(self.workbook(res).sheetnames, ["29-02"])
 
     def test_a6_an_empty_period_gives_no_file(self):
@@ -131,10 +131,10 @@ class A3A8Endpoints(Web):
         self.reviewed_day(date(2000, 1, 2))
         self.reviewed_day(date(2999, 12, 31))
         client = self.clients["employee"]
-        for url, name in (("/api/book?period=month&month=2000-01", "bao-cao-thang-2000-01.xlsx"),
-                          ("/api/book?period=week&date=2000-01-01", "bao-cao-tuan-1999-12-27.xlsx"),
-                          ("/api/book?period=week&date=2999-12-31", "bao-cao-tuan-2999-12-30.xlsx"),
-                          ("/api/book?period=month&month=2999-12", "bao-cao-thang-2999-12.xlsx")):
+        for url, name in (("/api/book?period=month&month=2000-01", "bao-cao-thang-2000-01-ban-in.xlsx"),
+                          ("/api/book?period=week&date=2000-01-01", "bao-cao-tuan-1999-12-27-ban-in.xlsx"),
+                          ("/api/book?period=week&date=2999-12-31", "bao-cao-tuan-2999-12-30-ban-in.xlsx"),
+                          ("/api/book?period=month&month=2999-12", "bao-cao-thang-2999-12-ban-in.xlsx")):
             with self.subTest(url):
                 res = client.get(url)
                 self.assertEqual(self.disposition(res), f'attachment; filename="{name}"')
@@ -342,7 +342,7 @@ class TestR2Findings(Web):
         self.assertEqual(res.status_code, 303)
         download = self.clients["employee"].get(res.headers["location"])
         self.assertEqual(download.status_code, 200)
-        self.assertIn("bao-cao-tuan-1999-12-27.xlsx", self.disposition(download))
+        self.assertIn("bao-cao-tuan-1999-12-27-ban-in.xlsx", self.disposition(download))
 
     def test_f07_an_upload_with_an_unpadded_day_is_stored_padded(self):
         from tests.test_criteria_1_16 import make_test_table_jpeg
