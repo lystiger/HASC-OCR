@@ -107,39 +107,63 @@ def drain(conn, now, aliases=None):
 
 
 REQUEUE_KEY = "weight_requeue_no_plan_v2_1_3"
+RATE_REQUEUE_KEY = "weight_requeue_kg_per_m_v2_1_4"
+
+
+def _requeue_once(conn, now, key, find, what):
+    """Queue the sheets `find(conn)` returns, once per database: the marker `key` and the queue rows commit together, so
+    a second call finds the marker and queues nothing. Returns the number of sheets queued, or None when it already
+    ran."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (key,)).fetchone():
+            conn.rollback()
+            return None
+        stamp = now.astimezone(timezone.utc).isoformat()
+        sheets = sorted(find(conn))
+        conn.executemany("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?) "
+                         "ON CONFLICT(sheet_id) DO NOTHING", [(sheet_id, stamp) for sheet_id in sheets])
+        conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                     (key, str(len(sheets)), stamp))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    log.info("weight recheck (%s): %s sheets queued once", what, len(sheets))
+    return len(sheets)
 
 
 def requeue_no_plan(conn, now):
     """v2.1.3 first start, once per database, queue (a) every checkable sheet with a non-invalid row whose current check
     is `no_plan`, whatever its age (R2.3: the plans that now apply to rows made before them are found), and (b) every
     checkable sheet with a non-invalid Máy Chia row whose newest check is not already `machine_not_checked` (R1.2: an
-    upgrade must not leave an older `over_limit` / `ok` / `plan_conflict` on a roll that is never weighed). The marker
-    and the queue rows commit together, so a second call finds the marker and queues nothing. Returns the number of
-    sheets queued, or None when it already ran."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (REQUEUE_KEY,)).fetchone():
-            conn.rollback()
-            return None
-        stamp = now.astimezone(timezone.utc).isoformat()
-        wanted = {row[0] for row in conn.execute(f"""
-            SELECT c.sheet_id FROM weight_checks c
-            JOIN rows r ON r.id = c.row_id AND r.invalid = 0 JOIN sheets s ON s.id = c.sheet_id
-            WHERE {_CHECKED_SHEET} AND c.status = 'no_rule' AND c.reason = 'no_plan'
-                AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)
-        """)}
-        wanted |= _unchecked_machine_sheets(conn)
-        sheets = sorted(wanted)
-        conn.executemany("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?) "
-                         "ON CONFLICT(sheet_id) DO NOTHING", [(sheet_id, stamp) for sheet_id in sheets])
-        conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
-                     (REQUEUE_KEY, str(len(sheets)), stamp))
-        conn.commit()
-    except BaseException:
-        conn.rollback()
-        raise
-    log.info("weight recheck: %s sheets queued once", len(sheets))
-    return len(sheets)
+    upgrade must not leave an older `over_limit` / `ok` / `plan_conflict` on a roll that is never weighed). Returns the
+    number of sheets queued, or None when it already ran."""
+    def find(conn):
+        wanted = _sheets_with_newest_check(conn, "c.status = 'no_rule' AND c.reason = 'no_plan'")
+        return wanted | _unchecked_machine_sheets(conn)
+    return _requeue_once(conn, now, REQUEUE_KEY, find, "no plan, Máy Chia")
+
+
+def requeue_kg_per_m(conn, now):
+    """v2.1.4 first start, once per database, queue every checkable sheet with a non-invalid row whose newest check is
+    `ok`, `over_limit` or `no_rule` / `plan_conflict`, whatever its age (R3: the target is now kg per metre x Dài, so
+    each of those results may change). A row whose newest check is anything else is left alone, and so is an invalid
+    row. Returns the number of sheets queued, or None when it already ran."""
+    def find(conn):
+        return _sheets_with_newest_check(
+            conn, "(c.status IN ('ok', 'over_limit') OR (c.status = 'no_rule' AND c.reason = 'plan_conflict'))")
+    return _requeue_once(conn, now, RATE_REQUEUE_KEY, find, "kg per metre")
+
+
+def _sheets_with_newest_check(conn, condition):
+    """Ids of checkable sheets with a non-invalid row whose newest check satisfies `condition` (on alias `c`)."""
+    return {row[0] for row in conn.execute(f"""
+        SELECT c.sheet_id FROM weight_checks c
+        JOIN rows r ON r.id = c.row_id AND r.invalid = 0 JOIN sheets s ON s.id = c.sheet_id
+        WHERE {_CHECKED_SHEET} AND {condition}
+            AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)
+    """)}
 
 
 def _unchecked_machine_sheets(conn):
