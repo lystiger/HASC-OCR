@@ -90,15 +90,16 @@ SETTLED = {0: "filed", 1: "staging_checked"}  # inbox status of a decided row, b
 FRONT_OUTCOMES = ("new", "resend")
 UNSURE_EVENT = "zalo_unsure"
 MOVED_EVENT = "sheet_moved"
+CONFIRMED_EVENT = "date_confirmed"  # the office checked the date and shift and found them right
 READ_LIMIT = 12  # characters of one header value kept in an event: the AI's words are data, not text to trust
 
 
 UNSURE_UNMOVED = f"""u.action = '{UNSURE_EVENT}' AND NOT EXISTS (
-        SELECT 1 FROM events m WHERE m.sheet_id = u.sheet_id AND m.action = '{MOVED_EVENT}' AND m.id > u.id)"""
+        SELECT 1 FROM events m WHERE m.sheet_id = u.sheet_id AND m.action IN ('{MOVED_EVENT}', '{CONFIRMED_EVENT}') AND m.id > u.id)"""
 
 
 def needs_check(sheet_id_sql: str) -> str:
-    """SQL condition (R8): the sheet has a zalo_unsure event and no sheet_moved event after it."""
+    """SQL condition (R8): the sheet has a zalo_unsure event and no sheet_moved or date_confirmed event after it."""
     return f"EXISTS (SELECT 1 FROM events u WHERE u.sheet_id = {sheet_id_sql} AND {UNSURE_UNMOVED})"
 
 

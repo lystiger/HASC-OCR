@@ -2608,6 +2608,15 @@ tbody tr:last-child .row-menu__panel {
   border-color: var(--color-warning);
 }
 
+.alert--action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.alert--action form { margin: 0; }
+
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
