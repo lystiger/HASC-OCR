@@ -147,12 +147,14 @@ def requeue_no_plan(conn, now):
 
 def requeue_kg_per_m(conn, now):
     """v2.1.4 first start, once per database, queue every checkable sheet with a non-invalid row whose newest check is
-    `ok`, `over_limit` or `no_rule` / `plan_conflict`, whatever its age (R3: the target is now kg per metre x Dài, so
-    each of those results may change). A row whose newest check is anything else is left alone, and so is an invalid
-    row. Returns the number of sheets queued, or None when it already ran."""
+    `ok`, `over_limit` or `no_rule` / `plan_conflict` / `no_plan`, whatever its age (R3.1, R3.2: the target is now kg per
+    metre x Dài, so each of those results may change, and a customer alias added since may now find a plan line for a
+    `no_plan` row). A row whose newest check is anything else (`incomplete`, `machine_not_checked`, `plan_no_metres`) is
+    left alone, and so is an invalid row. Returns the number of sheets queued, or None when it already ran."""
     def find(conn):
         return _sheets_with_newest_check(
-            conn, "(c.status IN ('ok', 'over_limit') OR (c.status = 'no_rule' AND c.reason = 'plan_conflict'))")
+            conn, "(c.status IN ('ok', 'over_limit') OR "
+                  "(c.status = 'no_rule' AND c.reason IN ('plan_conflict', 'no_plan')))")
     return _requeue_once(conn, now, RATE_REQUEUE_KEY, find, "kg per metre")
 
 

@@ -5,7 +5,7 @@ Reads HASC_DB_PATH for the database and HASC_WORKER_ENV for the reader's setting
 With HASC_GATE_MINUTES set, it also gates delivered Zalo photos before reading (zalo-intake spec R1).
 Each loop runs the gate when due, the plan folder scan when due, imports at most one KHSX plan, then drains the reads
 (khsx-import spec R4). A weight check follows each read. The first start of v2.1.3 queues every sheet with a no-plan row
-once, and the first start of v2.1.4 every sheet with an ok, lệch or unclear-plan row. A sweep rechecks the last 45 days
+once, and the first start of v2.1.4 every sheet with an ok, lệch, unclear-plan or no-plan row. A sweep rechecks the last 45 days
 at start and then every 10 minutes (weight-check spec K14). Without --once, a loop that did nothing sleeps POLL_SECONDS.
 """
 import argparse

@@ -208,6 +208,25 @@ class PcFixture(PageDb):
         self.assertAlmostEqual(self.current(rolls14[1])["target_kg"], 98.08 / 4020 * 3210, places=9)
         self.assertEqual(len(json.loads(self.current(rolls15[2])["plan_line_ids"])), 2)  # the two QM lines agree
 
+    def test_a5b_sheet_10_rows_2_and_3_of_08_12_ca_2_target_100_5_kg_and_both_ok(self):
+        """PC sheet 10: two rolls of 2510 m (2 x 1270 m) of HD GT 65x680, 102.8 and 102.4 kg, KHSX 12.26 row 25 (1270 m,
+        KL/cuộn 50.848768, total 203.32 kg). v2.1.3 compared with the printed 50.85 (+51.95 kg, `over_limit`)."""
+        file_id, _ = self.plan(name="KHSX 12.26.xlsx", plan_time=SENT - DAY * 4)
+        self.line(file_id, 25, customer="HD", thickness=65, width=680, kl=50.848768, metres=1270, code="HD-GT")
+        self.conn.commit()
+        sheet, (row2, row3) = self.sheet(
+            *({"customer": "HD", "film_type": "HD GT", "thickness_mic": "65", "width_mm": "680", "length_mm": "2510",
+               "net_kg": net} for net in ("102.8", "102.4")), shift=2, page_no=10)
+        self.check(sheet)
+        for roll, net in ((row2, 102.8), (row3, 102.4)):
+            check = self.current(roll)
+            self.assertEqual((check["status"], check["reason"]), ("ok", None), net)
+            self.assertAlmostEqual(check["target_kg"], 100.5, delta=0.1)
+            self.assertAlmostEqual(check["target_kg"], 50.848768 / 1270 * 2510, places=9)
+            self.assertAlmostEqual(check["target_kg"], 100.4963, places=3)
+            self.assertLess(abs(check["diff_kg"]), 2.4)
+        self.assertGreater(102.8 - 50.848768, 51.9)  # against the printed KL/cuộn it was +51.95 kg, over_limit
+
     def test_a6_the_popover_of_the_hd_row_reads_the_working_exactly(self):
         rolls15, _ = self.build()
         table, _ = self.detail(self.sheet15)
@@ -309,7 +328,7 @@ class Screens(WeightDb):
 
 
 class Rollout(WeightDb):
-    """Acceptance 7 (R3): the first start of v2.1.4 queues every ok / over limit / plan_conflict row once."""
+    """Acceptance 7 (R3.1, R3.2): the first start of v2.1.4 queues every ok / over limit / plan_conflict / no_plan row once."""
     OLD = SENT - 97 * DAY
 
     def v213(self, roll, status, reason=None, target=49.7, **kw):
@@ -325,8 +344,8 @@ class Rollout(WeightDb):
         self.conn.commit()
 
     def setup_rows(self):
-        """Seven sheets, one row each: the three that qualify (an old over_limit, an old ok, a plan_conflict, the first
-        two 97 days old) and the ones that must not be queued."""
+        """Seven sheets, one row each: the four that qualify (an old over_limit, an old ok, a plan_conflict, a no_plan,
+        the first two 97 days old) and the three that must not be queued."""
         self.plan({"kl": 98.08, "metres": 4020, **HD}, {"kl": 90.0, "metres": 4020, **QM}, name="KHSX 12.26.xlsx")
         made = {}
         for name, row, sent, status, reason, target in [
@@ -347,21 +366,44 @@ class Rollout(WeightDb):
         self.check(made["nometres"][0], now=NOW)
         return made
 
-    def test_a7_every_old_ok_over_limit_and_plan_conflict_row_is_queued_once_whatever_its_age(self):
+    def test_a7_every_old_ok_over_limit_plan_conflict_and_no_plan_row_is_queued_once_whatever_its_age(self):
         made = self.setup_rows()
         self.assertEqual(self.current(made["over"][1])["status"], "over_limit")
         self.assertEqual(self.current(made["conflict"][1])["reason"], "plan_conflict")
-        self.assertEqual(weight_runner.requeue_kg_per_m(self.conn, NOW), 3)
-        self.assertEqual(self.queued(), sorted(made[name][0] for name in ("over", "ok", "conflict")))
+        self.assertEqual(self.current(made["noplan"][1])["reason"], "no_plan")
+        self.assertEqual(weight_runner.requeue_kg_per_m(self.conn, NOW), 4)
+        self.assertEqual(self.queued(), sorted(made[name][0] for name in ("over", "ok", "conflict", "noplan")))
         self.assertEqual(self.conn.execute("SELECT value FROM app_settings WHERE key = ?",
-                                           (weight_runner.RATE_REQUEUE_KEY,)).fetchone()[0], "3")
+                                           (weight_runner.RATE_REQUEUE_KEY,)).fetchone()[0], "4")
 
-    def test_a7_incomplete_no_plan_machine_and_plan_no_metres_rows_are_not_queued(self):
+    def test_a7_incomplete_machine_not_checked_and_plan_no_metres_rows_are_not_queued(self):
         made = self.setup_rows()
         self.assertEqual(self.current(made["nometres"][1])["reason"], "plan_no_metres")
+        self.assertEqual(self.current(made["maychia"][1])["reason"], "machine_not_checked")
+        self.assertEqual(self.current(made["incomplete"][1])["status"], "incomplete")
         weight_runner.requeue_kg_per_m(self.conn, NOW)
-        for name in ("incomplete", "maychia", "noplan", "nometres"):
+        for name in ("incomplete", "maychia", "nometres"):
             self.assertNotIn(made[name][0], self.queued(), name)
+
+    def test_a7_a_no_plan_row_older_than_45_days_written_db_finds_its_plan_once_the_alias_is_there(self):
+        """R3.2: `DB` 46x460x2635 on 11/12, KHSX 12.26 row 42 is `Dũng Bình`; the alias came after the first check."""
+        old = SENT - 46 * DAY
+        file_id, _ = self.plan(name="KHSX 12.26.xlsx", plan_time=old - DAY)
+        self.line(file_id, 42, customer="Dũng Bình", thickness=46, width=460, kl=84.5, metres=2635, code="DB-1")
+        self.conn.commit()
+        sheet, (roll,) = self.sheet({"customer": "DB", "film_type": "HD GT", "thickness_mic": "46", "width_mm": "460",
+                                     "length_mm": "2635", "net_kg": "84.5"}, sent=old)
+        self.check(sheet, now=old + DAY)
+        self.assertEqual((self.current(roll)["status"], self.current(roll)["reason"]), ("no_rule", "no_plan"))
+        self.assertEqual(weight_runner.requeue_kg_per_m(self.conn, NOW), 1)
+        self.assertEqual(self.queued(), [sheet])
+        self.assertEqual(weight_runner.drain(self.conn, NOW, aliases={"db": "Dũng Bình"}).written, 1)
+        check = self.current(roll)
+        self.assertEqual((check["status"], check["reason"]), ("ok", None))
+        self.assertAlmostEqual(check["target_kg"], 84.5, places=9)
+        self.assertEqual(len(self.checks(roll)), 2)  # the no_plan result stays as history
+        self.assertIsNone(weight_runner.requeue_kg_per_m(self.conn, NOW + DAY))  # second start: nothing
+        self.assertEqual(self.queued(), [])
 
     def test_a7_an_old_over_limit_superseded_by_machine_not_checked_or_incomplete_is_not_queued(self):
         self.plan({"kl": 98.08, "metres": 4020, **HD})
@@ -388,7 +430,7 @@ class Rollout(WeightDb):
 
     def test_a7_a_second_start_queues_nothing_and_logs_nothing(self):
         self.setup_rows()
-        self.assertEqual(weight_runner.requeue_kg_per_m(self.conn, NOW), 3)
+        self.assertEqual(weight_runner.requeue_kg_per_m(self.conn, NOW), 4)
         self.drain()
         self.assertIsNone(weight_runner.requeue_kg_per_m(self.conn, NOW + DAY))
         self.assertIsNone(weight_runner.requeue_kg_per_m(self.connect(), NOW + DAY))
@@ -405,6 +447,8 @@ class Rollout(WeightDb):
             self.assertAlmostEqual(check["target_kg"], 98.08 / 4020 * 3190, places=9)
         self.assertEqual(len(self.checks(made["over"][1])), 2)  # the old result stays as history
         self.assertEqual(self.current(made["conflict"][1])["status"], "ok")  # one line now: no conflict
+        self.assertEqual(self.current(made["noplan"][1])["reason"], "no_plan")  # rechecked, still no plan for NOBODY
+        self.assertEqual(len(self.checks(made["noplan"][1])), 1)  # the same result is not written twice
 
     def test_a7_a_plan_conflict_of_two_lines_with_different_rates_stays_one_after_the_recheck(self):
         self.plan({"kl": 30.0, "metres": 1000, **HD}, {"kl": 32.0, "metres": 1000, **HD})
@@ -423,7 +467,7 @@ class Rollout(WeightDb):
         self.check(done)
         self.assertEqual(self.current(done_roll)["status"], "ok")
         self.assertEqual(weight_runner.requeue_no_plan(self.conn, NOW), 1)
-        self.assertEqual(weight_runner.requeue_kg_per_m(self.conn, NOW), 1)
+        self.assertEqual(weight_runner.requeue_kg_per_m(self.conn, NOW), 2)  # the no_plan sheet again, and the ok one
         self.assertEqual(self.queued(), sorted([old, done]))
         self.drain()
         self.assertEqual(self.current(old_roll)["status"], "ok")  # the later plan, kg per metre x Dài
@@ -435,7 +479,7 @@ class Rollout(WeightDb):
             Loop(self.conn, FakeReader(), self.root, self.root, WorkerSettings(), lambda: NOW).step()
             Loop(self.conn, FakeReader(), self.root, self.root, WorkerSettings(), lambda: NOW + DAY).step()
         log = out.getvalue()
-        self.assertEqual(log.count("Weight recheck (kg per metre): 3 sheets queued once"), 1)
+        self.assertEqual(log.count("Weight recheck (kg per metre): 4 sheets queued once"), 1)
         self.assertEqual(log.count("(no plan)"), 1)
         self.assertEqual(self.queued(), [])
         self.assertEqual(self.current(made["over"][1])["status"], "ok")
@@ -447,7 +491,7 @@ class Rollout(WeightDb):
             loop = Loop(self.conn, FakeReader(), self.root, self.root, WorkerSettings(), lambda: NOW)
             loop._weight_requeue(NOW)
             self.assertIn("Weight requeue (no plan) failed: OSError", out.getvalue())
-            self.assertIn("(kg per metre): 3 sheets queued once", out.getvalue())
+            self.assertIn("(kg per metre): 4 sheets queued once", out.getvalue())
             self.assertEqual([label for label, _ in loop.requeue_steps], ["no plan"])
             self.assertEqual(loop.weight.failed, 1)
             loop._weight_requeue(NOW + DAY)

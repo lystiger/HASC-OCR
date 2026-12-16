@@ -432,7 +432,9 @@ class RequeueNoPlan(WeightDb):
         with redirect_stdout(out):
             Loop(self.conn, FakeReader(), self.root, self.root, WorkerSettings(), lambda: NOW).step()
             Loop(self.conn, FakeReader(), self.root, self.root, WorkerSettings(), lambda: NOW + DAY).step()
-        self.assertEqual(out.getvalue().count("1 sheets queued once"), 1)
+        # v2.1.4 R3.2: the no-plan sheet is also in the kg per metre pass, so each step logs its own count once
+        self.assertEqual(out.getvalue().count("(no plan): 1 sheets queued once"), 1)
+        self.assertEqual(out.getvalue().count("(kg per metre): 1 sheets queued once"), 1)
         self.assertEqual(self.current(row)["status"], "ok")
 
 
