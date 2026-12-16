@@ -229,16 +229,16 @@ class Display(PageDb):
         table, _ = self.detail(sheet)
         self.assertEqual(table.labels()[:2], ["OK", "Lệch cân"])
         self.assertIn("Thực tế 49,7 kg", table.pops()[0])
-        self.assertIn("Thực tế 40 kg", table.pops()[1])
+        self.assertIn("Thực tế 40,0 kg", table.pops()[1])
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM rows WHERE row_key = '7'").fetchone()[0], 2)
 
     def test_a11_popover_shows_short_numbers_and_source_without_tolerance_percent_or_time(self):
         sheet, *_ = self.build()
         table, text = self.detail(sheet)
         ok_pop = table.pops()[0]
-        self.assertEqual(ok_pop, "Kế hoạch 49,7 kg Thực tế 49,7 kg KHSX 12.11 · dòng 12")
+        self.assertEqual(ok_pop, "Kế hoạch 0,0497 kg/m × 1000 m = 49,7 kg Thực tế 49,7 kg KHSX 12.11 · dòng 12")
         over = table.pops()[1]
-        self.assertEqual(over, "Kế hoạch 49,7 kg Thực tế 40 kg Thiếu 9,7 kg KHSX 12.11 · dòng 12")
+        self.assertEqual(over, "Kế hoạch 0,0497 kg/m × 1000 m = 49,7 kg Thực tế 40,0 kg Thiếu 9,7 kg KHSX 12.11 · dòng 12")
         for forbidden in ("Ngưỡng", "%", "Kiểm lúc", "Mục tiêu"):
             self.assertNotIn(forbidden, over)
         self.assertEqual(table.pops()[2], "2 dòng KH khác nhau: dòng 13, 14 KHSX 12.11")
@@ -254,8 +254,8 @@ class Display(PageDb):
         self.check(sheet)
         table, _ = self.detail(sheet)
         self.assertEqual(table.labels(), ["Lệch cân", "Lệch cân"])
-        self.assertEqual(table.pops()[0], "Kế hoạch 49,7 kg Thực tế 40 kg Thiếu 9,7 kg KHSX 12.26 · dòng 12")
-        self.assertEqual(table.pops()[1], "Kế hoạch 49,7 kg Thực tế 59,4 kg Dư 9,7 kg KHSX 12.26 · dòng 12")
+        self.assertEqual(table.pops()[0], "Kế hoạch 0,0497 kg/m × 1000 m = 49,7 kg Thực tế 40,0 kg Thiếu 9,7 kg KHSX 12.26 · dòng 12")
+        self.assertEqual(table.pops()[1], "Kế hoạch 0,0497 kg/m × 1000 m = 49,7 kg Thực tế 59,4 kg Dư 9,7 kg KHSX 12.26 · dòng 12")
 
     def test_conflict_popover_lists_real_plan_line_numbers(self):
         file_id, _ = self.plan({"customer": "OTHER", "kl": 30}, name="KHSX 12.26.xlsx")
@@ -436,7 +436,7 @@ class EndToEnd(PageDb):
         self.assertEqual(statuses, [("ok", None), ("ok", None), ("no_rule", "no_plan")])  # row 6 carries row 5's details
         table, _ = self.detail(sheet_id)
         self.assertEqual(table.labels(), ["OK", "OK", "Chưa có KH"])
-        self.assertEqual(table.pops()[1], "Kế hoạch 49,7 kg Thực tế 49 kg KHSX 12.11 · dòng 12")
+        self.assertEqual(table.pops()[1], "Kế hoạch 0,0497 kg/m × 1000 m = 49,7 kg Thực tế 49,0 kg KHSX 12.11 · dòng 12")
 
 
 if __name__ == "__main__":

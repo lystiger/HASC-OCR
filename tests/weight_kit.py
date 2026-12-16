@@ -55,7 +55,7 @@ class WeightDb(unittest.TestCase):
         self.conn.commit()
         return file_id, ids
 
-    def line(self, file_id, row, customer="ACME", thickness=45, width=1200, kl=49.7, metres=1005, code="CT101",
+    def line(self, file_id, row, customer="ACME", thickness=45, width=1200, kl=49.7, metres=1000, code="CT101",
              sheet="KHSX 12.26", check="ok"):
         """One plan line. check='ok' gives it the printed KL/cuộn as its effective target; 'ask' leaves it with none
         until someone keeps or corrects it (R8)."""

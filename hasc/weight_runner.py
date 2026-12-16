@@ -107,39 +107,65 @@ def drain(conn, now, aliases=None):
 
 
 REQUEUE_KEY = "weight_requeue_no_plan_v2_1_3"
+RATE_REQUEUE_KEY = "weight_requeue_kg_per_m_v2_1_4"
+
+
+def _requeue_once(conn, now, key, find, what):
+    """Queue the sheets `find(conn)` returns, once per database: the marker `key` and the queue rows commit together, so
+    a second call finds the marker and queues nothing. Returns the number of sheets queued, or None when it already
+    ran."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (key,)).fetchone():
+            conn.rollback()
+            return None
+        stamp = now.astimezone(timezone.utc).isoformat()
+        sheets = sorted(find(conn))
+        conn.executemany("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?) "
+                         "ON CONFLICT(sheet_id) DO NOTHING", [(sheet_id, stamp) for sheet_id in sheets])
+        conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                     (key, str(len(sheets)), stamp))
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    log.info("weight recheck (%s): %s sheets queued once", what, len(sheets))
+    return len(sheets)
 
 
 def requeue_no_plan(conn, now):
     """v2.1.3 first start, once per database, queue (a) every checkable sheet with a non-invalid row whose current check
     is `no_plan`, whatever its age (R2.3: the plans that now apply to rows made before them are found), and (b) every
     checkable sheet with a non-invalid Máy Chia row whose newest check is not already `machine_not_checked` (R1.2: an
-    upgrade must not leave an older `over_limit` / `ok` / `plan_conflict` on a roll that is never weighed). The marker
-    and the queue rows commit together, so a second call finds the marker and queues nothing. Returns the number of
-    sheets queued, or None when it already ran."""
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        if conn.execute("SELECT 1 FROM app_settings WHERE key = ?", (REQUEUE_KEY,)).fetchone():
-            conn.rollback()
-            return None
-        stamp = now.astimezone(timezone.utc).isoformat()
-        wanted = {row[0] for row in conn.execute(f"""
-            SELECT c.sheet_id FROM weight_checks c
-            JOIN rows r ON r.id = c.row_id AND r.invalid = 0 JOIN sheets s ON s.id = c.sheet_id
-            WHERE {_CHECKED_SHEET} AND c.status = 'no_rule' AND c.reason = 'no_plan'
-                AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)
-        """)}
-        wanted |= _unchecked_machine_sheets(conn)
-        sheets = sorted(wanted)
-        conn.executemany("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?) "
-                         "ON CONFLICT(sheet_id) DO NOTHING", [(sheet_id, stamp) for sheet_id in sheets])
-        conn.execute("INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
-                     (REQUEUE_KEY, str(len(sheets)), stamp))
-        conn.commit()
-    except BaseException:
-        conn.rollback()
-        raise
-    log.info("weight recheck: %s sheets queued once", len(sheets))
-    return len(sheets)
+    upgrade must not leave an older `over_limit` / `ok` / `plan_conflict` on a roll that is never weighed). Returns the
+    number of sheets queued, or None when it already ran."""
+    def find(conn):
+        wanted = _sheets_with_newest_check(conn, "c.status = 'no_rule' AND c.reason = 'no_plan'")
+        return wanted | _unchecked_machine_sheets(conn)
+    return _requeue_once(conn, now, REQUEUE_KEY, find, "no plan, Máy Chia")
+
+
+def requeue_kg_per_m(conn, now):
+    """v2.1.4 first start, once per database, queue every checkable sheet with a non-invalid row whose newest check is
+    `ok`, `over_limit` or `no_rule` / `plan_conflict` / `no_plan`, whatever its age (R3.1, R3.2: the target is now kg per
+    metre x Dài, so each of those results may change, and a customer alias added since may now find a plan line for a
+    `no_plan` row). A row whose newest check is anything else (`incomplete`, `machine_not_checked`, `plan_no_metres`) is
+    left alone, and so is an invalid row. Returns the number of sheets queued, or None when it already ran."""
+    def find(conn):
+        return _sheets_with_newest_check(
+            conn, "(c.status IN ('ok', 'over_limit') OR "
+                  "(c.status = 'no_rule' AND c.reason IN ('plan_conflict', 'no_plan')))")
+    return _requeue_once(conn, now, RATE_REQUEUE_KEY, find, "kg per metre")
+
+
+def _sheets_with_newest_check(conn, condition):
+    """Ids of checkable sheets with a non-invalid row whose newest check satisfies `condition` (on alias `c`)."""
+    return {row[0] for row in conn.execute(f"""
+        SELECT c.sheet_id FROM weight_checks c
+        JOIN rows r ON r.id = c.row_id AND r.invalid = 0 JOIN sheets s ON s.id = c.sheet_id
+        WHERE {_CHECKED_SHEET} AND {condition}
+            AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)
+    """)}
 
 
 def _unchecked_machine_sheets(conn):
@@ -261,9 +287,14 @@ def _locked_lines(conn, row_id, customer, thickness, width, photo_id, photo_time
     """v2.1.3 R2.4: a row whose newest check used a plan line keeps that plan file while its customer, thickness, width
     and photo are unchanged, whatever imports came since. Returns the lines of the key in that exact file, or [] when
     the row has no such check, an input changed, or the file was withdrawn or no longer holds the key (the caller then
-    selects afresh)."""
+    selects afresh). The lock also holds through `no_rule` / `plan_no_metres` and `plan_conflict`: they store the file but
+    no `plan:` source, and dropping the lock there would move the row to a newer file (v2.1.4 F01). `no_plan`,
+    `incomplete` and `machine_not_checked` never lock."""
     current = conn.execute("SELECT * FROM weight_checks WHERE row_id = ? ORDER BY id DESC LIMIT 1", (row_id,)).fetchone()
-    if current is None or current["plan_file_id"] is None or not (current["source"] or "").startswith("plan:"):
+    if current is None or current["plan_file_id"] is None:
+        return []
+    if not ((current["source"] or "").startswith("plan:")
+            or (current["status"] == "no_rule" and current["reason"] in ("plan_no_metres", "plan_conflict"))):
         return []
     try:
         inputs = json.loads(current["inputs"])

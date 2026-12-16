@@ -1,13 +1,13 @@
 """Weight check of one roll row (decision 013 part 2, spec r5 slice 1): a pure computation, no database.
 
-A roll whose net weight (`Sau trừ bì`) is far from its target is over the limit. The target is the printed KL/cuộn of
-the matching KHSX plan line (W1, K5). A deterministic shadow target (plan kg per metre x Dài, else a formula row) is
-computed beside it and read by nothing yet (W1s, K7). Everything a decision reads sits in one input record (K13);
-`compute` reads only that record and `fingerprint` hashes it, so the same record always gives the same result and a
-recheck with an unchanged fingerprint writes nothing. `hasc.weight_runner` gathers the record and stores the result.
+A roll whose net weight (`Sau trừ bì`) is far from its target is over the limit. The target is the matching KHSX plan
+lines' kg per metre (KL/cuộn / metres per roll) x the roll's own Dài (v2.1.4, W1). A deterministic shadow target (the
+same rate, else a formula row) is computed beside it and read by nothing yet (W1s, K7). Everything a decision reads sits
+in one input record (K13); `compute` reads only that record and `fingerprint` hashes it, so the same record always
+gives the same result and a recheck with an unchanged fingerprint writes nothing. `hasc.weight_runner` gathers the record and stores the result.
 
-Statuses: `ok`, `over_limit` (slice 1 has no second read, so never `ng`), `no_rule` (reason `plan_conflict`, `no_plan` or
-`machine_not_checked`) and `incomplete` (reason: the field, `length_ditto` or `no_photo_time`).
+Statuses: `ok`, `over_limit` (slice 1 has no second read, so never `ng`), `no_rule` (reason `plan_conflict`, `no_plan`,
+`plan_no_metres` or `machine_not_checked`) and `incomplete` (reason: the field, `length_ditto` or `no_photo_time`).
 """
 import hashlib
 import json
@@ -16,10 +16,11 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+from fractions import Fraction
 from statistics import median
 
-CHECK_VERSION = 1
-AGREE = Decimal("1.01")  # candidates agree when max / min <= 1.01 (W1)
+CHECK_VERSION = 2  # v2.1.4: the target is kg per metre x Dài; a version 1 fingerprint never matches a new check
+AGREE = Decimal("1.01")  # kg-per-metre candidates agree when max / min <= 1.01 (W1)
 DEFAULT_TOLERANCE = {"pct": "5", "floor_kg": "1", "source": "default"}  # Q4; overrides are slice 3 or later
 BLOCKING_FLAGS = ("unreadable", "doubt", "disputed")
 INPUT_FIELDS = ("customer", "thickness_mic", "width_mm", "length_mm", "net_kg")  # the order problems are named in
@@ -62,7 +63,9 @@ def build_record(*, cells, film_type, machine, prev_length, photo, customer_cano
     """K13: every input of the decision in one JSON-able record. `cells` are the five input fields as displayed
     (carry-down included); `prev_length` the row above's Dài text, kept only when this row's Dài is the ditto
     artefact 11; `photo` is {"id", "time" (ISO UTC), "problem"}; `plan` is {"file_id", "lines": [{id, version, sheet,
-    row, kl, metres, code}]} or None; `formula` the chosen row's numbers or None."""
+    row, kl, metres, code}]} or None; `formula` the chosen row's numbers or None. `kg_per_m` is the plan rate the
+    live target uses (a string), kept in the record so a change of it is a new fingerprint; None when no rate is
+    usable."""
     length = (cells["length_mm"].get("value") or "").strip()
     return {
         "v": CHECK_VERSION,
@@ -71,7 +74,7 @@ def build_record(*, cells, film_type, machine, prev_length, photo, customer_cano
         "prev_length": prev_length if parse_positive(length) == DITTO else None,
         "film_type": (film_type or "").strip(), "machine": (machine or "").strip(),
         "customer_canon": customer_canon,
-        "photo": photo, "plan": plan, "formula": formula, "tolerance": tolerance,
+        "photo": photo, "plan": plan, "kg_per_m": _rate_text(plan), "formula": formula, "tolerance": tolerance,
     }
 
 
@@ -155,7 +158,7 @@ def compute(record):
     net, length = (parse_positive(record["cells"][f][0]) for f in ("net_kg", "length_mm"))
     tolerance = record["tolerance"]
     pct, floor = Decimal(tolerance["pct"]), Decimal(tolerance["floor_kg"])
-    live = _live(record["plan"], net, pct, floor)
+    live = _live(record["plan"], net, length, pct, floor)
     try:
         shadow = _shadow(record, net, length, pct, floor)
     except Exception as error:  # K7: the live result is still written
@@ -163,23 +166,51 @@ def compute(record):
     return Result(**live, **shadow)
 
 
-def _live(plan, net, pct, floor):
-    """W1, K5: the median KL/cuộn of the lines of the chosen plan file that agree within 1%."""
-    lines = (plan or {}).get("lines") or []
+def _plan_rates(plan):
+    """W1: (the plan lines with a KL/cuộn, [(kg per metre, line)] of those that also have metres per roll)."""
+    usable = [line for line in (plan or {}).get("lines") or [] if line["kl"] and line["kl"] > 0]
+    rates = [(Fraction(Decimal(repr(line["kl"]))) / Fraction(Decimal(repr(line["metres"]))), line)
+             for line in usable if line["metres"] and line["metres"] > 0]
+    return usable, rates
+
+
+def _agreed_rate(rates):
+    """The median kg per metre (an exact Fraction) when every rate is within 1% of the others, else None. Exact, so a
+    ratio of exactly 1.01 agrees however many digits the rates have (v2.1.4 F02)."""
+    values = [rate for rate, _ in rates]
+    return median(values) if values and max(values) <= min(values) * Fraction(AGREE) else None
+
+
+def _decimal(value):
+    """An exact Fraction as a Decimal (28 digits, for display and storage); anything else as it is."""
+    return Decimal(value.numerator) / Decimal(value.denominator) if isinstance(value, Fraction) else value
+
+
+def _rate_text(plan):
+    rate = _agreed_rate(_plan_rates(plan)[1])
+    return None if rate is None else str(_decimal(rate))
+
+
+def _live(plan, net, length, pct, floor):
+    """W1, K5 (v2.1.4): the median kg per metre of the plan lines of the chosen file that agree within 1%, times the
+    roll's own Dài. A line without metres gives no rate and is left out; none with metres is `plan_no_metres`."""
     file_id = (plan or {}).get("file_id")
-    usable = [line for line in lines if line["kl"] and line["kl"] > 0]
+    usable, rates = _plan_rates(plan)
     if not usable:
         return {"status": "no_rule", "reason": "no_plan", "plan_file_id": file_id}
-    values = [Decimal(repr(line["kl"])) for line in usable]
-    ids = tuple(line["id"] for line in usable)
-    codes = tuple(dict.fromkeys(line["code"] for line in usable if line.get("code")))
+    used = [line for _, line in rates] or usable
+    ids = tuple(line["id"] for line in used)
+    codes = tuple(dict.fromkeys(line["code"] for line in used if line.get("code")))
     common = {"plan_file_id": file_id, "line_ids": ids, "codes": codes}
-    if max(values) / min(values) > AGREE:
+    if not rates:
+        return {"status": "no_rule", "reason": "plan_no_metres", **common}
+    kg_per_m = _agreed_rate(rates)
+    if kg_per_m is None:
         return {"status": "no_rule", "reason": "plan_conflict", **common}
-    target = median(values)
-    status, diff, diff_pct = judge(net, target, pct, floor)
-    return {"status": status, "target": target, "source": "plan:" + ",".join(map(str, ids)), "diff_kg": diff,
-            "diff_pct": diff_pct, **common}
+    target = kg_per_m * Fraction(length)  # exact: 30 kg / 1066 m x 1066 m is 30, not 30.00000000000000000000000001
+    status, diff, diff_pct = judge(Fraction(net), target, Fraction(pct), Fraction(floor))
+    return {"status": status, "target": _decimal(target), "source": "plan:" + ",".join(map(str, ids)),
+            "diff_kg": _decimal(diff), "diff_pct": _decimal(diff_pct), **common}
 
 
 def _shadow(record, net, length, pct, floor):
