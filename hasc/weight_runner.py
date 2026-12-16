@@ -138,7 +138,7 @@ def requeue_no_plan(conn, now):
     except BaseException:
         conn.rollback()
         raise
-    log.info("weight recheck: %s sheets with no plan queued once", len(sheets))
+    log.info("weight recheck: %s sheets queued once", len(sheets))
     return len(sheets)
 
 
@@ -266,14 +266,25 @@ def _locked_lines(conn, row_id, customer, thickness, width, photo_id, photo_time
     if current is None or current["plan_file_id"] is None or not (current["source"] or "").startswith("plan:"):
         return []
     try:
-        was = json.loads(current["inputs"]).get("customer_canon")
-    except ValueError:
+        inputs = json.loads(current["inputs"])
+    except (ValueError, TypeError):
         return []
+    if not isinstance(inputs, dict):
+        return []
+    was = inputs.get("customer_canon")
     if was is None:  # an older record without the canonical name: compare the customer as written, folded
-        was, customer_canon = weight_check.fold(current["customer"]), weight_check.fold(customer)
-    same = (was == customer_canon and current["thickness"] == float(thickness) and current["width"] == float(width)
-            and current["photo_id"] == photo_id
-            and current["photo_time"] == (photo_time.isoformat() if photo_time else None))
+        same_customer = weight_check.fold(current["customer"]) == weight_check.fold(customer)
+    else:  # the same case-insensitive match plan_targets.customer_keys makes
+        same_customer = isinstance(was, str) and was.casefold() == customer_canon.casefold()
+    if photo_time is None:
+        same_time = current["photo_time"] is None
+    else:  # equal instants, however the offset was written
+        try:
+            same_time = parse_stamp(current["photo_time"]) == photo_time
+        except (ValueError, TypeError):
+            return []
+    same = (same_customer and current["thickness"] == float(thickness) and current["width"] == float(width)
+            and current["photo_id"] == photo_id and same_time)
     return plan_targets.lines_in_file(conn, current["plan_file_id"], customer, thickness, width, aliases) if same else []
 
 

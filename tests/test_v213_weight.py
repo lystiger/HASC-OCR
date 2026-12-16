@@ -230,6 +230,34 @@ class KeepsItsPlan(WeightDb):
         a, b, check = self.reselected(later_send)
         self.assertEqual((check["plan_file_id"], check["status"]), (b, "over_limit"))
 
+    def test_r2_02_a_capitalisation_only_edit_of_an_unmapped_customer_keeps_the_locked_plan(self):
+        a, _ = self.plan({"kl": 49.7, "customer": "Probe Roll Customer"}, plan_time=self.A_TIME, name="A")
+        sheet, (roll,) = self.sheet({"net_kg": "49.7", "customer": "Probe Roll Customer"},
+                                    sent=datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc))
+        self.check(sheet)
+        self.assertEqual((self.current(roll)["plan_file_id"], self.current(roll)["status"]), (a, "ok"))
+        self.plan({"kl": 100, "customer": "Probe Roll Customer"}, plan_time=self.A_TIME, name="B")  # newer, same time
+        self.set_cell(roll, "customer", "probe roll customer")
+        self.check(sheet, now=NOW + timedelta(hours=1))
+        self.assertEqual((self.current(roll)["plan_file_id"], self.current(roll)["target_kg"]), (a, 49.7))
+
+    def test_r2_03_an_equivalent_offset_photo_time_keeps_the_locked_plan(self):
+        a, sheet, roll = self.checked_roll(datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc))
+        stored = datetime.fromisoformat(self.current(roll)["photo_time"]).astimezone(timezone(timedelta(hours=7)))
+        self.conn.execute("UPDATE weight_checks SET photo_time = ? WHERE row_id = ?", (stored.isoformat(), roll))
+        self.conn.commit()
+        self.plan({"kl": 100}, plan_time=self.A_TIME, name="B")
+        self.check(sheet, now=NOW + timedelta(hours=1))
+        self.assertEqual((self.current(roll)["plan_file_id"], self.current(roll)["target_kg"]), (a, 49.7))
+
+    def test_r2_03_inputs_that_are_not_an_object_fall_back_without_raising(self):
+        a, sheet, roll = self.checked_roll(datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc))
+        for bad in ("[]", "null", "not json"):
+            self.conn.execute("UPDATE weight_checks SET inputs = ? WHERE row_id = ?", (bad, roll))
+            self.conn.commit()
+            self.check(sheet, now=NOW + timedelta(hours=1))
+            self.assertEqual(self.current(roll)["status"], "ok", bad)
+
     def test_f02_a_withdrawn_plan_file_is_not_kept(self):
         def withdraw(sheet, roll, a, b):
             self.conn.execute("UPDATE plan_files SET status = 'withdrawn' WHERE id = ?", (a,))
@@ -404,7 +432,7 @@ class RequeueNoPlan(WeightDb):
         with redirect_stdout(out):
             Loop(self.conn, FakeReader(), self.root, self.root, WorkerSettings(), lambda: NOW).step()
             Loop(self.conn, FakeReader(), self.root, self.root, WorkerSettings(), lambda: NOW + DAY).step()
-        self.assertEqual(out.getvalue().count("1 sheets with no plan queued"), 1)
+        self.assertEqual(out.getvalue().count("1 sheets queued once"), 1)
         self.assertEqual(self.current(row)["status"], "ok")
 
 

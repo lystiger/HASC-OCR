@@ -72,7 +72,7 @@ class Loop:
             return
         self.requeued = True
         if queued is not None:
-            print(f"Weight recheck: {queued} sheets with no plan queued", flush=True)
+            print(f"Weight recheck: {queued} sheets queued once", flush=True)
 
     def _weight_drain(self, now):
         try:
