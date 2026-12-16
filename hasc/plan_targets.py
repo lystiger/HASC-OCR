@@ -102,6 +102,27 @@ def customer_keys(aliases, customer):
     return {canonical, *(written for written, standard in aliases.items() if standard.casefold() == canonical)}
 
 
+def _key_rows(conn, customer, thickness, width, aliases, file_id=None):
+    """Every line of the key in an imported file (only `file_id` when given), with its effective target."""
+    keys = sorted(customer_keys(_aliases(_read_known_names()) if aliases is None else aliases, customer))
+    return conn.execute(f"""
+        SELECT l.id, l.file_id, l.sheet, l.row, l.version, l.metres, l.code, {TARGET} AS target,
+               f.plan_time, f.received_at
+        FROM {LINES_WITH_TARGET} JOIN plan_files f ON f.id = l.file_id
+        WHERE f.status = 'imported' AND l.customer_key IN ({", ".join("?" * len(keys))})
+            AND l.thickness = ? AND l.width = ? {"AND l.file_id = ?" if file_id is not None else ""}
+        ORDER BY l.id
+    """, (*keys, thickness, width, *(() if file_id is None else (file_id,)))).fetchall()
+
+
+def lines_in_file(conn, file_id, customer, thickness, width, aliases=None):
+    """The lines of the key in one exact plan file, as `candidate_lines` returns them; empty when that file is not
+    `imported` (withdrawn) or holds no line for the key. A row already checked against a file keeps it (v2.1.3 R2.4)."""
+    if not customer or not customer.strip() or thickness is None or width is None:
+        return []
+    return _key_rows(conn, customer, thickness, width, aliases, file_id)
+
+
 def candidate_lines(conn, customer, thickness, width, at, aliases=None, later=True):
     """The lines R9 chooses from: every line of the key in the newest import before `at` that holds the key (equal
     plan times: the later received file). When no import before `at` holds the key, the OLDEST import from `at` on
@@ -114,15 +135,7 @@ def candidate_lines(conn, customer, thickness, width, at, aliases=None, later=Tr
         return []
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
-    keys = sorted(customer_keys(_aliases(_read_known_names()) if aliases is None else aliases, customer))
-    rows = conn.execute(f"""
-        SELECT l.id, l.file_id, l.sheet, l.row, l.version, l.metres, l.code, {TARGET} AS target,
-               f.plan_time, f.received_at
-        FROM {LINES_WITH_TARGET} JOIN plan_files f ON f.id = l.file_id
-        WHERE f.status = 'imported' AND l.customer_key IN ({", ".join("?" * len(keys))})
-            AND l.thickness = ? AND l.width = ?
-        ORDER BY l.id
-    """, (*keys, thickness, width)).fetchall()
+    rows = _key_rows(conn, customer, thickness, width, aliases)
     eligible = [row for row in rows if parse_stamp(row["plan_time"]) < at]
     stamps = lambda chosen: {row["file_id"]: (parse_stamp(row["plan_time"]), parse_stamp(row["received_at"]),
                                               row["file_id"]) for row in chosen}.items()

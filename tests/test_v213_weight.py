@@ -1,9 +1,12 @@
 """v2.1.3 R1 (row machines, Máy Chia) and R2 (a plan applies to rows that have none yet). Made-up data only."""
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from hasc import plan_targets, weight_runner
-from hasc.excel.daily_report import _over_limit_rows
+from hasc.excel import build_daily_report
+from hasc.excel.book import build_book
+from hasc.excel.daily_report import OVER_LIMIT_NOTE, _over_limit_rows
+from hasc.web.office import get_office_sheets
 from hasc.web.weight_view import row_views
 from tests.test_row_machines import PLANS, START, product
 from tests.weight_kit import NOW, PLAN_TIME, SENT, WeightDb, plan_came_later
@@ -142,6 +145,210 @@ class LaterPlans(WeightDb):
         self.check(sheet, now=NOW + timedelta(hours=1))
         self.assertEqual((self.current(row)["plan_file_id"], self.current(row)["status"]), (b, "ok"))
         self.assertEqual(len(self.checks(row)), 1)
+
+
+class KeepsItsPlan(WeightDb):
+    """TEST r1 F02: a row already checked against a plan file keeps it while its customer, thickness, width and photo
+    are unchanged, whatever workbook is received later (R2.4)."""
+    A_TIME = datetime(2026, 12, 14, 3, 0, tzinfo=timezone.utc)
+
+    def checked_roll(self, sent, **row):
+        a, _ = self.plan({"kl": 49.7}, plan_time=self.A_TIME, name="A")
+        sheet, (roll,) = self.sheet({"net_kg": "49.7", **row}, sent=sent)
+        self.check(sheet)
+        self.assertEqual((self.current(roll)["plan_file_id"], self.current(roll)["status"]), (a, "ok"))
+        return a, sheet, roll
+
+    def test_f02_a_03_12_roll_keeps_the_14_12_plan_when_a_workbook_saved_10_12_is_received_22_12(self):
+        a, sheet, roll = self.checked_roll(datetime(2026, 12, 3, 3, 0, tzinfo=timezone.utc))
+        self.assertTrue(plan_came_later(self.current(roll)))
+        # saved 10/12 (plan_time), received 22/12: candidate_lines alone would now pick it, as the older later file
+        b, _ = self.plan({"kl": 100}, plan_time=datetime(2026, 12, 10, 3, 0, tzinfo=timezone.utc), name="B")
+        self.assertEqual({r["file_id"] for r in lines_for(self.conn, datetime(2026, 12, 3, 3, 0, tzinfo=timezone.utc))}, {b})
+        self.check(sheet, now=NOW + timedelta(days=9))
+        check = self.current(roll)
+        self.assertEqual((check["plan_file_id"], check["status"], check["target_kg"]), (a, "ok", 49.7))
+        self.assertTrue(plan_came_later(check))
+        self.assertEqual(len(self.checks(roll)), 1)
+
+    def test_f02_a_15_12_roll_keeps_its_file_when_a_second_workbook_with_the_same_plan_time_is_received_24_12(self):
+        a, sheet, roll = self.checked_roll(datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc))
+        self.assertFalse(plan_came_later(self.current(roll)))
+        b, _ = self.plan({"kl": 100}, plan_time=self.A_TIME, name="B")  # same saved time, received later: R9 would pick it
+        self.assertEqual({r["file_id"] for r in lines_for(self.conn, datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc))}, {b})
+        self.check(sheet, now=NOW + timedelta(days=10))
+        check = self.current(roll)
+        self.assertEqual((check["plan_file_id"], check["status"], check["target_kg"]), (a, "ok", 49.7))
+        self.assertEqual(len(self.checks(roll)), 1)
+
+    def test_f02_an_edit_of_the_kept_line_still_reaches_the_row(self):
+        a, sheet, roll = self.checked_roll(datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc))
+        self.plan({"kl": 100}, plan_time=self.A_TIME, name="B")
+        self.set_cell(roll, "net_kg", "100")  # the net changed: same file, new judgement
+        self.check(sheet, now=NOW + timedelta(hours=1))
+        check = self.current(roll)
+        self.assertEqual((check["plan_file_id"], check["status"]), (a, "over_limit"))
+
+    def reselected(self, change):
+        """Check a roll against A, add a newer-received file B for the same key, apply `change`, recheck: the file used."""
+        a, sheet, roll = self.checked_roll(datetime(2026, 12, 15, 3, 0, tzinfo=timezone.utc))
+        b, _ = self.plan({"kl": 100}, {"kl": 100, "thickness": 50}, {"kl": 100, "customer": "OTHER"},
+                         {"kl": 100, "width": 1300}, plan_time=self.A_TIME, name="B")
+        change(sheet, roll, a, b)
+        self.check(sheet, now=NOW + timedelta(hours=1))
+        return a, b, self.current(roll)
+
+    def test_f02_a_changed_customer_reselects(self):
+        self.plan({"customer": "OTHER", "kl": 100}, plan_time=self.A_TIME - DAY)
+        a, b, check = self.reselected(lambda sheet, roll, a, b: self.set_cell(roll, "customer", "OTHER"))
+        self.assertNotEqual(check["plan_file_id"], a)
+        self.assertEqual((check["status"], check["target_kg"]), ("over_limit", 100))
+
+    def test_f02_a_changed_thickness_reselects(self):
+        a, b, check = self.reselected(lambda sheet, roll, a, b: self.set_cell(roll, "thickness_mic", "50"))
+        self.assertEqual((check["plan_file_id"], check["target_kg"]), (b, 100))
+
+    def test_f02_a_changed_width_reselects(self):
+        a, b, check = self.reselected(lambda sheet, roll, a, b: self.set_cell(roll, "width_mm", "1300"))
+        self.assertEqual((check["plan_file_id"], check["target_kg"]), (b, 100))
+
+    def test_f02_a_changed_photo_id_reselects(self):
+        def other_photo(sheet, roll, a, b):
+            from hasc.db import create_photo
+            photo = create_photo(self.conn, sheet_id=sheet, path="q.jpg", sha256="other",
+                                 uploaded_at=datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc).isoformat())
+            self.conn.execute("UPDATE cells SET source_photo_id = ? WHERE row_id = ?", (photo, roll))
+            self.conn.commit()
+        a, b, check = self.reselected(other_photo)
+        self.assertEqual((check["plan_file_id"], check["status"]), (b, "over_limit"))
+
+    def test_f02_a_changed_photo_time_reselects(self):
+        def later_send(sheet, roll, a, b):
+            self.conn.execute("UPDATE zalo_inbox SET sent_at = ? WHERE sheet_id = ?",
+                              (datetime(2026, 12, 15, 5, 0, tzinfo=timezone.utc).isoformat(), sheet))
+            self.conn.commit()
+        a, b, check = self.reselected(later_send)
+        self.assertEqual((check["plan_file_id"], check["status"]), (b, "over_limit"))
+
+    def test_f02_a_withdrawn_plan_file_is_not_kept(self):
+        def withdraw(sheet, roll, a, b):
+            self.conn.execute("UPDATE plan_files SET status = 'withdrawn' WHERE id = ?", (a,))
+            self.conn.commit()
+        a, b, check = self.reselected(withdraw)
+        self.assertEqual((check["plan_file_id"], check["status"]), (b, "over_limit"))
+
+    def test_f02_a_kept_file_that_no_longer_holds_the_key_is_not_kept(self):
+        def drop_line(sheet, roll, a, b):
+            self.conn.execute("DELETE FROM plan_lines WHERE file_id = ?", (a,))
+            self.conn.commit()
+        a, b, check = self.reselected(drop_line)
+        self.assertEqual((check["plan_file_id"], check["status"]), (b, "over_limit"))
+
+    def test_f02_a_row_that_had_no_plan_still_takes_a_new_one(self):
+        sheet, (roll,) = self.sheet({"net_kg": "49.7"})
+        self.check(sheet)
+        self.assertEqual(self.current(roll)["reason"], "no_plan")
+        a, _ = self.plan({"kl": 49.7}, plan_time=SENT + DAY)
+        self.check(sheet, now=NOW + timedelta(hours=1))
+        self.assertEqual((self.current(roll)["plan_file_id"], self.current(roll)["status"]), (a, "ok"))
+
+
+class UpgradedMaychia(WeightDb):
+    """TEST r1 F01/F11: a database upgraded from v2.1.2 holds `over_limit` / `ok` checks on rolls that are on Máy Chia."""
+    OLD = SENT - 97 * DAY
+
+    def legacy_roll(self, photo, **kw):
+        """A 97-day-old roll that v2.1.2 weighed (it checked it as T6, over the limit), now written Máy Chia."""
+        sheet, (row,) = self.sheet({"machine": "T6", "net_kg": "80"}, photo=photo, sent=self.OLD, **kw)
+        self.check(sheet, now=self.OLD + DAY)
+        self.assertEqual(self.current(row)["status"], "over_limit")
+        self.set_cell(row, "machine", "Máy Chia")  # as an upgraded row reads: the stored check is the old one
+        self.conn.execute("UPDATE sheets SET status = 'reviewed' WHERE id = ?", (sheet,))
+        self.conn.commit()
+        return sheet, row
+
+    def notes(self, day):
+        sheets = [build_daily_report(self.conn, day, clean=True).active,
+                  *build_book(self.conn, day, day, clean=True).worksheets]
+        return [str(c.value) for ws in sheets for r in ws.iter_rows() for c in r if c.value is not None]
+
+    def test_f01_old_over_limit_maychia_rolls_are_requeued_and_stop_counting_as_lech_can(self):
+        self.plan({"kl": 49.7}, plan_time=self.OLD - 2 * DAY)
+        zalo, zalo_row = self.legacy_roll("zalo")
+        web, web_row = self.legacy_roll("web", shift=2)
+        listed = {s["id"]: s["weight"]["label"] for s in get_office_sheets(self.conn, include_all_statuses=True)}
+        self.assertEqual((listed[zalo], listed[web]), ("1 lệch", "1 lệch"))  # what the upgrade would show without the fix
+        self.assertEqual(len([c for c in self.notes(date(2026, 12, 13)) if OVER_LIMIT_NOTE.format(1) in c]), 4)  # 2 shifts x daily, book
+        self.assertEqual(weight_runner.requeue_no_plan(self.conn, NOW), 2)
+        self.assertEqual(self.queued(), sorted([zalo, web]))
+        self.drain()
+        for row in (zalo_row, web_row):
+            check = self.current(row)
+            self.assertEqual((check["status"], check["reason"], check["target_kg"]), ("no_rule", "machine_not_checked", None))
+        listed = {s["id"]: s["weight"]["label"] for s in get_office_sheets(self.conn, include_all_statuses=True)}
+        self.assertEqual((listed[zalo], listed[web]), ("—", "—"))
+        self.assertEqual(_over_limit_rows(self.conn, zalo) | _over_limit_rows(self.conn, web), set())
+        self.assertFalse([c for c in self.notes(date(2026, 12, 13)) if "lệch cân" in c])
+        self.assertIsNone(weight_runner.requeue_no_plan(self.conn, NOW))
+
+    def test_f01_old_ok_and_plan_conflict_maychia_rolls_are_requeued_too(self):
+        self.plan({"kl": 49.7}, {"kl": 70})
+        sheet_ok, (ok_row,) = self.sheet({"machine": "T6"}, sent=self.OLD)
+        self.plan({"customer": "OTHER", "kl": 49.7}, plan_time=self.OLD - DAY)
+        sheet_conflict, (conflict_row,) = self.sheet({"machine": "T6"}, sent=SENT, shift=2)
+        self.check(sheet_conflict)
+        self.assertEqual(self.current(conflict_row)["reason"], "plan_conflict")
+        self.check(sheet_ok, now=self.OLD + DAY)
+        for row in (ok_row, conflict_row):
+            self.set_cell(row, "machine", "máy-chia".replace("-", " "))
+        self.assertEqual(weight_runner.requeue_no_plan(self.conn, NOW), 2)
+        self.drain()
+        self.assertEqual([self.current(r)["reason"] for r in (ok_row, conflict_row)], ["machine_not_checked"] * 2)
+
+    def test_f01_a_maychia_row_already_not_checked_and_other_machines_are_not_requeued(self):
+        self.plan({"kl": 49.7})
+        done, _ = self.sheet({"machine": "Máy Chia"})
+        self.check(done)
+        normal, _ = self.sheet({"machine": "T6"}, shift=2)
+        self.check(normal)
+        self.assertEqual(weight_runner.requeue_no_plan(self.conn, NOW), 0)
+        self.assertEqual(self.queued(), [])
+
+    def test_f01_a_sheet_whose_own_machine_is_maychia_is_requeued(self):
+        self.plan({"kl": 49.7})
+        sheet, (row,) = self.sheet({"machine": None, "net_kg": "80"}, machine="T6", photo="web")
+        self.check(sheet)
+        self.assertEqual(self.current(row)["status"], "over_limit")
+        self.conn.execute("UPDATE sheets SET machine = 'Máy Chia' WHERE id = ?", (sheet,))
+        self.conn.commit()
+        self.assertEqual(weight_runner.requeue_no_plan(self.conn, NOW), 1)
+        self.drain()
+        self.assertEqual(self.current(row)["reason"], "machine_not_checked")
+
+    def test_f11_an_invalid_only_sheet_with_a_retained_no_plan_check_is_not_queued(self):
+        sheet, (row,) = self.sheet({"net_kg": "49.7"})
+        self.check(sheet)
+        self.assertEqual(self.current(row)["reason"], "no_plan")
+        self.conn.execute("UPDATE rows SET invalid = 1 WHERE sheet_id = ?", (sheet,))
+        self.conn.commit()
+        live, (live_row,) = self.sheet({"net_kg": "49.7"}, shift=2)
+        self.check(live)
+        self.assertEqual(weight_runner.requeue_no_plan(self.conn, NOW), 1)
+        self.assertEqual(self.queued(), [live])
+        self.assertEqual(self.app_setting(), "1")
+
+    def test_f11_an_invalid_maychia_row_does_not_queue_its_sheet_either(self):
+        self.plan({"kl": 49.7})
+        sheet, (row,) = self.sheet({"machine": "T6", "net_kg": "80"})
+        self.check(sheet)
+        self.set_cell(row, "machine", "Máy Chia")
+        self.conn.execute("UPDATE rows SET invalid = 1 WHERE id = ?", (row,))
+        self.conn.commit()
+        self.assertEqual(weight_runner.requeue_no_plan(self.conn, NOW), 0)
+        self.assertEqual(self.queued(), [])
+
+    def app_setting(self):
+        return self.conn.execute("SELECT value FROM app_settings WHERE key = ?", (weight_runner.REQUEUE_KEY,)).fetchone()[0]
 
 
 class RequeueNoPlan(WeightDb):
