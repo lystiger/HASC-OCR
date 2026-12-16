@@ -749,6 +749,18 @@ Branch `feat/v2.1.3`, from `origin/main` at 97b3c86 (v2.1.2). Spec: `v2.1.3-spec
 
 Screenshots re-rendered by `python scripts/v213_walkthrough.py` (log `evidence/v2.1.3/v213_shots.log`, `v2.1.3 shots: no problems`, 80+ checks) and every changed one looked at: `hoso-list-1280.png`, `hoso-list-390.png`, `hoso-list-full-*.png` (two sheets show `Đang tính…` over an old OK and an old `1 lệch`), `ai-call-error-1280.png`, `ai-call-error-390.png` (`Lỗi` and `Máy chủ AI lỗi (503)` on top, from a stored `HTTP 503: Service Unavailable`), **new** `ai-call-error-details-open-1280.png`, `ai-call-error-details-open-390.png` (`Lỗi gốc: HTTP 503: Service Unavailable` inside `Chi tiết kỹ thuật`), `ai-call-details-open-*.png`, `ai-list-*.png`, `download-*.png` (re-rendered, same content). `scripts/ui_check.js` on a fresh `ui_seed.py` database: `63 page checks, 0 problems` (`evidence/v2.1.3/ui_check.log`).
 
+## v2.1.3 round 3 (fixes from TEST r2 `VERDICT.md`)
+
+| Finding | What changed | Tests (`tests/…`) |
+|---|---|---|
+| R2-01 | `ai_calls.plain_error` checks `invalid_reply` before any status match; a status counts only after `HTTP`, `HTTP Error` or `status`/`status code` (`HTTP_STATUS`); a real 429/5xx status wins over quota text; quota words (`QUOTA_TEXT`) are the fallback; a bare number (`row 503`, `port 503`, `ID 429`) is never a status. | `test_v213_ai.Pages.test_f05_every_error_class_has_one_plain_reason` (adds `row 503`, `port 503`, `HTTP 503: diagnostic row 429`, `HTTP 502: request ID 429`, `HTTP Error 503`) |
+| R2-02 | `_locked_lines` compares the canonical customer with `casefold()`, the same match `plan_targets.customer_keys` makes, so a capitalisation-only edit keeps the locked plan. | `test_v213_weight.KeepsItsPlan.test_r2_02_a_capitalisation_only_edit_of_an_unmapped_customer_keeps_the_locked_plan` |
+| R2-03 | `_locked_lines` returns `[]` when the stored `inputs` is not a JSON object (or not JSON); the stored `photo_time` is parsed and compared as a UTC instant, so a `+07:00` form of the same instant keeps the plan. | `KeepsItsPlan.test_r2_03_an_equivalent_offset_photo_time_keeps_the_locked_plan`, `test_r2_03_inputs_that_are_not_an_object_fall_back_without_raising` |
+| R2-04 | `SPACE_SQL` and `ROW_MACHINE_SQL` also strip `CHAR(160)`, so `T` + no-break space + `6` shows `T6` and matches the `T6` filter. | `test_v213_list.OfficeList.test_r2_04_a_non_breaking_space_inside_a_written_machine_shows_t6_and_the_t6_filter_finds_it` |
+| R2-06 | The first-start requeue log and worker line now read `<n> sheets queued once` (the batch holds no-plan and Máy Chia sheets). | `test_v213_weight.RequeueNoPlan.test_a4_the_worker_loop_requeues_on_its_first_pass_only_and_logs_the_count` (string updated) |
+
+**Round 3 check result:** targeted run (Python venv outside the repo) `python -m unittest tests.test_import_boundaries tests.test_v213_ai tests.test_v213_weight tests.test_v213_list tests.test_v213_download tests.test_weight_check tests.test_traces`: `Ran 164 tests ... OK`; the five new or changed tests fail on the round 2 code. `git diff --check` clean. The full `./scripts/check` is run by the host after this commit.
+
 ## v2.1.3 known limits
 
 - **F06, native date control with JavaScript off.** The HTML `<input type="date">` follows the browser's language: an en-US browser shows `mm/dd/yyyy` until `ui.js` runs. This is the same as every other date field in the app. With JavaScript on, every date field reads `dd/mm/yyyy` whatever the browser language (checked in an en-US browser: `25/12/2026`), and without JavaScript the form still submits `yyyy-mm-dd` and all downloads work. No code change.
