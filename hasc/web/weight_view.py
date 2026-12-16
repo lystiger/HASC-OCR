@@ -4,7 +4,9 @@ Results join to rows by row id, never by roll code. A row with no check shows `�
 `weight_recheck` shows `Đang tính…` on every row until the worker drains it.
 """
 import json
+import math
 import sqlite3
+from decimal import Decimal
 
 from hasc.weight_runner import current_checks
 
@@ -35,8 +37,11 @@ def kg_per_metre(value):
 
 
 def metres(value):
-    """A length without a trailing .0: 3190, or 3190,5."""
-    return f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    """A length as calculated, without a trailing .0: 3190, 3190,5 or 3190,125 (never rounded, never an exponent)."""
+    text = format(Decimal(str(value)), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text.replace(".", ",")
 
 
 def is_pending(conn: sqlite3.Connection, sheet_id: int) -> bool:
@@ -92,7 +97,7 @@ def _view(conn, check):
         elif reason == "plan_no_metres":
             label = NO_METRES
             if check["plan_file_id"] is not None:
-                source = _source(conn, check)
+                source = _no_metres_source(conn, check)
                 lines.extend(_later_line(check))
         else:
             label = "Chưa có KH"
@@ -116,18 +121,21 @@ def _inputs(check):
 
 def _later_line(check):
     """R2.2: the plan this check used was received after the day the roll was made."""
-    return [PLAN_CAME_LATER] if (_inputs(check).get("plan") or {}).get("later") else []
+    plan = _inputs(check).get("plan")
+    return [PLAN_CAME_LATER] if isinstance(plan, dict) and plan.get("later") else []
 
 
 def _plan_line(check):
     """v2.1.4 R2.1: `Kế hoạch 0,0244 kg/m × 3190 m = 77,8 kg`. A check written before v2.1.4 has no rate in its record
     (or no Dài), so it shows the target alone."""
     target = f"{kg(check['target_kg'])} kg"
+    raw_rate, length = _inputs(check).get("kg_per_m"), check["length"]
     try:
-        rate = float(_inputs(check).get("kg_per_m"))
-    except (TypeError, ValueError):
+        rate = None if isinstance(raw_rate, bool) else float(raw_rate)
+    except (TypeError, ValueError, OverflowError):
         rate = None
-    if rate is None or not check["length"]:
+    if (rate is None or not math.isfinite(rate) or rate <= 0 or not isinstance(length, (int, float))
+            or isinstance(length, bool) or not math.isfinite(length) or length <= 0):
         return f"Kế hoạch {target}"
     return f"Kế hoạch {kg_per_metre(rate)} kg/m × {metres(check['length'])} m = {target}"
 
@@ -165,6 +173,19 @@ def _source(conn, check):
                           (check["plan_file_id"], line["row"])).fetchone()[0]
     where = f"{line['sheet']} · " if sheets > 1 else ""
     return f"{name} · {where}dòng {line['row']}"
+
+
+def _no_metres_source(conn, check):
+    """`plan_no_metres` names every KHSX line the office must fix: `KHSX 12.26 · dòng 31, 47` (R1.4). One line reads as
+    `_source` does."""
+    ids = json.loads(check["plan_line_ids"] or "[]")
+    if len(ids) <= 1:
+        return _source(conn, check)
+    name = _plan_name(conn, check["plan_file_id"])
+    rows = conn.execute(
+        f"SELECT id, sheet, row FROM plan_lines WHERE id IN ({', '.join('?' * len(ids))}) ORDER BY row, id", ids
+    ).fetchall()
+    return f"{name} · dòng {', '.join(str(r['row']) for r in rows)}" if rows else name
 
 
 def _file_name(display_name):

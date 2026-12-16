@@ -287,9 +287,14 @@ def _locked_lines(conn, row_id, customer, thickness, width, photo_id, photo_time
     """v2.1.3 R2.4: a row whose newest check used a plan line keeps that plan file while its customer, thickness, width
     and photo are unchanged, whatever imports came since. Returns the lines of the key in that exact file, or [] when
     the row has no such check, an input changed, or the file was withdrawn or no longer holds the key (the caller then
-    selects afresh)."""
+    selects afresh). The lock also holds through `no_rule` / `plan_no_metres` and `plan_conflict`: they store the file but
+    no `plan:` source, and dropping the lock there would move the row to a newer file (v2.1.4 F01). `no_plan`,
+    `incomplete` and `machine_not_checked` never lock."""
     current = conn.execute("SELECT * FROM weight_checks WHERE row_id = ? ORDER BY id DESC LIMIT 1", (row_id,)).fetchone()
-    if current is None or current["plan_file_id"] is None or not (current["source"] or "").startswith("plan:"):
+    if current is None or current["plan_file_id"] is None:
+        return []
+    if not ((current["source"] or "").startswith("plan:")
+            or (current["status"] == "no_rule" and current["reason"] in ("plan_no_metres", "plan_conflict"))):
         return []
     try:
         inputs = json.loads(current["inputs"])

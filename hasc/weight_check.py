@@ -16,6 +16,7 @@ import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+from fractions import Fraction
 from statistics import median
 
 CHECK_VERSION = 2  # v2.1.4: the target is kg per metre x Dài; a version 1 fingerprint never matches a new check
@@ -168,20 +169,26 @@ def compute(record):
 def _plan_rates(plan):
     """W1: (the plan lines with a KL/cuộn, [(kg per metre, line)] of those that also have metres per roll)."""
     usable = [line for line in (plan or {}).get("lines") or [] if line["kl"] and line["kl"] > 0]
-    rates = [(Decimal(repr(line["kl"])) / Decimal(repr(line["metres"])), line)
+    rates = [(Fraction(Decimal(repr(line["kl"]))) / Fraction(Decimal(repr(line["metres"]))), line)
              for line in usable if line["metres"] and line["metres"] > 0]
     return usable, rates
 
 
 def _agreed_rate(rates):
-    """The median kg per metre when every rate is within 1% of the others, else None."""
+    """The median kg per metre (an exact Fraction) when every rate is within 1% of the others, else None. Exact, so a
+    ratio of exactly 1.01 agrees however many digits the rates have (v2.1.4 F02)."""
     values = [rate for rate, _ in rates]
-    return median(values) if values and max(values) / min(values) <= AGREE else None
+    return median(values) if values and max(values) <= min(values) * Fraction(AGREE) else None
+
+
+def _decimal(value):
+    """An exact Fraction as a Decimal (28 digits, for display and storage); anything else as it is."""
+    return Decimal(value.numerator) / Decimal(value.denominator) if isinstance(value, Fraction) else value
 
 
 def _rate_text(plan):
     rate = _agreed_rate(_plan_rates(plan)[1])
-    return None if rate is None else str(rate)
+    return None if rate is None else str(_decimal(rate))
 
 
 def _live(plan, net, length, pct, floor):
@@ -200,10 +207,10 @@ def _live(plan, net, length, pct, floor):
     kg_per_m = _agreed_rate(rates)
     if kg_per_m is None:
         return {"status": "no_rule", "reason": "plan_conflict", **common}
-    target = kg_per_m * length
-    status, diff, diff_pct = judge(net, target, pct, floor)
-    return {"status": status, "target": target, "source": "plan:" + ",".join(map(str, ids)), "diff_kg": diff,
-            "diff_pct": diff_pct, **common}
+    target = kg_per_m * Fraction(length)  # exact: 30 kg / 1066 m x 1066 m is 30, not 30.00000000000000000000000001
+    status, diff, diff_pct = judge(Fraction(net), target, Fraction(pct), Fraction(floor))
+    return {"status": status, "target": _decimal(target), "source": "plan:" + ",".join(map(str, ids)),
+            "diff_kg": _decimal(diff), "diff_pct": _decimal(diff_pct), **common}
 
 
 def _shadow(record, net, length, pct, floor):

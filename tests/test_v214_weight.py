@@ -170,7 +170,8 @@ class Target(WeightDb):
         record = json.loads(self.current(roll)["inputs"])
         once, twice = weight_check.compute(record), weight_check.compute(json.loads(json.dumps(record)))
         self.assertEqual(once, twice)
-        self.assertEqual(once.target, Decimal(record["kg_per_m"]) * 3190)
+        # the stored rate is the exact rate to 28 digits; the target is exact, so the two agree to the stored digits
+        self.assertAlmostEqual(once.target, Decimal(record["kg_per_m"]) * 3190, delta=Decimal("1e-20"))
 
     def test_maychia_rows_stay_machine_not_checked(self):
         self.plan({"kl": 98.08, "metres": 4020, **HD})
@@ -406,13 +407,24 @@ class Rollout(WeightDb):
         self.assertEqual(self.queued(), [])
 
     def test_a7_an_old_over_limit_superseded_by_machine_not_checked_or_incomplete_is_not_queued(self):
+        """Two sheets whose old v2.1.3 `over_limit` was replaced by a newer check: one by `machine_not_checked` (the
+        machine became Máy Chia), one by `incomplete` (the Dài was cleared). Neither is queued, and each newest check
+        is the superseding one (not the old over_limit)."""
         self.plan({"kl": 98.08, "metres": 4020, **HD})
-        sheet, (roll,) = self.sheet({**HD_ROW, "length_mm": "3190", "net_kg": "78.6", "machine": "T6"})
-        self.check(sheet)
-        self.v213(roll, "over_limit", target=98.08)
-        self.set_cell(roll, "machine", "Máy Chia")
-        self.check(sheet, now=NOW + DAY)
-        self.assertEqual(self.current(roll)["reason"], "machine_not_checked")
+        chia, (chia_roll,) = self.sheet({**HD_ROW, "length_mm": "3190", "net_kg": "78.6", "machine": "T6"}, page_no=1)
+        gap, (gap_roll,) = self.sheet({**HD_ROW, "length_mm": "3190", "net_kg": "78.6", "machine": "T6"}, page_no=2,
+                                      shift=2)
+        for sheet, roll in ((chia, chia_roll), (gap, gap_roll)):
+            self.check(sheet)
+            self.v213(roll, "over_limit", target=98.08)
+        self.set_cell(chia_roll, "machine", "Máy Chia")
+        self.set_cell(gap_roll, "length_mm", "")
+        for sheet in (chia, gap):
+            self.check(sheet, now=NOW + DAY)
+        self.assertEqual(self.current(chia_roll)["reason"], "machine_not_checked")
+        self.assertEqual((self.current(gap_roll)["status"], self.current(gap_roll)["reason"]),
+                         ("incomplete", "length_mm"))
+        self.assertEqual(len(self.checks(gap_roll)), 2)  # the old over_limit stays as history, no longer the newest
         self.assertEqual(weight_runner.requeue_kg_per_m(self.conn, NOW + DAY), 0)
         self.assertEqual(self.queued(), [])
 
@@ -522,3 +534,169 @@ class PageNeedsPending(PageDb):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlanLockSurvivesNoRule(WeightDb):
+    """TEST r1 F01: a roll locked to plan file 1 keeps it when v2.1.4 turns its result into `plan_no_metres` or
+    `plan_conflict` (both store the file but no `plan:` source), whatever file 2 came since."""
+
+    def locked(self, *lines):
+        """File 1 (older plan time) holds the lines; the roll is `ok` against it. File 2 (a newer plan time, still before
+        the photo, so a fresh selection would take it) comes after."""
+        one, ids = self.plan(*lines, plan_time=SENT - 3 * DAY, name="KHSX 12.25.xlsx")
+        sheet, (roll,) = self.sheet({**HD_ROW, "net_kg": "78.6", "length_mm": "3190"})
+        self.check(sheet)
+        self.assertEqual((self.current(roll)["plan_file_id"], self.current(roll)["status"]), (one, "ok"))
+        two, _ = self.plan({"kl": 98.08, "metres": 4020, **HD}, plan_time=SENT - 1 * DAY, name="KHSX 12.26.xlsx")
+        return one, two, ids, sheet, roll
+
+    def test_f01_a_lock_on_file_1_survives_plan_no_metres(self):
+        one, two, (line,), sheet, roll = self.locked({"kl": 98.08, "metres": 4020, **HD})
+        self.conn.execute("UPDATE plan_lines SET metres = NULL, version = version + 1 WHERE id = ?", (line,))
+        self.conn.commit()
+        self.check(sheet, now=NOW + DAY)
+        self.assertEqual((self.current(roll)["reason"], self.current(roll)["plan_file_id"]), ("plan_no_metres", one))
+        self.assertIsNone(self.current(roll)["source"])
+        self.check(sheet, now=NOW + 2 * DAY)  # the next check: the lock must still hold
+        check = self.current(roll)
+        self.assertEqual((check["status"], check["reason"], check["plan_file_id"]), ("no_rule", "plan_no_metres", one))
+        self.assertNotIn(two, {c["plan_file_id"] for c in self.checks(roll)})
+
+    def test_f01_a_lock_on_file_1_survives_plan_conflict(self):
+        one, two, (first, second), sheet, roll = self.locked(
+            {"kl": 98.08, "metres": 4020, **HD}, {"kl": 98.08, "metres": 4020, **HD})
+        self.conn.execute("UPDATE plan_lines SET kl = 120.0, version = version + 1 WHERE id = ?", (second,))
+        self.conn.commit()
+        self.check(sheet, now=NOW + DAY)
+        self.assertEqual((self.current(roll)["reason"], self.current(roll)["plan_file_id"]), ("plan_conflict", one))
+        self.check(sheet, now=NOW + 2 * DAY)
+        check = self.current(roll)
+        self.assertEqual((check["status"], check["reason"], check["plan_file_id"]), ("no_rule", "plan_conflict", one))
+        self.assertNotIn(two, {c["plan_file_id"] for c in self.checks(roll)})
+
+    def test_f01_a_no_plan_or_incomplete_check_does_not_lock(self):
+        one, _ = self.plan({"kl": 98.08, "metres": 4020, **HD}, plan_time=SENT - 3 * DAY)
+        sheet, (roll,) = self.sheet({**HD_ROW, "net_kg": "78.6", "length_mm": "3190"})
+        self.check(sheet)
+        self.conn.execute("UPDATE plan_lines SET kl = NULL WHERE file_id = ?", (one,))
+        self.conn.commit()
+        self.check(sheet, now=NOW + DAY)
+        self.assertEqual((self.current(roll)["reason"], self.current(roll)["plan_file_id"]), ("no_plan", one))
+        two, _ = self.plan({"kl": 98.08, "metres": 4020, **HD}, plan_time=SENT - 1 * DAY)
+        self.check(sheet, now=NOW + 2 * DAY)
+        self.assertEqual((self.current(roll)["status"], self.current(roll)["plan_file_id"]), ("ok", two))
+
+
+class ExactArithmetic(WeightDb):
+    """TEST r1 F02: the 1% agreement and the 5% limit are exact, not rounded to 28 digits."""
+
+    def test_f02_two_lines_with_an_exact_1_01_ratio_and_a_repeating_rate_agree(self):
+        lines = ({"kl": 30, "metres": 1827, **HD}, {"kl": 30.3, "metres": 1827, **HD})
+        file_id, _ = self.plan(*lines)
+        sheet, (roll,) = self.sheet({**HD_ROW, "net_kg": "30", "length_mm": "1827"})
+        self.check(sheet)
+        check = self.current(roll)
+        self.assertEqual((check["status"], check["reason"]), ("ok", None))
+
+    def test_f02_a_net_exactly_at_the_5_percent_limit_of_a_repeating_rate_is_ok(self):
+        self.plan({"kl": 30, "metres": 1066, **HD})
+        sheet, (roll,) = self.sheet({**HD_ROW, "net_kg": "28.5", "length_mm": "1066"})
+        self.check(sheet)
+        check = self.current(roll)
+        self.assertEqual((check["status"], check["reason"]), ("ok", None))
+        self.assertEqual(Decimal(repr(check["target_kg"])), Decimal("30"))
+        self.assertEqual(Decimal(repr(check["diff_kg"])), Decimal("-1.5"))
+
+    def test_f02_compute_returns_decimal_fields_and_judge_takes_decimal_or_fraction(self):
+        from fractions import Fraction
+        record = weight_check.build_record(
+            cells={f: {"value": v, "flag": "none"} for f, v in zip(
+                weight_check.INPUT_FIELDS, ("ACME", "52", "520", "1066", "28.5"))},
+            film_type="HD GT", machine="T1", prev_length=None,
+            photo={"id": 1, "time": SENT.isoformat(), "problem": None}, customer_canon="ACME",
+            plan={"file_id": 1, "lines": [{"id": 1, "version": 1, "sheet": "s", "row": 1, "kl": 30.0, "metres": 1066.0,
+                                           "code": None}]}, formula=None)
+        result = weight_check.compute(record)
+        self.assertEqual(result.status, "ok")
+        for field in (result.target, result.diff_kg, result.diff_pct):
+            self.assertIsInstance(field, Decimal)
+        self.assertEqual(weight_check.judge(Decimal(28), Decimal(30), Decimal(5), Decimal(1))[0], "over_limit")
+        self.assertEqual(weight_check.judge(Fraction(57, 2), Fraction(30), Fraction(5), Fraction(1))[0], "ok")
+
+
+class PopoverGuards(PageDb):
+    """TEST r1 F03, F04, F05: the popover names every line without metres, survives a malformed stored record and shows
+    the Dài as it was calculated."""
+
+    def test_f03_two_lines_without_metres_name_both_rows(self):
+        file_id, _ = self.plan(name="KHSX 12.26.xlsx")
+        for row in (31, 47):
+            self.line(file_id, row, thickness=52, width=520, kl=98.08, metres=None, code="HD-GT")
+        self.conn.commit()
+        sheet, _ = self.sheet({**HD_ROW, "length_mm": "3190", "net_kg": "78.6"})
+        self.check(sheet)
+        table, _ = self.detail(sheet)
+        self.assertEqual(table.labels(), ["KH thiếu số mét"])
+        self.assertEqual(table.pop_lines()[0], ["KHSX 12.26 · dòng 31, 47"])
+
+    def test_f03_two_ok_lines_still_say_how_many(self):
+        file_id, _ = self.plan(name="KHSX 12.26.xlsx")
+        for row in (31, 47):
+            self.line(file_id, row, thickness=52, width=520, kl=98.08, metres=4020, code="HD-GT")
+        self.conn.commit()
+        sheet, _ = self.sheet({**HD_ROW, "length_mm": "3190", "net_kg": "78.6"})
+        self.check(sheet)
+        self.assertIn("KHSX 12.26 · 2 dòng", self.detail(sheet)[0].pop_lines()[0])
+
+    def rewrite_inputs(self, sheet, **changes):
+        row = self.conn.execute("SELECT id, inputs FROM weight_checks WHERE sheet_id = ?", (sheet,)).fetchone()
+        record = json.loads(row["inputs"])
+        record.update(changes)
+        self.conn.execute("UPDATE weight_checks SET inputs = ? WHERE id = ?", (json.dumps(record), row["id"]))
+        self.conn.commit()
+
+    def ok_sheet(self, length="3190"):
+        """A new `ok` sheet against one HD GT plan line (the plan is made on the first call)."""
+        if not self.conn.execute("SELECT 1 FROM plan_files").fetchone():
+            hd_plan(self)
+        number = self.conn.execute("SELECT COUNT(*) FROM sheets").fetchone()[0] + 1
+        sheet, _ = self.sheet({**HD_ROW, "length_mm": length, "net_kg": "78.6"}, page_no=number)
+        self.check(sheet)
+        return sheet
+
+    def test_f04_a_plan_that_is_not_an_object_never_breaks_the_page(self):
+        for bad in (True, "x", [1], 5):
+            with self.subTest(plan=bad):
+                sheet = self.ok_sheet()
+                self.rewrite_inputs(sheet, plan=bad)
+                table, _ = self.detail(sheet)
+                self.assertEqual(table.labels(), ["OK"])
+                self.assertNotIn("KH nhận sau ngày làm", table.pop_lines()[0])
+
+    def test_f04_a_kg_per_m_that_is_not_a_finite_positive_number_falls_back_to_the_target_alone(self):
+        for bad in ("1e500", "nan", "inf", "-inf", True, "0", "-1", 1e999, [1], {}):
+            with self.subTest(kg_per_m=bad):
+                sheet = self.ok_sheet()
+                self.rewrite_inputs(sheet, kg_per_m=bad)
+                table, text = self.detail(sheet)
+                self.assertEqual(table.pop_lines()[0][:2], ["Kế hoạch 77,8 kg", "Thực tế 78,6 kg"])
+                self.assertNotRegex(text.lower(), r"\bnan kg/m|\binf kg/m")
+
+    def test_f04_a_length_that_is_not_a_finite_positive_number_falls_back_to_the_target_alone(self):
+        for bad in (0, -5, float("nan"), float("inf"), None):
+            with self.subTest(length=bad):
+                sheet = self.ok_sheet()
+                self.conn.execute("UPDATE weight_checks SET length = ? WHERE sheet_id = ?", (bad, sheet))
+                self.conn.commit()
+                table, _ = self.detail(sheet)
+                self.assertEqual(table.pop_lines()[0][:2], ["Kế hoạch 77,8 kg", "Thực tế 78,6 kg"])
+
+    def test_f05_a_dai_of_3190_125_shows_all_three_decimals(self):
+        sheet = self.ok_sheet(length="3190,125")
+        table, _ = self.detail(sheet)
+        self.assertIn("× 3190,125 m =", table.pop_lines()[0][0])
+
+    def test_f05_metres_format(self):
+        from hasc.web.weight_view import metres
+        self.assertEqual([metres(v) for v in (3190, 3190.0, 3190.5, 3190.125, 0.5, 1e7)],
+                         ["3190", "3190", "3190,5", "3190,125", "0,5", "10000000"])
