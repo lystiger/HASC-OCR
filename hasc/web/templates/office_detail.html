@@ -27,8 +27,18 @@
   {% if moved %}
   <div class="alert alert--success" role="status" data-toast="success" data-toast-only>Đã sửa ngày / ca / trang của biểu mẫu.</div>
   {% endif %}
+  {% if date_ok %}
+  <div class="alert alert--success" role="status" data-toast="success" data-toast-only>Đã ghi nhận ngày / ca đúng</div>
+  {% endif %}
   {% if needs_check %}
-  <div class="alert alert--warn" role="status">Cần kiểm tra ngày/ca: {{ needs_check_reason }}. Ngày và ca đang là ngày và ca đoán theo giờ gửi{% if can_move %}; sửa ở tab Thông tin nếu sai{% endif %}.</div>
+  <div class="alert alert--warn alert--action" role="status">
+    <span>Cần kiểm tra ngày/ca: {{ needs_check_reason }}. Ngày và ca đang là ngày và ca đoán theo giờ gửi{% if can_confirm_date %}; {% if can_move %}sửa ở tab Thông tin nếu sai, hoặc bấm Đã đúng{% else %}bấm Đã đúng nếu đúng{% endif %}{% endif %}.</span>
+    {% if can_confirm_date %}
+    <form method="post" action="/office/sheets/{{ sheet.id }}/date-ok" data-loading="Đang lưu...">
+      {{ button("Đã đúng", variant="tertiary", size="md", type="submit") }}
+    </form>
+    {% endif %}
+  </div>
   {% endif %}
   {% if pickup_success %}
   <div class="alert alert--success" role="status" data-toast="success" data-toast-only>Đã nhận kiểm tra biểu mẫu thành công.</div>

@@ -8,7 +8,7 @@ const fs = require("fs");
 const [base, out, exe] = process.argv.slice(2);
 const SIZES = [{ width: 1440, height: 900 }, { width: 375, height: 812 }];
 const WORDS = [
-  ["Hồ sơ", "Biểu mẫu đã gửi về."], ["Mở biểu mẫu", "Xem ảnh và số AI đọc."], ["Cần kiểm tra", "Việc cần làm trước."],
+  ["Hồ sơ", "Biểu mẫu đã gửi về."], ["Mở biểu mẫu", "Xem ảnh và số AI đọc."], ["Cần kiểm tra", "Việc cần làm trước. Ngày / ca đã đúng thì bấm Đã đúng."],
   ["Tải ảnh lên", "Khi không gửi qua Zalo."], ["Kế hoạch", "Tải tệp KHSX mới nhất."], ["Biểu mẫu in", "Chọn mẫu, bấm In."],
   ["Trợ giúp", "Xem lại hướng dẫn ở đây."],
 ];

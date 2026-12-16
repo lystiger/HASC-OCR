@@ -97,7 +97,7 @@ class TestDailyReportEndpoint(unittest.TestCase):
 
         # Check content is valid openpyxl workbook
         wb = load_workbook(io.BytesIO(res.content))
-        self.assertEqual(wb["Báo cáo"]["A1"].value, "BÁO CÁO SẢN XUẤT NGÀY")
+        self.assertEqual(wb["Báo cáo"]["A2"].value, "BÁO CÁO SẢN XUẤT NGÀY 04/11/2026")
 
     def test_bad_date_returns_spec_error(self):
         """Bad dates return a 404/422 spec error."""

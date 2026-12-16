@@ -26,7 +26,7 @@ from hasc.excel import build_page_workbook, page_filename
 from hasc.excel.book import unconfirmed_sql
 from hasc.web.book import FIRST_YEAR
 from hasc.images import display_copy
-from hasc.intake import MOVED_EVENT, UNSURE_UNMOVED, ZALO_FORM, machine_label, needs_check
+from hasc.intake import CONFIRMED_EVENT, MOVED_EVENT, UNSURE_UNMOVED, ZALO_FORM, machine_label, needs_check
 from hasc.plans import MACHINE, WRITTEN_MACHINE
 from hasc.weight_check import fold
 from hasc.web.auth import get_active_user, get_db
@@ -567,6 +567,7 @@ def render_sheet_detail(request: Request, user: dict, conn: sqlite3.Connection, 
             "can_review": user["role"] in ROLE_PERMISSIONS["review_sheet"],
             "can_view_ai_calls": user["role"] in ROLE_PERMISSIONS["view_ai_calls"],
             "can_move": user["role"] in ROLE_PERMISSIONS["move_sheet"] and sheet["status"] != "reviewed",
+            "can_confirm_date": user["role"] in ROLE_PERMISSIONS["move_sheet"],
             "table": review_table(conn, sheet_id),
             "history": review_history(conn, sheet_id),
             "confirmed": bool(banners.get("confirmed")),
@@ -574,6 +575,7 @@ def render_sheet_detail(request: Request, user: dict, conn: sqlite3.Connection, 
             "corrected": banners.get("corrected"),
             "saved": banners.get("saved"),
             "moved": bool(banners.get("moved")),
+            "date_ok": bool(banners.get("date_ok")),
             "move_form": banners.get("move_form"),
             "upload_error": banners["upload_error"][:300] if banners.get("upload_error") else None,
             "error": banners.get("error"),
@@ -590,6 +592,7 @@ def office_sheet_detail_page(
     corrected: Optional[int] = None,
     saved: Optional[int] = None,
     moved: Optional[int] = None,
+    date_ok: Optional[int] = None,
     upload_error: Optional[str] = None,
     user: dict = Depends(require_role("view_sheet_numbers")),
     conn: sqlite3.Connection = Depends(get_db),
@@ -607,7 +610,16 @@ def office_sheet_detail_page(
         )
 
     return render_sheet_detail(request, user, conn, sheet_id, confirmed=confirmed, pickup_success=pickup_success,
-                               corrected=corrected, saved=saved, moved=moved, upload_error=upload_error)
+                               corrected=corrected, saved=saved, moved=moved, date_ok=date_ok,
+                               upload_error=upload_error)
+
+
+def _confirm_date(conn, sheet, user_id) -> None:
+    """Record that the office checked the date and shift, when the sheet has an open warning. Changes no sheet data."""
+    if conn.execute(f"SELECT 1 FROM events u WHERE u.sheet_id = ? AND {UNSURE_UNMOVED}", (sheet["id"],)).fetchone():
+        conn.execute("INSERT INTO events (at, user_id, action, sheet_id, new_value) VALUES (?, ?, ?, ?, ?)",
+                     (datetime.now(timezone.utc).isoformat(), user_id, CONFIRMED_EVENT, sheet["id"],
+                      _slot(sheet["production_date"], sheet["shift"], sheet["page_no"])))
 
 
 def _slot(production_date, shift, page_no) -> str:
@@ -655,7 +667,9 @@ def office_sheet_move_html(
         if taken:
             conn.rollback()
             return refuse(f"Đã có biểu mẫu số {taken['id']} ở {new}. Chưa đổi gì.", 409)
-        if old != new:
+        if old == new:
+            _confirm_date(conn, sheet, user["id"])
+        else:
             conn.execute("UPDATE sheets SET production_date = ?, shift = ?, page_no = ? WHERE id = ?",
                          (new_date, new_shift, new_page, sheet_id))
             moved_to = date.fromisoformat(new_date)
@@ -671,6 +685,27 @@ def office_sheet_move_html(
         conn.rollback()
         raise
     return RedirectResponse(url=f"/office/sheets/{sheet_id}?moved=1", status_code=303)
+
+
+@router.post("/office/sheets/{sheet_id}/date-ok")
+def office_sheet_date_ok_html(
+    sheet_id: int,
+    user: dict = Depends(require_role("move_sheet")),
+    conn: sqlite3.Connection = Depends(get_db),
+):
+    """The office says the flagged date and shift are right. Works on any sheet, confirmed ones too."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        sheet = get_sheet_by_id(conn, sheet_id)
+        if not sheet:
+            conn.rollback()
+            raise AppError("not_found", "Không tìm thấy biểu mẫu", 404)
+        _confirm_date(conn, sheet, user["id"])
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    return RedirectResponse(url=f"/office/sheets/{sheet_id}?date_ok=1", status_code=303)
 
 
 @router.post("/office/sheets/{sheet_id}/pickup")

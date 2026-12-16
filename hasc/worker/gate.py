@@ -13,7 +13,7 @@ import unicodedata
 from PIL import Image
 
 from hasc import intake, traces
-from hasc.images import upright
+from hasc.images import TURNS, upright
 
 GATE = """This photo shows a paper form on a desk. Do NOT read the table rows.
 Reply with exactly one line of key=value pairs separated by spaces:
@@ -84,6 +84,14 @@ def run_gate_batch(conn, reader, photos_dir: Path, now: datetime, clock=None) ->
                     used += 1
                     stamp = dispatched.astimezone(timezone.utc).isoformat()
                     gate = _dispatch(conn, reader, inbox_id, jpeg, stamp)
+                    if gate and (degrees := TURNS.get(str(gate.get("turn", "")).strip().lower(), 0)):
+                        turned = _turned(jpeg, degrees)  # the header is read again with the photo the right way up
+                        dispatched = clock()
+                        if (today := dispatched.astimezone(intake.VN).date()) != day:
+                            day, used = today, _dispatches_on(conn, dispatched)
+                        if used < DAILY_CAP:
+                            used += 1
+                            gate = _reread(conn, reader, inbox_id, turned, dispatched, gate)
                     outcome = _settle(conn, row, gate, photos_dir, now, clock())
         except Exception as error:  # one row's failure must not stop the batch; the row stays delivered
             print(f"Gate: Zalo photo {inbox_id} not filed: {type(error).__name__}: {error}", flush=True)
@@ -91,6 +99,25 @@ def run_gate_batch(conn, reader, photos_dir: Path, now: datetime, clock=None) ->
         if outcome != "noop":
             counts["staging_checked" if row["staging"] and outcome not in ("malformed", "error") else outcome] += 1
     return counts
+
+
+def _turned(jpeg, degrees):
+    image = Image.open(io.BytesIO(jpeg)).rotate(degrees, expand=True)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+def _reread(conn, reader, inbox_id, turned, dispatched, first):
+    """The second gate read (gate-turn R1): its reply files the sheet, the photo keeps the first reply's turn.
+
+    A malformed reply or a failed call leaves the first reply in charge. Never a third call."""
+    try:
+        second = _dispatch(conn, reader, inbox_id, turned, dispatched.astimezone(timezone.utc).isoformat())
+    except Exception as error:
+        print(f"Gate: Zalo photo {inbox_id} second read failed: {type(error).__name__}: {error}", flush=True)
+        return first
+    return first if second is None else {**second, "turn": first["turn"]}
 
 
 def _dispatches_on(conn, now):

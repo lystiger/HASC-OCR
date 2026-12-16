@@ -1,0 +1,8 @@
+{
+ "empty_day": "[HASC] Không có số liệu ngày 01/12/2026.",
+ "machines_written": "[HASC] Số liệu ngày 01/12/2026 (Ca 1 + Ca 2)\nCa 1:\n- T1: 35 kg, 2 cuộn, chưa xác nhận\n- T6: 30 kg, 2 cuộn, chưa xác nhận\nCa 2:\n- Không có số liệu\nTổng: 65 kg màng, 4 cuộn\nChưa nhận tờ: T3 Ca 1, T6 Ca 1, T1 Ca 2, T3 Ca 2, T6 Ca 2\nChưa xác nhận: 1 tờ",
+ "seed": "[HASC] Số liệu ngày 01/12/2026 (Ca 1 + Ca 2)\nCa 1:\n- T1: 375,8 kg, 6 cuộn\n- T3: túi 50 kg, 1 cuộn, chưa xác nhận\nCa 2:\n- T6: 125 kg, 2 cuộn\nTổng: 500,8 kg màng, 9 cuộn; túi 50 kg\nChưa nhận tờ: T3 Ca 1, T6 Ca 1, T1 Ca 2, T3 Ca 2\nChưa xác nhận: 1 tờ",
+ "seed_plus_website_day": "[HASC] Số liệu ngày 01/12/2026 (Ca 1 + Ca 2)\nCa 1:\n- T1: 375,8 kg, 6 cuộn\n- T3: túi 50 kg, 1 cuộn, chưa xác nhận\nCa 2:\n- T6: 141 kg, 4 cuộn\nTổng: 516,8 kg màng, 11 cuộn; túi 50 kg\nChưa nhận tờ: T3 Ca 1, T6 Ca 1, T1 Ca 2\nChưa xác nhận: 1 tờ",
+ "unreadable_and_invalid": "[HASC] Số liệu ngày 01/12/2026 (Ca 1 + Ca 2)\nCa 1:\n- T1: 375,8 kg, 8 cuộn, có số chưa đọc được\n- T3: túi 50 kg, 1 cuộn, chưa xác nhận\nCa 2:\n- T6: 125 kg, 2 cuộn\nTổng: 500,8 kg màng, 11 cuộn; túi 50 kg\nChưa nhận tờ: T3 Ca 1, T6 Ca 1, T1 Ca 2, T3 Ca 2\nChưa xác nhận: 1 tờ",
+ "zalo_sheets": "[HASC] Số liệu ngày 01/12/2026 (Ca 1 + Ca 2)\nCa 1:\n- T1: 475,8 kg, 7 cuộn\n- T6: 70 kg, 1 cuộn\n- T3: túi 50 kg, 1 cuộn, chưa xác nhận\n- chưa rõ máy: 5 kg, 1 cuộn\nCa 2:\n- T1: 12 kg, 1 cuộn, chưa xác nhận\n- T6: 125 kg, 2 cuộn\nTổng: 687,8 kg màng, 13 cuộn; túi 50 kg\nChưa nhận tờ: T3 Ca 1, T3 Ca 2\nChưa xác nhận: 2 tờ"
+}

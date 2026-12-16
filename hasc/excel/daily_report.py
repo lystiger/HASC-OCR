@@ -19,7 +19,7 @@ from collections import defaultdict
 from datetime import date
 import re
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font
+from openpyxl.styles import Alignment, Border
 from openpyxl.utils import get_column_letter
 
 from hasc.db import get_photos_for_sheet, get_sheet_data, get_user_by_id, list_sheets
@@ -27,7 +27,16 @@ from hasc.excel import style
 from hasc.intake import is_zalo_sheet
 
 FORM_NO = "HASC281224"
+COMPANY = "HASC (Vietnam.Co.Ltd)"  # the text on HASC's logo; the paper form carries no company name
 TITLE = "BÁO CÁO SẢN XUẤT NGÀY"
+KIND_PRINT = "Bản in"
+KIND_ALL = "Tất cả"
+FOOTER_NOTES = {True: "Số liệu từ biểu mẫu đã xác nhận", False: "Gồm cả biểu mẫu chưa xác nhận"}
+SIGNATURES = ("Người lập", "Trưởng ca", "Quản đốc")
+NO_ROLLS = "Không có cuộn nào"
+TOTAL = "Tổng cộng"
+MISSING = "—"
+CARD_FILM, CARD_ROLLS, CARD_BAG, CARD_MACHINES, CARD_OVER = "Cuộn màng (kg)", "Số cuộn", "Túi (kg)", "Số máy chạy", "Lệch cân"
 SHIFTS = (1, 2)
 MACHINES = ("T1", "T6", "T2", "T3", "M1", "M2", "M3")
 HEADINGS = (
@@ -42,7 +51,7 @@ HEADINGS = (
     "Ghi chú",
     "Ký xác nhận",
 )
-COLUMN_WIDTHS = (10, 24, 22, 34, 16, 18, 10, 18, 18, 18)
+COLUMN_WIDTHS = (13, 24, 22, 34, 16, 18, 10, 18, 22, 18)
 UNKNOWN_MACHINE = "chưa rõ máy"
 PENDING_NOTE = "Chưa xác nhận"
 UNREAD_NOTE = "Có khối lượng chưa đọc được, chưa cộng"
@@ -54,6 +63,7 @@ WARNING_ROW = 4
 NET_COLUMN = 5
 ROLLS_COLUMN = 7
 NOTE_COLUMN = 9
+NUMBER_COLUMNS = (NET_COLUMN, 6, ROLLS_COLUMN, 8)
 CARRIED_FIELDS = ("customer", "film_type", "thickness_mic", "width_mm", "length_mm")
 
 
@@ -158,16 +168,6 @@ def _collect(conn, production_date: str, clean: bool = False):
     return lines, leaders
 
 
-def _write_values(ws, row: int, values, bold: bool = False) -> None:
-    for column, value in enumerate(values, start=1):
-        if value is None:
-            continue
-        cell = ws.cell(row=row, column=column, value=value)
-        cell.alignment = Alignment(vertical="center", wrap_text=True)
-        if bold:
-            cell.font = Font(bold=True)
-
-
 def build_daily_report(conn, production_date: date, clean: bool = False) -> Workbook:
     wb = Workbook()
     ws = wb.active
@@ -176,38 +176,75 @@ def build_daily_report(conn, production_date: date, clean: bool = False) -> Work
     return wb
 
 
-def write_day(ws, conn, production_date: date, clean: bool = False, unconfirmed: int = 0, one_page: bool = False,
+def flat(lines):
+    """Every counted line as (machine, layout, customer, kg, rolls, over_limit)."""
+    for (_shift, machine), section in lines.items():
+        for (layout, customer, _film, _code), line in section.items():
+            yield machine, layout, customer.strip(), line["net"], line["rolls"], line["over_limit"]
+
+
+def card_items(found, clean: bool) -> list[tuple]:
+    """The total cards of a day or a period, from `flat` rows: (label, value, number format, alert). The bag card shows
+    only when there are bags; the off-weight card only where it is computed (clean)."""
+    found = list(found)
+    film = round(sum(kg for _, layout, _, kg, _, _ in found if layout == "form_a"), 3)
+    bags = round(sum(kg for _, layout, _, kg, _, _ in found if layout == "back"), 3)
+    off = sum(over for *_, over in found)
+    machines = {machine for machine, *_ in found} - {UNKNOWN_MACHINE}
+    items = [(CARD_FILM, film, style.KG_FORMAT, False), (CARD_ROLLS, sum(n for *_, n, _ in found), "0", False)]
+    if bags > 0:
+        items.append((CARD_BAG, bags, style.KG_FORMAT, False))
+    items.append((CARD_MACHINES, len(machines), "0", False))
+    if clean:
+        items.append((CARD_OVER, off, "0", off > 0))
+    return items
+
+
+def write_day(ws, conn, production_date: date, clean: bool = False, unconfirmed: int = 0, one_page: bool = True,
               skipped: list[date] = ()) -> None:
-    """Fill `ws` with the day's report. `unconfirmed` (the book) adds the warning line under the date, and `skipped`
-    (days of the period with no worksheet because nothing on them is confirmed) a second line in the same cell; a
-    skipped day always has a waiting sheet, so it never comes without the warning. `one_page` fits the sheet to one
-    A4 page, wide and tall."""
+    """Fill `ws` with the day's report. Download type: `clean` is the bản in (every machine listed, room to write by hand,
+    a signature column, confirmed sheets only), otherwise tất cả (machines without a roll left out, no signature column).
+    `unconfirmed` (the book) adds the warning line under the title, and `skipped` (days of the period with no worksheet
+    because nothing on them is confirmed) a second line in the same cell; a skipped day always has a waiting sheet, so it
+    never comes without the warning. `one_page` fits the sheet to one A4 page, wide and tall."""
     lines, leaders = _collect(conn, production_date.isoformat(), clean)
-    last_column = len(HEADINGS)
-    ws["A1"] = TITLE
-    ws["A2"] = f"No: {FORM_NO}"
-    ws["A3"] = f"Ngày sản xuất: {production_date.strftime('%d/%m/%Y')}"
+    headings = HEADINGS if clean else HEADINGS[:-1]
+    last_column = len(headings)
+    style.header_block(ws, last_column, COMPANY, f"No: {FORM_NO}", f"{TITLE} {production_date.strftime('%d/%m/%Y')}",
+                       KIND_PRINT if clean else KIND_ALL)
     if unconfirmed:
         warning = UNCONFIRMED_WARNING.format(unconfirmed)
         if skipped:
             warning += "\n" + SKIPPED_DAYS_LINE.format(", ".join(f"{day:%d/%m}" for day in skipped))
         ws.cell(row=WARNING_ROW, column=1, value=warning)
+        _warning_line(ws, last_column)
+    else:
+        ws.row_dimensions[WARNING_ROW].height = 6
+    row = style.cards(ws, WARNING_ROW + 1, last_column, card_items(flat(lines), clean))
+    ws.row_dimensions[row].height = 8
+    row += 1
 
-    row = 5
     for shift in SHIFTS:
         names = ", ".join(get_user_by_id(conn, user_id)["username"] for user_id in leaders[shift])
-        _write_values(ws, row, [f"Ca sản xuất: {shift}", None, None, f"Trưởng ca: {names}"], bold=True)
-        _band(ws, row, last_column)
+        style.put(ws, row, 1, 3, f"Ca sản xuất: {shift}", size=11, bold=True, color=style.ACCENT)
+        style.put(ws, row, 4, last_column, f"Trưởng ca: {names}", size=10, bold=True, color=style.ACCENT, align=style.RIGHT)
+        ws.row_dimensions[row].height = 22
         row += 1
-        _write_values(ws, row, HEADINGS, bold=True)
-        style.shade_heading(ws, row, row, last_column)
-        ws.row_dimensions[row].height = 32
+        style.heading_row(ws, row, headings, last_column, numeric=NUMBER_COLUMNS)
         row += 1
         first_line = row
-        for machine in MACHINES + ((UNKNOWN_MACHINE,) if lines.get((shift, UNKNOWN_MACHINE)) else ()):
+        kg = rolls = 0
+        shown = [m for m in MACHINES if clean or lines.get((shift, m))] + [UNKNOWN_MACHINE] * bool(lines.get((shift, UNKNOWN_MACHINE)))
+        if not shown:
+            style.put(ws, row, 1, last_column, NO_ROLLS, italic=True, color=style.GREY, align=style.CENTRE)
+            _lines_look(ws, row, row, last_column)
+            row += 1
+        for machine in shown:
             section = lines.get((shift, machine))
             if not section:
-                _write_values(ws, row, [machine])
+                ws.cell(row=row, column=1, value=machine)
+                _line_look(ws, row, last_column, None)
+                ws.row_dimensions[row].height = 24
                 row += 1
                 continue
             for key in sorted(section, key=lambda k: (k[0] != "form_a", k[1], k[2], k[3])):
@@ -216,90 +253,67 @@ def write_day(ws, conn, production_date: date, clean: bool = False, unconfirmed:
                 notes += [UNCLEAR_MACHINE_NOTE.format(value) for value in line["unclear_machines"]]
                 notes += [OVER_LIMIT_NOTE.format(line["over_limit"])] * bool(line["over_limit"])
                 note = "; ".join(notes) or None
-                values = [machine, key[1], key[2], key[3], round(line["net"], 3), None, line["rolls"], None, note]
-                _write_values(ws, row, values)
+                values = [machine, key[1] or MISSING, key[2] or MISSING, key[3], round(line["net"], 3), None, line["rolls"],
+                          None, note]
+                for column, value in enumerate(values, start=1):
+                    ws.cell(row=row, column=column, value=value)
+                alert = machine == UNKNOWN_MACHINE or line["unclear_machines"] or line["over_limit"] or line["unread"]
+                _line_look(ws, row, last_column, "alert" if alert else "grey" if line["unconfirmed"] else None)
+                note_lines = max(1, -(-len(note or "") // (COLUMN_WIDTHS[NOTE_COLUMN - 1] - 2)))
+                ws.row_dimensions[row].height = style.ROW_HEIGHT * note_lines
+                kg += line["net"]
+                rolls += line["rolls"]
                 row += 1
-        _frame_lines(ws, first_line, row - 1, last_column)
-        row += 1
+        _group_ends(ws, first_line, row - 1, last_column)
+        style.total_row(ws, row, TOTAL, NET_COLUMN - 1,
+                        {NET_COLUMN: (round(kg, 3), style.KG_FORMAT), ROLLS_COLUMN: (rolls, "0")}, last_column)
+        row += 2
 
-    all_lines = [(key, line) for section in lines.values() for key, line in section.items()]
-    form_a_kg = round(sum(line["net"] for (layout, *_), line in all_lines if layout == "form_a"), 3)
-    back_kg = round(sum(line["net"] for (layout, *_), line in all_lines if layout == "back"), 3)
-    rolls = sum(line["rolls"] for _, line in all_lines)
-    for label, value, column in (
-        ("TỔNG KHỐI CUỘN MÀNG (KG)", form_a_kg, NET_COLUMN),
-        ("TỔNG SỐ CUỘN", rolls, ROLLS_COLUMN),
-        ("TỔNG SẢN LƯỢNG TÚI (KG)", back_kg, NET_COLUMN),
-    ):
-        ws.cell(row=row, column=1, value=label).font = Font(bold=True)
-        ws.cell(row=row, column=column, value=value)
-        _total_row(ws, row, column, ROLLS_COLUMN)
-        row += 1
-
-    for index, width in enumerate(COLUMN_WIDTHS, start=1):
+    style.footer(ws, row, last_column, FOOTER_NOTES[clean], SIGNATURES)
+    for index, width in enumerate(COLUMN_WIDTHS[:last_column], start=1):
         ws.column_dimensions[get_column_letter(index)].width = width
-    _finish(ws, last_column, one_page)
-
-
-def _band(ws, row: int, last_column: int) -> None:
-    """The shift's title band: shift on the left, shift leaders on the right."""
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
-    ws.merge_cells(start_row=row, start_column=4, end_row=row, end_column=last_column)
-    for column in range(1, last_column + 1):
-        cell = ws.cell(row=row, column=column)
-        cell.fill = style.BAND_FILL
-        cell.font = style.font(cell, bold=True, color="FFFFFF", size=11)
-        cell.alignment = style.MIDDLE
-    ws.row_dimensions[row].height = 22
-
-
-def _frame_lines(ws, first: int, last: int, last_column: int) -> None:
-    style.frame(ws, first, last, last_column)
-    for row in ws.iter_rows(min_row=first, max_row=last, max_col=last_column):
-        note = str(row[NOTE_COLUMN - 1].value or "")
-        lines = max(1, -(-len(note) // (COLUMN_WIDTHS[NOTE_COLUMN - 1] - 2)))  # the note wraps; show it whole
-        ws.row_dimensions[row[0].row].height = style.ROW_HEIGHT * lines
-        for cell in row:
-            cell.font = style.font(cell, bold=cell.column == 1)
-            cell.alignment = style.CENTRE if cell.column in (1, NET_COLUMN, ROLLS_COLUMN) else style.MIDDLE
-        row[NET_COLUMN - 1].number_format = style.KG_FORMAT
-        # A thicker line between machines, so each machine's lines read as one group.
-        below = ws.cell(row=row[0].row + 1, column=1).value
-        if row[0].row == last or (below and below != row[0].value):
-            for cell in row:
-                cell.border = style.Border(left=style.THIN, right=style.THIN, top=cell.border.top, bottom=style.MEDIUM)
-
-
-def _total_row(ws, row: int, value_column: int, last_column: int) -> None:
-    ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=NET_COLUMN - 1)
-    for column in range(1, last_column + 1):
-        cell = ws.cell(row=row, column=column)
-        cell.fill = style.HEADING_FILL
-        cell.border = style.GRID
-        cell.font = style.font(cell, bold=True, color=style.ACCENT)
-        cell.alignment = style.MIDDLE
-    value = ws.cell(row=row, column=value_column)
-    value.alignment = style.CENTRE
-    value.number_format = style.KG_FORMAT if value_column == NET_COLUMN else "0"
-
-
-def _finish(ws, last_column: int, one_page: bool = False) -> None:
-    style.use_house_font(ws)
-    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=last_column)
-    ws["A1"].font = style.font(ws["A1"], size=16, bold=True, color=style.ACCENT)
-    ws["A1"].alignment = style.CENTRE
-    ws.row_dimensions[1].height = 30
-    for cell in (ws["A2"], ws["A3"]):
-        cell.font = style.font(cell, bold=True)
-    if ws.cell(row=WARNING_ROW, column=1).value:
-        _warning_line(ws, last_column)
     style.print_setup(ws, one_page=one_page)
+
+
+def _line_look(ws, row: int, last_column: int, tone) -> None:
+    """One line of a table: thin lines, the machine in bold, numbers on the right, red for an alert, grey for pending.
+    No fill: a data cell only ever gets a fill for a flag (spec section 6)."""
+    for column in range(1, last_column + 1):
+        cell = ws.cell(row=row, column=column)
+        cell.border = Border(left=style.BOX, right=style.BOX, top=style.BOX, bottom=style.BOX)
+        cell.font = style.font(cell, bold=column == 1)
+        cell.alignment = style.RIGHT if column in NUMBER_COLUMNS else style.LEFT
+    ws.cell(row=row, column=NET_COLUMN).number_format = style.KG_FORMAT
+    ws.cell(row=row, column=ROLLS_COLUMN).number_format = "0"
+    note, machine = ws.cell(row=row, column=NOTE_COLUMN), ws.cell(row=row, column=1)
+    if tone == "alert" and note.value:
+        note.font = style.font(note, color=style.ALERT)
+    elif tone == "grey":
+        note.font = style.font(note, color=style.GREY)
+    if machine.value == UNKNOWN_MACHINE:
+        machine.font = style.font(machine, color=style.ALERT)
+
+
+def _lines_look(ws, first: int, last: int, last_column: int) -> None:
+    for row in range(first, last + 1):
+        for column in range(1, last_column + 1):
+            ws.cell(row=row, column=column).border = Border(left=style.BOX, right=style.BOX, top=style.BOX, bottom=style.BOX)
+
+
+def _group_ends(ws, first: int, last: int, last_column: int) -> None:
+    """A darker line under the last line of each machine, so its lines read as one group."""
+    for row in range(first, last + 1):
+        below = ws.cell(row=row + 1, column=1).value
+        if row == last or (below and below != ws.cell(row=row, column=1).value):
+            for column in range(1, last_column + 1):
+                cell = ws.cell(row=row, column=column)
+                cell.border = Border(left=cell.border.left, right=cell.border.right, top=cell.border.top, bottom=style.MEDIUM)
 
 
 def _warning_line(ws, last_column: int) -> None:
     ws.merge_cells(start_row=WARNING_ROW, start_column=1, end_row=WARNING_ROW, end_column=last_column)
     cell = ws.cell(row=WARNING_ROW, column=1)
-    cell.font = style.font(cell, bold=True)
+    cell.font = style.font(cell, bold=True, color=style.ALERT)
     lines = str(cell.value).count("\n") + 1
     cell.alignment = Alignment(vertical="center", wrap_text=lines > 1)
     ws.row_dimensions[WARNING_ROW].height = 20 * lines

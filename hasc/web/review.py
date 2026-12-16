@@ -45,6 +45,7 @@ ACTION_LABELS = {
     "zalo_back": "Ảnh Zalo mặt sau được ghép",
     "zalo_unsure": "Ảnh Zalo xếp theo giờ gửi (chưa chắc ngày, ca)",
     "sheet_moved": "Sửa ngày / ca / tờ",
+    "date_confirmed": "Đã kiểm tra ngày / ca",
 }
 OTHER_ACTION = "Việc khác"  # never show a raw event name to office staff
 HISTORY_LIMIT = 200
