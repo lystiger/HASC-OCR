@@ -47,7 +47,8 @@ async function list(browser, size) {
   console.log(JSON.stringify(rows));
   check(rows.some((r) => r.machine === "T6 · Máy Chia" && /Zalo/.test(r.page) && r.weight === "OK"), `${size} a Zalo sheet: T6 · Máy Chia, tag Zalo, Cân OK`);
   check(rows.some((r) => r.weight === "2 lệch"), `${size} a sheet with 2 lệch`);
-  check(rows.some((r) => r.weight === "Đang tính…"), `${size} a sheet with Đang tính…`);
+  check(rows.filter((r) => r.weight === "Đang tính…").length === 2, `${size} two sheets with an older result and a queued recheck show Đang tính…`);
+  check(!rows.some((r) => r.weight === "1 lệch"), `${size} no stale "1 lệch" while its recheck is queued`);
   check(rows.some((r) => r.weight === "—" && r.machine !== "—"), `${size} a sheet with — for Cân`);
   check(rows.some((r) => r.machine === "T6 · Máy Chia +2" || r.machine === "T6 · Máy Chia"), `${size} machines list at most two`);
   check(await page.$$eval(".sheet-table tbody tr", (trs) => trs.length) === rows.length, `${size} ${rows.length} rows`);
@@ -74,12 +75,20 @@ async function aiPages(browser, size) {
     check(open === false, `${size} ${name}: Chi tiết kỹ thuật is closed`);
     const text = squash(await page.$eval(".card", (c) => c.innerText));
     if (name === "ok") check(text.includes("≈ 0,00484 USD") && text.includes("6,5 s"), `${size} ok: cost and time read "${text.match(/Chi phí[^A-Z]*USD/)}"`);
-    else check(text.includes("Quá thời gian") && text.includes("Không nhận được trả lời sau 60 giây"), `${size} error: result word and the error text show`);
+    else {
+      check(text.includes("Lỗi") && text.includes("Máy chủ AI lỗi (503)"), `${size} error: Lỗi and the plain reason show: ${text.match(/Kết quả[^A-Z]*/)}`);
+      check(!text.includes("HTTP 503") && !text.includes("Service Unavailable"), `${size} error: no raw English text on top`);
+    }
     const visibleTech = await page.$eval(".tech-details dl", (d) => d.checkVisibility());
     check(!visibleTech, `${size} ${name}: technical lines are hidden`);
     await page.screenshot({ path: `${out}/ai-call-${name}-${size}.png`, fullPage: true });
     await axe(page, `${size} AI call ${name}`);
   }
+  await page.goto(`${base}/ai/calls/${failedCall}`);
+  await page.click(".tech-details > summary");
+  const raw = squash(await page.$eval("#call-raw-error", (e) => e.innerText));
+  check(raw === "HTTP 503: Service Unavailable" && await page.$eval("#call-raw-error", (e) => !!e.closest(".tech-details")), `${size} error: Lỗi gốc inside Chi tiết kỹ thuật reads "${raw}"`);
+  await page.screenshot({ path: `${out}/ai-call-error-details-open-${size}.png`, fullPage: true });
   await page.goto(`${base}/ai/calls/${okCall}`);
   await page.click(".tech-details > summary");
   await page.screenshot({ path: `${out}/ai-call-details-open-${size}.png`, fullPage: true });

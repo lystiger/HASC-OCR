@@ -1,0 +1,64 @@
+ok    375 /office  (3 badges)
+ok    375 /office/book?period=month&month=2026-12  (0 badges)  [a.btn: Tải bản in (download)]
+ok    375 /office/book?period=month&month=2020-01  (0 badges)
+ok    375 /office?status=unconfirmed&from=2000-01-01&to=2999-12-31  (3 badges)
+ok    375 /office/sheets/1  (0 badges)  [a.btn: Tải tệp Excel (download)]
+ok    375 /office/sheets/2  (2 badges)  [a.btn: Tải tệp Excel (download)]
+ok    375 /office/sheets/3  (1 badges)  [a.btn: Tải tệp Excel (download)]
+ok    375 /office/sheets/6  (1 badges)  [a.btn: Tải tệp Excel (download)]
+ok    375 /office/upload  (0 badges)
+ok    375 /office/forms  (0 badges)
+ok    375 /office/plans  (3 badges)
+ok    375 /office/plans/1  (8 badges)
+ok    375 /office/plans/3  (0 badges)
+ok    375 /office/plans/4#line-41  (2 badges)
+ok    375 /ai  (1 badges)
+ok    375 /admin/accounts  (2 badges)
+ok    375 /admin/accounts/history  (0 badges)
+ok    375 /account  (0 badges)
+ok    375 /change-password  (0 badges)
+ok    375 /office/forms/bao-cao-may-thoi  [print page]
+ok    375 /office/forms/bao-cao-san-xuat-ngay  [print page]
+ok    375 /office/forms/thong-tin-hat-dau-vao  [print page]
+ok    375 /office/forms/bao-cao-may-thoi-cu  [print page]
+ok    375 /office/forms/gui-anh-zalo  [print page]
+ok    375 /operator  (3 badges)
+ok    375 /office/forms  (0 badges)
+ok    375 /office  (3 badges)
+ok    375 /login  (0 badges)
+ok    375 /forgot-password  (0 badges)
+ok   1440 /office  (3 badges)
+ok   1440 /office/book?period=month&month=2026-12  (0 badges)  [a.btn: Tải bản in (download)]
+ok   1440 /office/book?period=month&month=2020-01  (0 badges)
+ok   1440 /office?status=unconfirmed&from=2000-01-01&to=2999-12-31  (3 badges)
+ok   1440 /office/sheets/1  (0 badges)  [a.btn: Tải tệp Excel (download)]
+ok   1440 /office/sheets/2  (2 badges)  [a.btn: Tải tệp Excel (download)]
+ok   1440 /office/sheets/3  (1 badges)  [a.btn: Tải tệp Excel (download)]
+ok   1440 /office/sheets/6  (1 badges)  [a.btn: Tải tệp Excel (download)]
+ok   1440 /office/upload  (0 badges)
+ok   1440 /office/forms  (0 badges)
+ok   1440 /office/plans  (3 badges)
+ok   1440 /office/plans/1  (8 badges)
+ok   1440 /office/plans/3  (0 badges)
+ok   1440 /office/plans/4#line-41  (2 badges)
+ok   1440 /ai  (1 badges)
+ok   1440 /admin/accounts  (2 badges)
+ok   1440 /admin/accounts/history  (0 badges)
+ok   1440 /account  (0 badges)
+ok   1440 /change-password  (0 badges)
+ok   1440 /office/forms/bao-cao-may-thoi  [print page]
+ok   1440 /office/forms/bao-cao-san-xuat-ngay  [print page]
+ok   1440 /office/forms/thong-tin-hat-dau-vao  [print page]
+ok   1440 /office/forms/bao-cao-may-thoi-cu  [print page]
+ok   1440 /office/forms/gui-anh-zalo  [print page]
+ok   1440 /operator  (3 badges)
+ok   1440 /office/forms  (0 badges)
+ok   1440 /office  (3 badges)
+ok   1440 /login  (0 badges)
+ok   1440 /forgot-password  (0 badges)
+ok   1280 /office  (3 badges)
+ok   1280 /office/plans/4#line-41  (2 badges)
+ok   1920 /office  (3 badges)
+ok   1920 /office/plans/4#line-41  (2 badges)
+ok   1440 /office/plans [uploader interaction: 1 POST]
+63 page checks, 0 problems

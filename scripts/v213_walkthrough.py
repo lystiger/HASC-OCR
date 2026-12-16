@@ -2,7 +2,7 @@
 
     PYTHONPATH=. python scripts/v213_walkthrough.py [--out evidence/v2.1.3] [--port 8767]
 
-It builds a Zalo sheet (T6 rows and Máy Chia rows), a sheet with two Lệch cân, a sheet with a recheck waiting and one
+It builds a Zalo sheet (T6 rows and Máy Chia rows), a sheet with two Lệch cân, two sheets with a recheck waiting (one with an old OK, one with an old 1 lệch) and one
 with no check, then two AI calls (one failed, one OK), serves the website from a scratch database and drives the
 Playwright Chromium (needs `playwright` and `axe-core` for Node on NODE_PATH). No real plan, customer or account is
 used; the scratch folder is deleted at the end.
@@ -47,8 +47,13 @@ def build(b):
     over, _ = b.sheet({**row, "net_kg": "60"}, {**row, "net_kg": "88"}, {**row, "net_kg": "74.4"},
                       machine="T1", shift=1, page_no=2)
     b.check(over)
+    # a recheck is waiting on sheets that already have a result: Đang tính… must win over their old OK / 1 lệch
     waiting, _ = b.sheet({**row, "net_kg": "74.4"}, machine="T3", shift=2, page_no=1)
-    b.conn.execute("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?)", (waiting, NOW.isoformat()))
+    stale, _ = b.sheet({**row, "net_kg": "50"}, machine="T2", shift=2, page_no=4)
+    for sheet in (waiting, stale):
+        b.check(sheet)
+        b.conn.execute("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?)", (sheet, NOW.isoformat()))
+        b.conn.commit()
     b.conn.execute("UPDATE sheets SET status = 'reviewed' WHERE id = ?", (waiting,))  # the day has a confirmed sheet and others waiting
     b.conn.commit()
     b.sheet({**row, "customer": None}, machine="T1", shift=2, page_no=2)
@@ -56,8 +61,8 @@ def build(b):
             {**row, "machine": "T1"}, {**row, "machine": "T3"}, machine="", shift=2, page_no=3)
     photo = b.conn.execute("SELECT id FROM photos ORDER BY id LIMIT 1").fetchone()[0]
     ok = b.ai_call(photo_id=photo)
-    failed = b.ai_call(photo_id=photo, outcome="timeout", error="Không nhận được trả lời sau 60 giây", cost_usd=None,
-                       latency_ms=60000, prompt_tokens=None, completion_tokens=None, attempt=2)
+    failed = b.ai_call(photo_id=photo, outcome="transport_error", error="HTTP 503: Service Unavailable", cost_usd=None,
+                       latency_ms=2100, prompt_tokens=None, completion_tokens=None, attempt=2)  # as the reader stores it
     return zalo, ok, failed
 
 
