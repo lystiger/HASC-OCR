@@ -35,7 +35,7 @@ from hasc.db import (
     update_user_password,
 )
 from hasc.excel import build_daily_report, daily_report_filename
-from hasc.web.book import parse_day, xlsx_response
+from hasc.web.book import parse_day, parse_scope, xlsx_response
 from hasc.web.accounts import (
     create_account,
     list_account_events,
@@ -719,12 +719,14 @@ def create_app(
     def api_daily_report(
         production_date: str,
         clean: Optional[str] = None,
+        scope: Optional[str] = None,
         user: dict = Depends(require_role("employee", "boss", "admin")),
         conn: sqlite3.Connection = Depends(get_db),
     ):
         parsed_date = parse_day(production_date)
         is_clean = clean in ("1", "true")
+        every = not is_clean and parse_scope(scope) == "all"  # Tất cả: the working daily, named for the choice
         wb = build_daily_report(conn, parsed_date, clean=is_clean)
-        return xlsx_response(wb, daily_report_filename(parsed_date, clean=is_clean))
+        return xlsx_response(wb, daily_report_filename(parsed_date, clean=is_clean, all_sheets=every))
 
     return app

@@ -16,6 +16,9 @@
     </div>
   </header>
 
+  {% if every %}
+  <p class="book-result__empty" role="status">{{ empty_message }}</p>
+  {% else %}
   {% if waiting or not has_days %}
   <div class="alert{% if waiting %} alert--warn{% endif %} book-result__count" role="status">
     <strong class="num">{{ waiting }} biểu mẫu chưa xác nhận</strong>
@@ -30,6 +33,7 @@
   </div>
   {% else %}
   <p class="book-result__empty" role="status">{{ empty_message }}</p>
+  {% endif %}
   {% endif %}
 </div>
 {% endblock %}

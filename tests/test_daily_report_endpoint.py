@@ -124,9 +124,10 @@ class TestDailyReportEndpoint(unittest.TestCase):
         self.assertIn('type="date"', html)
         self.assertIn(f'value="{yesterday}"', html)
 
-        # A plain GET form, so it works without JavaScript (ADR 7)
-        self.assertIn('action="/office/report"', html)
+        # v2.1.3 R6.1: one plain GET form (ADR 7) downloads both; the "Bản nháp ngày" card is gone
+        self.assertIn('action="/office/book"', html)
+        self.assertNotIn('action="/office/report"', html)
+        self.assertNotIn("Bản nháp ngày", html)
+        # the old bookmark still works
         res = client.get(f"/office/report?date={yesterday}", follow_redirects=False)
         self.assertEqual(res.headers["location"], f"/api/days/{yesterday}/report")
-        # Vietnamese link text / label
-        self.assertIn("Bản nháp ngày", html)  # v2.1.2 wording: the working daily beside "In báo cáo"

@@ -57,8 +57,9 @@ NOTE_COLUMN = 9
 CARRIED_FIELDS = ("customer", "film_type", "thickness_mic", "width_mm", "length_mm")
 
 
-def daily_report_filename(production_date: date, clean: bool = False) -> str:
-    return f"HASC_BaoCaoNgay_{production_date.isoformat()}{'-ban-in' if clean else ''}.xlsx"
+def daily_report_filename(production_date: date, clean: bool = False, all_sheets: bool = False) -> str:
+    suffix = "-ban-in" if clean else "-tat-ca" if all_sheets else ""
+    return f"HASC_BaoCaoNgay_{production_date.isoformat()}{suffix}.xlsx"
 
 
 def _text(cells: dict, field: str) -> str:

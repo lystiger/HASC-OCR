@@ -2,6 +2,9 @@
 
 Only days with a Reviewed sheet get a worksheet, named `dd-mm`, each fitted to one A4 page. When the period still has
 sheets that are not Reviewed, every worksheet carries one line under the date saying how many (warn, never block).
+
+The book of every sheet (`clean=False`, v2.1.3 "Tất cả") writes the working daily of each day that has any sheet that
+is not made only of invalid photos, with no warning or skipped-day line: the lines themselves say `Chưa xác nhận`.
 """
 
 from calendar import monthrange
@@ -12,6 +15,7 @@ from openpyxl import Workbook
 from hasc.excel.daily_report import write_day
 
 NO_CONFIRMED_DAYS = "Chưa có biểu mẫu đã xác nhận trong kỳ này"
+NO_SHEET_DAYS = "Chưa có biểu mẫu nào trong kỳ này"
 
 
 class EmptyPeriod(Exception):
@@ -26,9 +30,11 @@ class Period:
 
     @property
     def filename(self) -> str:
-        if self.kind == "week":
-            return f"bao-cao-tuan-{self.first.isoformat()}.xlsx"
-        return f"bao-cao-thang-{self.first:%Y-%m}.xlsx"
+        return self.named()
+
+    def named(self, all_sheets: bool = False) -> str:
+        start = self.first.isoformat() if self.kind == "week" else f"{self.first:%Y-%m}"
+        return f"bao-cao-{'tuan' if self.kind == 'week' else 'thang'}-{start}{'-tat-ca' if all_sheets else ''}.xlsx"
 
 
 def week_of(day: date) -> Period:
@@ -41,12 +47,16 @@ def month_of(year: int, month: int) -> Period:
     return Period("month", date(year, month, 1), date(year, month, monthrange(year, month)[1]))
 
 
+def not_invalid_sql(alias: str = "sheets") -> str:
+    """A sheet that is not made only of invalid photos. A sheet with no photo yet counts."""
+    photos = f"SELECT 1 FROM photos p WHERE p.sheet_id = {alias}.id"
+    return f"(NOT EXISTS ({photos}) OR EXISTS ({photos} AND p.invalid = 0))"
+
+
 def unconfirmed_sql(alias: str = "sheets") -> str:
     """A sheet that waits for confirmation: not Reviewed, and not made only of invalid photos. A sheet with no photo yet
     waits too. One rule for the count in the book, the screen and the Hồ sơ list the office screen links to."""
-    photos = f"SELECT 1 FROM photos p WHERE p.sheet_id = {alias}.id"
-    return (f"({alias}.status != 'reviewed' AND "
-            f"(NOT EXISTS ({photos}) OR EXISTS ({photos} AND p.invalid = 0)))")
+    return f"({alias}.status != 'reviewed' AND {not_invalid_sql(alias)})"
 
 
 def unconfirmed_count(conn, first: date, last: date) -> int:
@@ -77,6 +87,16 @@ def confirmed_days(conn, first: date, last: date) -> list[date]:
     return _days(found)
 
 
+def sheet_days(conn, first: date, last: date) -> list[date]:
+    """Days with any sheet that is not made only of invalid photos, reviewed or not (the book of every sheet)."""
+    found = conn.execute(
+        f"SELECT DISTINCT production_date FROM sheets WHERE production_date BETWEEN ? AND ? AND {not_invalid_sql()} "
+        "ORDER BY production_date",
+        (first.isoformat(), last.isoformat()),
+    )
+    return _days(found)
+
+
 def skipped_days(conn, first: date, last: date) -> list[date]:
     """Days with a sheet that waits but no Reviewed sheet, so they get no worksheet (D10). A day with no sheet at all
     (weekend, holiday, no machine running) is not listed."""
@@ -89,7 +109,9 @@ def skipped_days(conn, first: date, last: date) -> list[date]:
     return _days(found)
 
 
-def build_book(conn, first_day: date, last_day: date) -> Workbook:
+def build_book(conn, first_day: date, last_day: date, clean: bool = True) -> Workbook:
+    if not clean:
+        return _build_all(conn, first_day, last_day)
     days = confirmed_days(conn, first_day, last_day)
     if not days:
         raise EmptyPeriod(NO_CONFIRMED_DAYS)
@@ -100,4 +122,15 @@ def build_book(conn, first_day: date, last_day: date) -> Workbook:
     for day in days:
         write_day(wb.create_sheet(f"{day:%d-%m}"), conn, day, clean=True, unconfirmed=unconfirmed, one_page=True,
                   skipped=skipped)
+    return wb
+
+
+def _build_all(conn, first_day: date, last_day: date) -> Workbook:
+    days = sheet_days(conn, first_day, last_day)
+    if not days:
+        raise EmptyPeriod(NO_SHEET_DAYS)
+    wb = Workbook()
+    wb.remove(wb.active)
+    for day in days:
+        write_day(wb.create_sheet(f"{day:%d-%m}"), conn, day, clean=False, one_page=True)
     return wb

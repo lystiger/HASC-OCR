@@ -25,7 +25,7 @@ SPEC_STEPS = [
     ("/office", "Hồ sơ", "Biểu mẫu đã gửi về."),
     ("/office", "Mở biểu mẫu", "Xem ảnh và số AI đọc."),
     ("/office", "Cần kiểm tra", "Việc cần làm trước."),
-    ("/office", "In báo cáo", "Tải tuần, tháng để đóng tập."),  # v2.1.2: the new card gets its step (ux_rules)
+    ("/office", "In báo cáo", "Chọn Đã kiểm tra hoặc Tất cả."),  # v2.1.3 R6.6: the step names the two choices
     ("/operator", "Tải ảnh lên", "Khi không gửi qua Zalo."),
     ("/office/plans", "Kế hoạch", "Tải tệp KHSX mới nhất."),
     ("/office/forms", "Biểu mẫu in", "Chọn mẫu, bấm In."),

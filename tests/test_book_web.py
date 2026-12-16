@@ -179,17 +179,18 @@ class A6A9Screen(Web):
         self.assertIn('name="date"', form)
         self.assertIn('method="get"', html[html.index('action="/office/book"') - 80:html.index('action="/office/book"') + 40])
 
-    def test_a9_the_working_daily_form_is_kept_as_it_was(self):
+    def test_a9_the_working_daily_has_no_form_of_its_own_any_more(self):
+        # v2.1.3 R6.1: it is the "Tất cả" choice of the one form
         html = self.office()
-        self.assertIn('action="/office/report"', html)
-        self.assertIn("Tải bản nháp", html)
-        self.assertIn('id="daily-report-date"', html)
+        self.assertNotIn('action="/office/report"', html)
+        self.assertNotIn("Tải bản nháp", html)
+        self.assertNotIn('id="daily-report-date"', html)
 
     def test_a9_f02_the_month_choice_is_two_plain_selects_year_and_month(self):
         html = self.office()
         form = html[html.index('action="/office/book"'):]
         form = form[:form.index("</form>")]
-        self.assertEqual(form.count("<select"), 2)
+        self.assertEqual(form.count("<select"), 3)  # month, year and (v2.1.3) the Đã kiểm tra / Tất cả choice
         years = form[form.index('name="year"'):]
         years = years[:years.index("</select>")]
         months = form[form.index('name="month"'):]

@@ -2957,36 +2957,6 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   min-width: 0;
 }
 
-.office-report {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  flex: none;
-  margin: 0;
-}
-
-.office-report__label {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  color: var(--color-muted);
-  line-height: 1.2;
-}
-
-.office-report__controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.office-report__controls .date-field {
-  width: 10.5rem;
-  flex: none;
-}
-
-.office-report__controls .btn {
-  white-space: nowrap;
-}
-
 .office-summary {
   margin-bottom: var(--space-5);
 }
@@ -3234,24 +3204,6 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
     padding: 0;
     color: var(--cds-link-primary);
     font-weight: 400;
-  }
-
-  .office-report {
-    width: 100%;
-  }
-
-  .office-report__controls {
-    flex-wrap: wrap;
-  }
-
-  .office-report__controls .date-field {
-    flex: 1 1 9.5rem;
-    width: auto;
-  }
-
-  .office-report__controls .btn {
-    width: auto;
-    flex: 1 1 auto;
   }
 
   .office-tiles {
@@ -4676,15 +4628,49 @@ html.js .choice__submit {
   margin: 0;
 }
 
-.office-book .office-book__month {
-  display: flex;
-  flex: 0 1 auto;
-  gap: var(--space-4);
+/* The month reads mm / yyyy: two selects side by side under one label, month first. */
+.office-book fieldset.office-book__month {
+  flex: 0 1 11rem;
+  min-width: 0;
+  padding: 0;
+  border: 0;
 }
 
-.office-book .office-book__month .form-field {
-  flex: 0 1 8rem;
-  min-width: 6rem;
+.office-book__month legend {
+  display: block;
+  height: 1rem;
+  padding: 0;
+  margin: 0 0 var(--space-2);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-muted);
+  line-height: 1rem;
+}
+
+.office-book__month-pair {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.office-book__month-pair select {
+  min-width: 0;
+}
+
+.office-book__month-pair select:first-child {
+  flex: 0 0 4.5rem;
+}
+
+.office-book__month-pair select:last-child {
+  flex: 1 1 0;
+}
+
+.office-book__slash {
+  color: var(--color-muted);
+}
+
+.office-book .office-book__scope {
+  flex: 0 1 11rem;
 }
 
 .office-book__note {
@@ -4791,13 +4777,8 @@ html.js .office-book:has(input[value="month"]:checked) .office-book__day {
 
   .office-book .form-field,
   .office-book__go,
-  .office-book .office-book__month {
+  .office-book fieldset.office-book__month {
     flex: 1 1 100%;
-  }
-
-  .office-book .office-book__month .form-field {
-    flex: 1 1 0;
-    min-width: 0;
   }
 
   .office-book__go .btn {

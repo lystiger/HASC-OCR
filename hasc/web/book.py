@@ -1,8 +1,9 @@
 """Clean daily report and the book (decision 010, spec v2.1.2): the download endpoints and the office screen's period form.
 
-`/office/book` is the screen's plain GET form target (ADR 7, no JavaScript). A period that has no unconfirmed sheet goes
-straight to the download. Otherwise the page says how many sheets wait and links to Hồ sơ, and still offers the download:
-warn, never block.
+`/office/book` is the screen's plain GET form target (ADR 7, no JavaScript). The form's `scope` is `checked` (the
+default: Đã kiểm tra) or `all` (Tất cả, v2.1.3: every sheet, unconfirmed lines marked). A checked period that has no
+unconfirmed sheet goes straight to the download. Otherwise the page says how many sheets wait and links to Hồ sơ, and
+still offers the download: warn, never block. The unconfirmed count belongs to `checked` only; `all` downloads at once.
 """
 
 from datetime import date
@@ -15,7 +16,8 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from hasc.excel.book import NO_CONFIRMED_DAYS, EmptyPeriod, Period, build_book, confirmed_days, month_of, unconfirmed_count, week_of
+from hasc.excel.book import (NO_CONFIRMED_DAYS, NO_SHEET_DAYS, EmptyPeriod, Period, build_book, confirmed_days, month_of,
+                            sheet_days, unconfirmed_count, week_of)
 from hasc.web.auth import get_db
 from hasc.web.errors import AppError
 from hasc.web.roles import require_role
@@ -25,6 +27,7 @@ router = APIRouter()
 REPORT_ROLES = ("employee", "boss", "admin")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PERIOD_LABELS = {"day": "Ngày", "week": "Tuần", "month": "Tháng"}
+SCOPES = ("checked", "all")
 
 
 FIRST_YEAR, LAST_YEAR = 2000, 2999
@@ -62,6 +65,15 @@ def xlsx_response(workbook, filename: str) -> Response:
                     headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
+def parse_scope(text: str | None) -> str:
+    """`checked` (Đã kiểm tra, the default) or `all` (Tất cả)."""
+    if text in (None, ""):
+        return "checked"
+    if text not in SCOPES:
+        raise AppError(code="invalid_scope", message="Lựa chọn báo cáo không hợp lệ (checked hoặc all)", status_code=422)
+    return text
+
+
 def parse_period(period: str | None, day: str | None, month: str | None) -> Period:
     if period == "week":
         return week_of(parse_day(day))
@@ -75,24 +87,28 @@ def api_book(
     period: Optional[str] = None,
     date: Optional[str] = None,
     month: Optional[str] = None,
+    scope: Optional[str] = None,
     user: dict = Depends(require_role(*REPORT_ROLES)),
     conn: sqlite3.Connection = Depends(get_db),
 ):
     chosen = parse_period(period, date, month)
+    every = parse_scope(scope) == "all"
     try:
-        workbook = build_book(conn, chosen.first, chosen.last)
+        workbook = build_book(conn, chosen.first, chosen.last, clean=not every)
     except EmptyPeriod:
-        raise AppError(code="no_confirmed_days", message=NO_CONFIRMED_DAYS, status_code=404) from None
-    return xlsx_response(workbook, chosen.filename)
+        raise (AppError(code="no_sheets", message=NO_SHEET_DAYS, status_code=404) if every else
+               AppError(code="no_confirmed_days", message=NO_CONFIRMED_DAYS, status_code=404)) from None
+    return xlsx_response(workbook, chosen.named(all_sheets=every))
 
 
-def _download_url(kind: str, chosen_day: date | None, chosen: Period | None) -> str:
+def _download_url(kind: str, chosen_day: date | None, chosen: Period | None, every: bool = False) -> str:
+    extra = {"scope": "all"} if every else {}
     if kind == "day":
-        return f"/api/days/{chosen_day.isoformat()}/report?clean=1"
+        return f"/api/days/{chosen_day.isoformat()}/report?" + ("scope=all" if every else "clean=1")
     if kind == "week":
         # the picked day, not Monday: the week of 2000-01-01 starts in 1999, which the API would refuse (TEST F06)
-        return "/api/book?" + urlencode({"period": "week", "date": chosen_day.isoformat()})
-    return "/api/book?" + urlencode({"period": "month", "month": f"{chosen.first:%Y-%m}"})
+        return "/api/book?" + urlencode({"period": "week", "date": chosen_day.isoformat(), **extra})
+    return "/api/book?" + urlencode({"period": "month", "month": f"{chosen.first:%Y-%m}", **extra})
 
 
 def _hoso_url(first: date, last: date) -> str:
@@ -106,10 +122,13 @@ def office_book(
     date: Optional[str] = None,
     month: Optional[str] = None,
     year: Optional[str] = None,
+    scope: Optional[str] = None,
     user: dict = Depends(require_role(*REPORT_ROLES)),
     conn: sqlite3.Connection = Depends(get_db),
 ):
-    """The period form on the office screen: the download, or first the count of sheets still unconfirmed."""
+    """The period form on the office screen: the download, or first the count of sheets still unconfirmed (Đã kiểm tra
+    only: Tất cả has nothing to confirm)."""
+    every = parse_scope(scope) == "all"
     if period == "day":
         chosen_day = parse_day(date)
         chosen = Period("day", chosen_day, chosen_day)
@@ -119,11 +138,17 @@ def office_book(
             chosen = month_of(*parse_year_month(year, month))
         else:
             chosen = parse_period(period, date, month)
-    waiting = unconfirmed_count(conn, chosen.first, chosen.last)
-    has_days = bool(confirmed_days(conn, chosen.first, chosen.last))
-    link = _download_url(period, chosen_day, chosen)
-    if has_days and not waiting:
-        return RedirectResponse(url=link, status_code=303)
+    link = _download_url(period, chosen_day, chosen, every)
+    if every:
+        if period == "day" or sheet_days(conn, chosen.first, chosen.last):
+            return RedirectResponse(url=link, status_code=303)
+        waiting, has_days, empty_message = 0, False, NO_SHEET_DAYS
+    else:
+        waiting = unconfirmed_count(conn, chosen.first, chosen.last)
+        has_days = bool(confirmed_days(conn, chosen.first, chosen.last))
+        empty_message = NO_CONFIRMED_DAYS
+        if has_days and not waiting:
+            return RedirectResponse(url=link, status_code=303)
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="office_book.html",
@@ -135,7 +160,8 @@ def office_book(
             "last": chosen.last.isoformat(),
             "waiting": waiting,
             "has_days": has_days,
-            "empty_message": NO_CONFIRMED_DAYS,
+            "every": every,
+            "empty_message": empty_message,
             "download": link,
             "hoso": _hoso_url(chosen.first, chosen.last),
         },
