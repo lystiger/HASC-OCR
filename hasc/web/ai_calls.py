@@ -12,7 +12,7 @@ router = APIRouter()
 
 LIMIT = 50
 KINDS = {"turn": "Kiểm tra chiều ảnh", "read": "Đọc", "read_second": "Đọc lại", "gate": "Cổng Zalo"}
-OUTCOMES = {"ok": "Tốt", "invalid_reply": "Trả lời không dùng được", "transport_error": "Lỗi kết nối",
+OUTCOMES = {"ok": "OK", "invalid_reply": "Trả lời không dùng được", "transport_error": "Lỗi kết nối",
             "timeout": "Quá thời gian", "interrupted": "Bị ngắt"}
 LIST_COLUMNS = ("id, at, kind, model, attempt, latency_ms, prompt_tokens, completion_tokens, cost_usd, outcome, "
                 "photo_id, read_job_id, gate_call_id")  # never raw_reply: the list carries none

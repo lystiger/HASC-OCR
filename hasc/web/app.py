@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
 import hashlib
 import io
 import os
@@ -107,6 +108,36 @@ def vn_time(value) -> str:
     return moment.strftime("%d/%m/%Y %H:%M")
 
 
+def vn_number(value, places: int | None = None, sig: int | None = None) -> str:
+    """A number as the factory writes it: 6,5 and 12.345 (comma for decimals, dot between thousands). `sig` keeps that
+    many significant digits (0,00484), `places` that many decimals; neither leaves the whole number."""
+    if value is None or value == "":
+        return "—"
+    number = Decimal(str(value))
+    if sig is not None and number != 0:
+        number = number.quantize(Decimal(1).scaleb(number.adjusted() - sig + 1), ROUND_HALF_UP)
+    elif places is not None:
+        number = number.quantize(Decimal(1).scaleb(-places), ROUND_HALF_UP)
+    whole, _, fraction = format(number, "f").partition(".")
+    fraction = fraction.rstrip("0") if sig is not None else fraction
+    grouped = f"{int(whole):,}".replace(",", ".") if whole.lstrip("-").isdigit() else whole
+    return grouped + ("," + fraction if fraction else "")
+
+
+def vn_seconds(milliseconds) -> str:
+    """6500 as 6,5 s."""
+    return "—" if milliseconds is None else f"{vn_number(Decimal(milliseconds) / 1000, places=1)} s"
+
+
+def vn_cost(usd) -> str:
+    """0.00483525 as ≈ 0,00484 USD: three significant digits, and the ≈ only when the figure was rounded."""
+    if usd is None:
+        return "—"
+    shown = vn_number(usd, sig=3)
+    rounded = Decimal(str(usd)) != Decimal(shown.replace(".", "").replace(",", "."))
+    return f"{'≈ ' if rounded else ''}{shown} USD"
+
+
 def vn_date(value) -> str:
     """2026-10-30 as 30/10/2026."""
     try:
@@ -171,6 +202,9 @@ def create_app(
     digest = hashlib.sha256(b"".join(a.read_bytes() for a in assets if a.is_file()))
     templates.env.globals["css_version"] = digest.hexdigest()[:10]
     templates.env.filters["vndate"] = vn_date
+    templates.env.filters["vnnum"] = vn_number
+    templates.env.filters["vnsec"] = vn_seconds
+    templates.env.filters["vncost"] = vn_cost
     templates.env.filters["vntime_short"] = lambda value: year_apart(vn_time(value))
     templates.env.filters["vndate_short"] = lambda value: year_apart(vn_date(value))
     # Admin pages: the installed version and, when the daily check found one, a newer release.
