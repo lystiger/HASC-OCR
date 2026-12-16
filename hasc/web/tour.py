@@ -21,7 +21,7 @@ TOUR_ROLES = frozenset(ROLE_GROUPS["office"])
 TOUR_STEPS: tuple[dict, ...] = (
     {"page": "/office", "target": '.office-nav a[href="/office"]', "title": "Hồ sơ", "line": "Biểu mẫu đã gửi về."},
     {"page": "/office", "target": ".sheet-table tbody tr:first-child .c-action a", "title": "Mở biểu mẫu", "line": "Xem ảnh và số AI đọc."},
-    {"page": "/office", "target": ".office-tile--warning", "title": "Cần kiểm tra", "line": "Việc cần làm trước."},
+    {"page": "/office", "target": ".office-tile--warning", "title": "Cần kiểm tra", "line": "Việc cần làm trước. Ngày / ca đã đúng thì bấm Đã đúng."},
     {"page": "/office", "target": ".office-book", "title": "In báo cáo", "line": "Chọn Đã kiểm tra hoặc Tất cả."},
     {"page": "/operator", "target": ".photo-pick", "title": "Tải ảnh lên", "line": "Khi không gửi qua Zalo."},
     {"page": "/office/plans", "target": ".plan-upload .cds-uploader", "title": "Kế hoạch", "line": "Tải tệp KHSX mới nhất."},

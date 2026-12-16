@@ -24,7 +24,7 @@ from tests.test_migration_014 import NOW, ROWS
 SPEC_STEPS = [
     ("/office", "Hồ sơ", "Biểu mẫu đã gửi về."),
     ("/office", "Mở biểu mẫu", "Xem ảnh và số AI đọc."),
-    ("/office", "Cần kiểm tra", "Việc cần làm trước."),
+    ("/office", "Cần kiểm tra", "Việc cần làm trước. Ngày / ca đã đúng thì bấm Đã đúng."),
     ("/office", "In báo cáo", "Chọn Đã kiểm tra hoặc Tất cả."),  # v2.1.3 R6.6: the step names the two choices
     ("/operator", "Tải ảnh lên", "Khi không gửi qua Zalo."),
     ("/office/plans", "Kế hoạch", "Tải tệp KHSX mới nhất."),
@@ -215,6 +215,9 @@ class Steps(TourCase):
         steps = json.loads(htmllib.unescape(re.search(r"data-steps='([^']*)'", tag)[1]))
         self.assertEqual([(s["page"], s["title"], s["line"]) for s in steps], SPEC_STEPS)
         self.assertEqual(tuple(steps), tuple(json.loads(json.dumps(TOUR_STEPS))))
+
+    def test_v215_the_da_dung_button_is_findable_from_the_tour(self):
+        self.assertTrue(any("Đã đúng" in step["line"] for step in TOUR_STEPS))
 
     def test_a5_step_two_points_at_a_row_link_so_an_empty_ho_so_has_no_target(self):
         selector = TOUR_STEPS[1]["target"]

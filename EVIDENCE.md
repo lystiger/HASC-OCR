@@ -1002,7 +1002,7 @@ New visible words (all Vietnamese; Lystiger to pick):
 | `Tổng hợp`, `Theo máy`, `Theo khách hàng`, `Không rõ` | summary sheet name, table titles, empty customer |
 | Gone | `TỔNG KHỐI CUỘN MÀNG (KG)`, `TỔNG SỐ CUỘN`, `TỔNG SẢN LƯỢNG TÚI (KG)` (now cards) |
 
-`ux_rules.md` check: `Lệch cân`, `Chưa xác nhận`, `Trưởng ca` are the words already on screen and paper; `Tổng hợp` / `Theo máy` / `Theo khách hàng` are one name each; `Bản in` is the download button word. `Đã đúng` is two plain words that say the result. The new button has no tour line yet (rule "new things must be findable"): the alert itself names it, and the tour is out of this build's scope; flagged for Lystiger.
+`ux_rules.md` check: `Lệch cân`, `Chưa xác nhận`, `Trưởng ca` are the words already on screen and paper; `Tổng hợp` / `Theo máy` / `Theo khách hàng` are one name each; `Bản in` is the download button word. `Đã đúng` is two plain words that say the result. The Cần kiểm tra tour step now names `Đã đúng` (fix r2, TEST F01). New words in the inventory: `Ngày / ca đã đúng thì bấm Đã đúng.`
 
 ### Choices the specs left open
 - Red alert font also on `Có khối lượng chưa đọc được` notes and on the machine cell of `chưa rõ máy`; one colour per note cell by priority (red over grey), no rich text.
