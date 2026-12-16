@@ -125,8 +125,11 @@ def vn_number(value, places: int | None = None, sig: int | None = None) -> str:
 
 
 def vn_seconds(milliseconds) -> str:
-    """6500 as 6,5 s."""
-    return "—" if milliseconds is None else f"{vn_number(Decimal(milliseconds) / 1000, places=1)} s"
+    """6500 as 6,5 s and 60000 as 60 s."""
+    if milliseconds is None:
+        return "—"
+    shown = vn_number(Decimal(milliseconds) / 1000, places=1)
+    return f"{shown.removesuffix(',0')} s"
 
 
 def vn_cost(usd) -> str:

@@ -20,6 +20,7 @@ class Formats(unittest.TestCase):
 
     def test_a7_seconds_and_counts_use_comma_decimals_and_dot_thousands(self):
         self.assertEqual(vn_seconds(6500), "6,5 s")
+        self.assertEqual(vn_seconds(60000), "60 s")
         self.assertEqual(vn_seconds(None), "—")
         self.assertEqual(vn_number(12345), "12.345")
         self.assertEqual(vn_number(None), "—")

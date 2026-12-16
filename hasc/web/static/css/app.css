@@ -2555,7 +2555,7 @@ tbody tr:last-child .row-menu__panel {
   display: inline-flex;
   align-items: center;
   min-height: var(--btn-height-sm);
-  padding: 0 var(--space-2);
+  padding: 0;
   color: var(--cds-link-primary);
   font-size: 0.875rem;
   cursor: pointer;
@@ -3195,6 +3195,7 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   .sheet-table .c-wait { color: var(--color-muted); font-size: 0.875rem; }
   .sheet-table .c-weight::before,
   .sheet-table .c-wait::before { content: attr(data-label) ": "; }
+  .sheet-table .c-weight { display: flex; align-items: center; gap: 0.35rem; }
   .sheet-table .c-weight .status-text { font-size: 0.875rem; }
   .sheet-table .c-action { grid-area: 4 / 1 / 5 / 4; margin-top: 0.25rem; border-top: 1px solid var(--color-border); padding-top: 0.35rem; }
   .sheet-table .c-action .table-link {
@@ -4630,7 +4631,7 @@ html.js .choice__submit {
 
 /* The month reads mm / yyyy: two selects side by side under one label, month first. */
 .office-book fieldset.office-book__month {
-  flex: 0 1 11rem;
+  flex: 0 0 auto;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -4658,11 +4659,11 @@ html.js .choice__submit {
 }
 
 .office-book__month-pair select:first-child {
-  flex: 0 0 4.5rem;
+  flex: 0 0 5.5rem;
 }
 
 .office-book__month-pair select:last-child {
-  flex: 1 1 0;
+  flex: 0 0 7rem;
 }
 
 .office-book__slash {
@@ -4779,6 +4780,14 @@ html.js .office-book:has(input[value="month"]:checked) .office-book__day {
   .office-book__go,
   .office-book fieldset.office-book__month {
     flex: 1 1 100%;
+  }
+
+  .office-book__month-pair select:first-child {
+    flex: 1 1 0;
+  }
+
+  .office-book__month-pair select:last-child {
+    flex: 2 1 0;
   }
 
   .office-book__go .btn {

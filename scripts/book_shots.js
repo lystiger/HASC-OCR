@@ -42,7 +42,7 @@ async function axe(page, label) {
     await axe(page, `${size} /office`);
 
     // keyboard: the period form is reachable in order, and arrow keys move between the three choices
-    await page.locator("#daily-report-date-text, #daily-report-date").first().focus();
+    await page.locator("#book-date-text, #book-date").first().focus();
     const order = [];
     for (let i = 0; i < 12; i++) {
       await page.keyboard.press("Tab");

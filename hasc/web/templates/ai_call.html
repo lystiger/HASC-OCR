@@ -18,8 +18,8 @@
     <dl class="info-list">
       <dt>Lúc</dt><dd class="num">{{ call.at|vntime }}</dd>
       <dt>Kết quả</dt><dd>{{ status(call.outcome, outcomes.get(call.outcome, call.outcome)) }}{% if call.error %}<br /><span class="muted" id="call-error">{{ call.error }}</span>{% endif %}</dd>
-      <dt>Ảnh</dt><dd>{% if call.photo_id %}<a href="/photos/{{ call.photo_id }}"><span class="num">#{{ call.photo_id }}</span></a>{% else %}—{% endif %}</dd>
-      <dt>Biểu mẫu</dt><dd>{% if sheet_id %}<a href="/office/sheets/{{ sheet_id }}"><span class="num">#{{ sheet_id }}</span></a>{% else %}—{% endif %}</dd>
+      <dt>Ảnh</dt><dd>{% if call.photo_id %}<a href="/photos/{{ call.photo_id }}">Xem ảnh <span class="num">#{{ call.photo_id }}</span></a>{% else %}—{% endif %}</dd>
+      <dt>Biểu mẫu</dt><dd>{% if sheet_id %}<a href="/office/sheets/{{ sheet_id }}">Xem biểu mẫu <span class="num">#{{ sheet_id }}</span></a>{% else %}—{% endif %}</dd>
       <dt>Thời gian</dt><dd class="num">{{ call.latency_ms|vnsec }}</dd>
       <dt>Chi phí</dt><dd class="num">{{ call.cost_usd|vncost }}</dd>
     </dl>
