@@ -737,7 +737,10 @@ Branch `feat/v2.1.3`, from `origin/main` at 97b3c86 (v2.1.2). Spec: `v2.1.3-spec
 - `tests/test_book_web.py` `test_a9_the_working_daily_form_is_kept_as_it_was` is now `test_a9_the_working_daily_has_no_form_of_its_own_any_more`; `test_a9_f02_the_month_choice_is_two_plain_selects_year_and_month` counts three selects (month, year, and the Đã kiểm tra / Tất cả choice). R6.1.
 - `tests/test_daily_report_endpoint.py` `test_office_link_and_date_picker`: the office page has one form to `/office/book` and no `Bản nháp ngày`; the old `/office/report` address still redirects. R6.1.
 - `tests/test_tour.py` `SPEC_STEPS`: step 4 line is `Chọn Đã kiểm tra hoặc Tất cả.`. R6.6.
-- `tests/weight_kit.py` gains `plan_came_later`. No other existing test changed.
+- `tests/test_office_frame.py` `test_office_frame_sidebar_items`: the office page says `Tải bản in` and no longer `Tải bản nháp`. R6.1.
+- `tests/test_ui_polish.py` `NoBrowserDefaults.test_every_date_field_posts_iso_and_gets_the_dd_mm_yyyy_box_from_ui_js`: `/office` has two date fields (the period form and the filter), not three. R6.1.
+- `tests/test_zalo_report.py` `test_office_list_shows_zalo_per_row_and_the_machine_filter`: the list shows `T1 · T6` and the `Zalo` tag instead of `Zalo · theo dòng`; the Máy filter T1 now also finds the Zalo sheet, whose rows say T1. R4.3, R4.4.
+- `tests/weight_kit.py` gains `plan_came_later`. `tests/test_plan_store.py` (R9, `current_plan_line`) is **unchanged**: `candidate_lines` takes `later=True` for the weight check, and `current_plan_line` passes `later=False`, so the R9 answer never looks past the photo time (the weight check is the only caller of the later-plan fallback). No other existing test changed.
 
 ## v2.1.3 new and changed words (`ux_rules.md`, for Lystiger to pick)
 

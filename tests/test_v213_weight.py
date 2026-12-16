@@ -114,6 +114,12 @@ class LaterPlans(WeightDb):
         a, _ = self.plan({"kl": 49.7}, plan_time=datetime(2026, 12, 14, 3, 0, tzinfo=timezone.utc))
         self.assertEqual({r["file_id"] for r in lines_for(self.conn, photo)}, {a})
 
+    def test_a3_the_r9_selector_never_looks_past_the_photo_time(self):
+        self.plan({"kl": 49.7}, plan_time=SENT + DAY)
+        self.assertTrue(lines_for(self.conn, SENT))
+        self.assertEqual(plan_targets.candidate_lines(self.conn, "ACME", 45, 1200, SENT, {}, later=False), [])
+        self.assertIsNone(plan_targets.current_plan_line(self.conn, "ACME", 45, 1200, SENT, {}))
+
     def test_a3_a_withdrawn_later_plan_is_not_used(self):
         self.plan({"kl": 49.7}, plan_time=SENT + DAY, status="withdrawn")
         self.assertEqual(lines_for(self.conn, SENT), [])

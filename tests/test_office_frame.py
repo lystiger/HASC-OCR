@@ -181,13 +181,14 @@ class TestOfficeFrame(unittest.TestCase):
 
     def test_office_frame_sidebar_items(self):
         """Sidebar contains Hồ sơ, Tải ảnh lên, Tài khoản của tôi (and Quản lý tài khoản for admin).
-        The daily report has no sidebar link: Hồ sơ has its date form (Tải bản nháp)."""
+        The daily report has no sidebar link: Hồ sơ has its one In báo cáo form (Tải bản in)."""
         res = self.clients["employee"].get("/office")
         self.assertEqual(res.status_code, 200)
         html = res.text
         self.assertIn("Hồ sơ", html)
         self.assertNotIn('href="/office/report"', html)
-        self.assertIn("Tải bản nháp", html)
+        self.assertIn("Tải bản in", html)  # v2.1.3 R6.1: one download button; "Tải bản nháp" is gone
+        self.assertNotIn("Tải bản nháp", html)
         self.assertIn("Tải ảnh lên", html)
         self.assertIn("Tài khoản của tôi", html)
         self.assertNotIn("Quản lý tài khoản", html)
