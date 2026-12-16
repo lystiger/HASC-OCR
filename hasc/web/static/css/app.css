@@ -3114,6 +3114,19 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   }
 }
 
+/* A small neutral tag: a fact about the row that is not a status (Hồ sơ: "Zalo" next to the page). */
+.tag {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border-radius: var(--badge-radius);
+  background: var(--color-table-header);
+  color: var(--color-text);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
 /* Hồ sơ list: an overdue row is tinted. */
 .sheet-table tr.row-overdue {
   background: var(--color-error-bg);
@@ -3158,12 +3171,13 @@ kbd { font-family: var(--font-mono); font-size: 0.7rem; padding: 0 0.3rem; borde
   .sheet-table .c-page { grid-area: 2 / 3; }
   .sheet-table .c-shift::before,
   .sheet-table .c-page::before { content: "·"; margin-right: 0.5rem; color: var(--color-muted); }
-  .sheet-table .c-uploader { grid-area: 3 / 1 / 4 / 3; }
+  .sheet-table .c-weight { grid-area: 3 / 1 / 4 / 3; }
   .sheet-table .c-wait { grid-area: 3 / 3; justify-self: end; }
-  .sheet-table .c-uploader,
+  .sheet-table .c-weight,
   .sheet-table .c-wait { color: var(--color-muted); font-size: 0.875rem; }
-  .sheet-table .c-uploader::before,
+  .sheet-table .c-weight::before,
   .sheet-table .c-wait::before { content: attr(data-label) ": "; }
+  .sheet-table .c-weight .status-text { font-size: 0.875rem; }
   .sheet-table .c-action { grid-area: 4 / 1 / 5 / 4; margin-top: 0.25rem; border-top: 1px solid var(--color-border); padding-top: 0.35rem; }
   .sheet-table .c-action .table-link {
     display: inline-flex;

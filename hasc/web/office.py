@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import io
+import json
 from pathlib import Path
 import sqlite3
 from typing import Any, Optional
@@ -26,6 +27,8 @@ from hasc.excel.book import unconfirmed_sql
 from hasc.web.book import FIRST_YEAR
 from hasc.images import display_copy
 from hasc.intake import MOVED_EVENT, UNSURE_UNMOVED, ZALO_FORM, machine_label, needs_check
+from hasc.plans import MACHINE, WRITTEN_MACHINE
+from hasc.weight_check import fold
 from hasc.web.auth import get_active_user, get_db
 from hasc.web.errors import AppError
 from hasc.web.review import review_history, review_table
@@ -104,6 +107,64 @@ def format_time_waited(status_since: str | None, now_dt: datetime | None = None)
 
 
 ZALO_FILTER = "Zalo"  # the machine filter's choice for sheets whose machines are per row
+MACHINES_SHOWN = 2  # a Zalo sheet's Máy cell names this many machines, then +N
+ROW_MACHINE_SQL = "UPPER(REPLACE(REPLACE(REPLACE(TRIM(c.value), ' ', ''), '.', ''), '-', ''))"
+
+
+def _machine_name(written: str) -> str:
+    """A row's machine as the list shows it: T1 for ' t 1 ', any other name as written."""
+    normal = WRITTEN_MACHINE.sub("", written).upper()
+    return normal if MACHINE.fullmatch(normal) else written.strip()
+
+
+def _row_machines(conn: sqlite3.Connection, sheet_ids: list[int]) -> dict[int, list[str]]:
+    """{sheet id: distinct machine names of its rows, in row order}: one query for the whole list (R4.5)."""
+    found: dict[int, dict[str, str]] = {}
+    for sheet_id, value in conn.execute("""
+        SELECT r.sheet_id, c.value FROM rows r JOIN cells c ON c.row_id = r.id AND c.field = 'machine'
+        WHERE r.invalid = 0 AND c.value IS NOT NULL AND TRIM(c.value) != '' AND r.sheet_id IN (SELECT value FROM json_each(?))
+        ORDER BY r.sheet_id, r.position, r.id
+    """, (json.dumps(sheet_ids),)):
+        name = _machine_name(value)
+        found.setdefault(sheet_id, {}).setdefault(fold(name).replace(" ", ""), name)
+    return {sheet_id: list(names.values()) for sheet_id, names in found.items()}
+
+
+def machines_cell(names: list[str]) -> str:
+    """`T6 · Máy Chia`, at most MACHINES_SHOWN names then `+N`; `—` for none."""
+    if not names:
+        return "—"
+    shown = " · ".join(names[:MACHINES_SHOWN])
+    return f"{shown} +{len(names) - MACHINES_SHOWN}" if len(names) > MACHINES_SHOWN else shown
+
+
+def _weight_summaries(conn: sqlite3.Connection, sheet_ids: list[int]) -> dict[int, dict]:
+    """{sheet id: {"over": rows over the limit, "ok": rows ok, "pending": a recheck is queued}} from each row's newest
+    check, in two queries for the whole list (R4.5)."""
+    ids = json.dumps(sheet_ids)
+    found = {sheet_id: {"over": 0, "ok": 0, "pending": False} for sheet_id in sheet_ids}
+    for sheet_id, over, ok in conn.execute(f"""
+        SELECT c.sheet_id, SUM(c.status = 'over_limit'), SUM(c.status = 'ok')
+        FROM weight_checks c JOIN rows r ON r.id = c.row_id AND r.invalid = 0
+        WHERE c.sheet_id IN (SELECT value FROM json_each(?)) AND c.id = (SELECT MAX(id) FROM weight_checks WHERE row_id = c.row_id)
+        GROUP BY c.sheet_id
+    """, (ids,)):
+        found[sheet_id].update(over=over, ok=ok)
+    for (sheet_id,) in conn.execute("SELECT sheet_id FROM weight_recheck WHERE sheet_id IN (SELECT value FROM json_each(?))", (ids,)):
+        found[sheet_id]["pending"] = True
+    return found
+
+
+def weight_cell(summary: dict) -> dict:
+    """R4.2: `N lệch` (danger) when any row is over the limit, else `OK` when any row is ok, else `Đang tính…` while a
+    recheck is queued, else `—`. Máy Chia rows are no_rule checks, so they count as none of these."""
+    if summary["over"]:
+        return {"tone": "danger", "label": f"{summary['over']} lệch"}
+    if summary["ok"]:
+        return {"tone": "success", "label": "OK"}
+    if summary["pending"]:
+        return {"tone": "neutral", "label": "Đang tính…"}
+    return {"tone": "neutral", "label": "—"}
 UNCONFIRMED_FILTER = "unconfirmed"  # the status filter's choice for every sheet not yet Reviewed
 
 
@@ -149,9 +210,11 @@ def get_office_sheets(
     if machine == ZALO_FILTER:
         clauses.append("s.machine = '' AND s.form = ?")
         params.append(ZALO_FORM)
-    elif machine:
-        clauses.append("s.machine = ?")
-        params.append(machine)
+    elif machine:  # a sheet's own machine, or any machine written on a row of a Zalo sheet (R4.4)
+        clauses.append(f"""(s.machine = ? OR (s.machine = '' AND s.form = ? AND EXISTS (
+            SELECT 1 FROM rows r JOIN cells c ON c.row_id = r.id AND c.field = 'machine'
+            WHERE r.sheet_id = s.id AND r.invalid = 0 AND (TRIM(c.value) = ? OR {ROW_MACHINE_SQL} = ?))))""")
+        params += [machine, ZALO_FORM, machine.strip(), WRITTEN_MACHINE.sub("", machine).upper()]
     if production_date:
         clauses.append("s.production_date = ?")
         params.append(production_date)
@@ -180,8 +243,13 @@ def get_office_sheets(
     cursor = conn.execute(query, params)
     rows = cursor.fetchall()
 
+    sheet_ids = [r["id"] for r in rows]
+    row_machines = _row_machines(conn, sheet_ids) if sheet_ids else {}
+    weights = _weight_summaries(conn, sheet_ids) if sheet_ids else {}
+
     results = []
     for r in rows:
+        zalo = not r["machine"] and r["form"] == ZALO_FORM
         status_str = r["status"]
         status_since = r["status_since"] or r["first_uploaded_at"]
         overdue = is_sheet_overdue(status_str, status_since, now_dt)
@@ -197,6 +265,10 @@ def get_office_sheets(
             "form": r["form"],
             "machine": r["machine"],
             "machine_label": machine_label(r["machine"]),
+            "machine_cell": (machines_cell(row_machines.get(r["id"], [])) if zalo
+                             else machine_label(r["machine"])),
+            "zalo": zalo,
+            "weight": weight_cell(weights[r["id"]]),
             "resent": bool(r["resent"]),
             "needs_check": bool(r["needs_check"]),
             "production_date": r["production_date"],

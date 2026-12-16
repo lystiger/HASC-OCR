@@ -461,9 +461,10 @@ class Layout(PagesCase):
         html = self.adm.get("/office?status=all").text
         row = html[html.index('<tr class="row-overdue">'):]
         row = row[:row.index("</tr>")]
-        for cell in ("c-machine", "c-date", "c-shift", "c-page", "c-status", "c-uploader", "c-wait", "c-action"):
+        for cell in ("c-machine", "c-date", "c-shift", "c-page", "c-status", "c-wait", "c-weight", "c-action"):
             self.assertIn(f'class="{cell}', row)
-        self.assertIn('data-label="Trưởng ca"', row)
+        self.assertNotIn("c-uploader", row)  # v2.1.3 R4.1
+        self.assertIn('data-label="Cân"', row)
         self.assertIn('href="/office/sheets/3"', row)
         css = self.css()
         card = css[css.index("@media (max-width: 640px) {\n  .sheet-table thead"):]
