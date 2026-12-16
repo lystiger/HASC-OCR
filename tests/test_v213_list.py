@@ -90,11 +90,33 @@ class OfficeList(WeightDb):
         self.assertIn("2 lệch", html)
         self.assertIn("Đang tính…", html)
 
-    def test_a6_a_queued_recheck_comes_after_existing_ok_and_lech_results(self):
-        # spec order: N lệch, then OK, then Đang tính…: the stored result shows until the worker writes the new one
-        self.assertEqual(weight_cell({"over": 0, "ok": 2, "pending": True})["label"], "OK")
-        self.assertEqual(weight_cell({"over": 1, "ok": 2, "pending": True})["label"], "1 lệch")
+    def queue(self, sheet):
+        self.conn.execute("INSERT INTO weight_recheck (sheet_id, requested_at) VALUES (?, ?)", (sheet, NOW.isoformat()))
+        self.conn.commit()
+
+    def test_a6_can_column_priority_a_queued_recheck_comes_first(self):
+        # R4.2 as amended (TEST r1 F03): a queued recheck makes an older result stale, so Đang tính… wins over both
+        self.assertEqual(weight_cell({"over": 0, "ok": 2, "pending": True})["label"], "Đang tính…")
+        self.assertEqual(weight_cell({"over": 1, "ok": 2, "pending": True})["label"], "Đang tính…")
         self.assertEqual(weight_cell({"over": 0, "ok": 0, "pending": True})["label"], "Đang tính…")
+        self.assertEqual(weight_cell({"over": 1, "ok": 2, "pending": False})["label"], "1 lệch")
+        self.assertEqual(weight_cell({"over": 0, "ok": 2, "pending": False})["label"], "OK")
+        self.assertEqual(weight_cell({"over": 0, "ok": 0, "pending": False})["label"], "—")
+        self.plan({"kl": 49.7})
+        old_ok, _ = self.sheet({"net_kg": "49.7"})
+        old_over, _ = self.sheet({"net_kg": "40"}, {"net_kg": "40"}, shift=2)
+        for sheet in (old_ok, old_over):
+            self.check(sheet)
+        before = {k: v["weight"]["label"] for k, v in self.listed().items()}
+        self.assertEqual((before[old_ok], before[old_over]), ("OK", "2 lệch"))
+        self.queue(old_ok)
+        self.queue(old_over)
+        after = {k: v["weight"] for k, v in self.listed().items()}
+        self.assertEqual((after[old_ok]["label"], after[old_over]["label"]), ("Đang tính…", "Đang tính…"))
+        self.assertEqual((after[old_ok]["tone"], after[old_over]["tone"]), ("neutral", "neutral"))
+        html = self.html()
+        self.assertEqual(html.count("Đang tính…"), 2)
+        self.assertNotIn("2 lệch", html)
 
     def test_a6_maychia_rows_count_as_a_dash_and_never_as_lech(self):
         self.plan({"kl": 49.7})
@@ -112,6 +134,28 @@ class OfficeList(WeightDb):
         self.set_cell(row, "net_kg", "49.7")
         self.check(sheet)
         self.assertEqual(self.listed()[sheet]["weight"]["label"], "OK")
+
+    # --- TEST r1 F04: one whitespace rule for the Máy display and the Máy filter -------------------------------
+    def test_f04_a_tab_inside_a_written_machine_shows_t6_and_the_t6_filter_finds_it(self):
+        sheet, _ = self.zalo(*machine_rows("T\t6"))
+        self.assertEqual(self.listed()[sheet]["machine_cell"], "T6")
+        for wanted in ("T6", "t6", "T 6"):
+            self.assertIn(sheet, self.listed(machine=wanted), wanted)
+        self.assertNotIn(sheet, self.listed(machine="T1"))
+
+    def test_f04_newlines_and_returns_are_blanks_too(self):
+        sheet, _ = self.zalo(*machine_rows(" T\n6\r", "\tMáy Chia\r\n"))
+        self.assertEqual(self.listed()[sheet]["machine_cell"], "T6 · Máy Chia")
+        self.assertIn(sheet, self.listed(machine="T6"))
+        self.assertIn(sheet, self.listed(machine="Máy Chia"))
+
+    def test_f04_a_machine_cell_of_only_blanks_shows_a_dash_never_an_empty_cell(self):
+        sheet, _ = self.zalo({"machine": "\t "})
+        mixed, _ = self.zalo({"machine": "\t "}, {"machine": "T6"}, shift=2)
+        listed = self.listed()
+        self.assertEqual(listed[sheet]["machine_cell"], "—")
+        self.assertEqual(listed[mixed]["machine_cell"], "T6")
+        self.assertIn("—", self.html())
 
     # --- R4.5 ------------------------------------------------------------------------------------------------
     def test_a6_the_list_query_count_does_not_grow_with_the_number_of_sheets(self):

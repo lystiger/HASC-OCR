@@ -108,7 +108,10 @@ def format_time_waited(status_since: str | None, now_dt: datetime | None = None)
 
 ZALO_FILTER = "Zalo"  # the machine filter's choice for sheets whose machines are per row
 MACHINES_SHOWN = 2  # a Zalo sheet's Máy cell names this many machines, then +N
-ROW_MACHINE_SQL = "UPPER(REPLACE(REPLACE(REPLACE(TRIM(c.value), ' ', ''), '.', ''), '-', ''))"
+SPACE_SQL = "' ' || CHAR(9) || CHAR(10) || CHAR(13)"  # the blanks WRITTEN_MACHINE (`[\s.-]+`) strips, as SQL sees them
+TRIM_SQL = f"TRIM(c.value, {SPACE_SQL})"
+ROW_MACHINE_SQL = ("UPPER(" + "REPLACE(" * 6 + TRIM_SQL + ", ' ', ''), CHAR(9), ''), CHAR(10), ''), CHAR(13), ''), "
+                   "'.', ''), '-', '')) ")
 
 
 def _machine_name(written: str) -> str:
@@ -120,12 +123,14 @@ def _machine_name(written: str) -> str:
 def _row_machines(conn: sqlite3.Connection, sheet_ids: list[int]) -> dict[int, list[str]]:
     """{sheet id: distinct machine names of its rows, in row order}: one query for the whole list (R4.5)."""
     found: dict[int, dict[str, str]] = {}
-    for sheet_id, value in conn.execute("""
+    for sheet_id, value in conn.execute(f"""
         SELECT r.sheet_id, c.value FROM rows r JOIN cells c ON c.row_id = r.id AND c.field = 'machine'
-        WHERE r.invalid = 0 AND c.value IS NOT NULL AND TRIM(c.value) != '' AND r.sheet_id IN (SELECT value FROM json_each(?))
+        WHERE r.invalid = 0 AND c.value IS NOT NULL AND {TRIM_SQL} != '' AND r.sheet_id IN (SELECT value FROM json_each(?))
         ORDER BY r.sheet_id, r.position, r.id
     """, (json.dumps(sheet_ids),)):
         name = _machine_name(value)
+        if not name:  # only blanks ("\t "): no machine written
+            continue
         found.setdefault(sheet_id, {}).setdefault(fold(name).replace(" ", ""), name)
     return {sheet_id: list(names.values()) for sheet_id, names in found.items()}
 
@@ -156,15 +161,18 @@ def _weight_summaries(conn: sqlite3.Connection, sheet_ids: list[int]) -> dict[in
 
 
 def weight_cell(summary: dict) -> dict:
-    """R4.2: `N lệch` (danger) when any row is over the limit, else `OK` when any row is ok, else `Đang tính…` while a
-    recheck is queued, else `—`. Máy Chia rows are no_rule checks, so they count as none of these."""
+    """R4.2 (amended): `Đang tính…` FIRST while a recheck is queued (it makes any older result stale), else `N lệch`
+    (danger) when any row is over the limit, else `OK` when any row is ok, else `—`. Máy Chia rows are no_rule checks,
+    so they count as none of these."""
+    if summary["pending"]:
+        return {"tone": "neutral", "label": "Đang tính…"}
     if summary["over"]:
         return {"tone": "danger", "label": f"{summary['over']} lệch"}
     if summary["ok"]:
         return {"tone": "success", "label": "OK"}
-    if summary["pending"]:
-        return {"tone": "neutral", "label": "Đang tính…"}
     return {"tone": "neutral", "label": "—"}
+
+
 UNCONFIRMED_FILTER = "unconfirmed"  # the status filter's choice for every sheet not yet Reviewed
 
 
@@ -213,7 +221,7 @@ def get_office_sheets(
     elif machine:  # a sheet's own machine, or any machine written on a row of a Zalo sheet (R4.4)
         clauses.append(f"""(s.machine = ? OR (s.machine = '' AND s.form = ? AND EXISTS (
             SELECT 1 FROM rows r JOIN cells c ON c.row_id = r.id AND c.field = 'machine'
-            WHERE r.sheet_id = s.id AND r.invalid = 0 AND (TRIM(c.value) = ? OR {ROW_MACHINE_SQL} = ?))))""")
+            WHERE r.sheet_id = s.id AND r.invalid = 0 AND ({TRIM_SQL} = ? OR {ROW_MACHINE_SQL} = ?))))""")
         params += [machine, ZALO_FORM, machine.strip(), WRITTEN_MACHINE.sub("", machine).upper()]
     if production_date:
         clauses.append("s.production_date = ?")
