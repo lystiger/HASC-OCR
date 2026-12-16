@@ -7,12 +7,13 @@ import tempfile
 import unittest
 
 from openpyxl import load_workbook
+from openpyxl.utils.cell import coordinate_from_string
 from pypdf import PdfReader
 
 from hasc.excel import build_daily_report, daily_report_filename
 from hasc.db import create_photo, create_sheet
 from hasc.excel.book import EmptyPeriod, build_book, month_of, unconfirmed_count, week_of
-from hasc.excel.daily_report import OVER_LIMIT_NOTE, PENDING_NOTE, UNCONFIRMED_WARNING
+from hasc.excel.daily_report import NO_ROLLS, OVER_LIMIT_NOTE, PENDING_NOTE, UNCONFIRMED_WARNING
 from tests import daily_golden
 from tests import test_daily_report as daily
 from tests.book_kit import FORM, Days, alpha, lines_of
@@ -23,13 +24,56 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class A1FrozenOutput(unittest.TestCase):
-    def test_a1_clean_false_writes_the_same_sheet_as_1923b76_for_every_fixture_day(self):
+    @staticmethod
+    def frozen_lines(sheet):
+        """(shift, machine, customer, film, code, kg, rolls, note) of every line in the frozen 1923b76 dump, and its three
+        bottom totals (film kg, rolls, bag kg)."""
+        cells = {tuple(coordinate_from_string(c[0])[::-1]): c[1] for c in sheet["cells"]}
+        rows = sorted({row for row, _ in cells})
+        shift, lines, totals = None, [], {}
+        for row in rows:
+            first = cells.get((row, "A"))
+            if str(first).startswith("Ca sản xuất: "):
+                shift = int(first[-1])
+            elif str(first).startswith("TỔNG"):
+                totals[first] = cells.get((row, "E")) if "SỐ CUỘN" not in first else cells.get((row, "G"))
+            elif shift and cells.get((row, "E")) is not None and cells.get((row, "A")) != "Máy":
+                lines.append((shift, first, cells.get((row, "B")), cells.get((row, "C")), cells.get((row, "D")),
+                              cells[(row, "E")], cells.get((row, "G")), cells.get((row, "I"))))
+        return lines, totals
+
+    @staticmethod
+    def now_lines(ws):
+        lines, shift = [], None
+        for row in range(1, ws.max_row + 1):
+            first = ws.cell(row, 1).value
+            if str(first).startswith("Ca sản xuất: "):
+                shift = int(first[-1])
+            elif shift and first not in ("Máy", "Tổng cộng", NO_ROLLS) and ws.cell(row, 5).value is not None:
+                lines.append((shift, first, *(None if ws.cell(row, c).value in ("—", "") else ws.cell(row, c).value
+                                              for c in (2, 3, 4, 5, 7, 9))))
+        return lines
+
+    def test_a1_clean_false_still_counts_every_line_and_total_of_1923b76_for_every_fixture_day(self):
+        # v2.1.5 changes the look of the working daily on purpose, never what is counted: every line (machine,
+        # customer, film, code, kg, rolls, note) and the three old bottom totals of the frozen dump are still there.
         frozen = json.loads(GOLDEN.read_text(encoding="utf-8"))
         self.assertEqual(set(frozen), set(daily_golden.SCENARIOS))
         for name in daily_golden.SCENARIOS:
             with self.subTest(name):
-                self.assertEqual(daily_golden.dump_scenario(name), frozen[name])
-                self.assertEqual(daily_golden.dump_scenario(name, clean=False), frozen[name])
+                old_lines, old_totals = self.frozen_lines(frozen[name])
+                test = daily_golden.Fixture()
+                test.setUp()
+                try:
+                    daily_golden.SCENARIOS[name](test)
+                    ws = build_daily_report(test.conn, daily.DAY, clean=False).active
+                finally:
+                    test.doCleanups()
+                self.assertEqual(self.now_lines(ws), [tuple(None if v == "" else v for v in line) for line in old_lines])
+                cards = {ws.cell(5, c).value: ws.cell(6, c).value for c in range(1, ws.max_column + 1) if ws.cell(5, c).value}
+                self.assertEqual(cards["Cuộn màng (kg)"], old_totals["TỔNG KHỐI CUỘN MÀNG (KG)"])
+                self.assertEqual(cards["Số cuộn"], old_totals["TỔNG SỐ CUỘN"])
+                self.assertEqual(cards.get("Túi (kg)", 0), old_totals["TỔNG SẢN LƯỢNG TÚI (KG)"])
 
     def test_a1_the_frozen_days_do_carry_the_notes_clean_mode_removes(self):
         notes = {c[1] for name, sheet in json.loads(GOLDEN.read_text(encoding="utf-8")).items() for c in sheet["cells"]}
@@ -48,6 +92,7 @@ class A2CleanDaily(unittest.TestCase):
     sheet = daily.DailyReport.sheet
     roll = daily.DailyReport.roll
     block = daily.DailyReport.block
+    cards = daily.DailyReport.cards
 
     def build(self, clean=True):
         path = self.root / "report.xlsx"
@@ -69,16 +114,14 @@ class A2CleanDaily(unittest.TestCase):
         self.seed_two_reviewed_one_not()
         ws = self.build()
         # Form A kg: 86.4 + 86.6 + 100 + 25 = 298; rolls 4. The needs_review sheet adds 999 and 50 in the working report.
-        totals = {ws.cell(r, 1).value: ws.cell(r, 5).value for r in range(1, ws.max_row + 1)}
-        self.assertAlmostEqual(totals["TỔNG KHỐI CUỘN MÀNG (KG)"], 298)
-        rolls = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == "TỔNG SỐ CUỘN")
-        self.assertEqual(ws.cell(rolls, 7).value, 4)
-        self.assertEqual(totals["TỔNG SẢN LƯỢNG TÚI (KG)"], 0)
+        cards = self.cards(ws)
+        self.assertAlmostEqual(cards["Cuộn màng (kg)"], 298)
+        self.assertEqual(cards["Số cuộn"], 4)
+        self.assertNotIn("Túi (kg)", cards, "no bag kg: the card is not shown")
         self.assertEqual(sorted(row[1] for row in lines_of(ws) if row[1] in ("Alpha", "Beta", "Gamma")), ["Alpha", "Alpha", "Beta"])
         self.assertEqual(self.block(ws, 1)[2][4], 173)
         working = self.build(clean=False)
-        self.assertAlmostEqual({working.cell(r, 1).value: working.cell(r, 5).value for r in range(1, working.max_row + 1)}
-                               ["TỔNG KHỐI CUỘN MÀNG (KG)"], 1347)
+        self.assertAlmostEqual(self.cards(working)["Cuộn màng (kg)"], 1347)
 
     def test_a2_no_line_says_chua_xac_nhan_in_clean_mode_and_the_working_report_still_does(self):
         self.seed_two_reviewed_one_not()
@@ -104,8 +147,8 @@ class A2CleanDaily(unittest.TestCase):
         sheet, photo = self.sheet("T1", 1, self.an, status="in_review")
         self.roll(sheet, photo, 40, "Alpha", "GT", 40, 500, 1500)
         ws = self.build()
-        self.assertEqual(ws.cell(ws.max_row - 2, 5).value, 0)
-        self.assertEqual(ws.cell(ws.max_row - 1, 7).value, 0)
+        self.assertEqual((self.cards(ws)["Cuộn màng (kg)"], self.cards(ws)["Số cuộn"]), (0, 0))
+        self.assertEqual(self.block(ws, 1)[2][0], "T1", "bản in still lists every machine")
 
 
 class A3OverLimitNote(Days, unittest.TestCase):
@@ -194,12 +237,13 @@ class A4A5Book(Days, unittest.TestCase):
             sheet, photo = self.sheet(date(2026, 12, 12), status="needs_review", page_no=page)
             self.roll(sheet, photo, 70)
         wb = self.book(date(2026, 12, 1), date(2026, 12, 31))
-        self.assertEqual(wb.sheetnames, ["03-12", "09-12", "17-12"])
+        self.assertEqual(wb.sheetnames, ["Tổng hợp", "03-12", "09-12", "17-12"])
         for ws in wb:
             self.assertEqual(self.warning_of(ws), "2 biểu mẫu chưa xác nhận trên hệ thống, hãy xác nhận trước khi in\n"
                                                   "Ngày chưa có báo cáo đã xác nhận: 12/12")
-        self.assertEqual(wb["09-12"]["A3"].value, "Ngày sản xuất: 09/12/2026")
-        self.assertEqual(wb["03-12"]["A1"].value, "BÁO CÁO SẢN XUẤT NGÀY")
+        self.assertEqual(wb["09-12"]["A2"].value, "BÁO CÁO SẢN XUẤT NGÀY 09/12/2026")
+        self.assertEqual(wb["03-12"]["A2"].value, "BÁO CÁO SẢN XUẤT NGÀY 03/12/2026")
+        self.assertEqual(wb["Tổng hợp"]["A4"].value, wb["03-12"]["A4"].value, "the summary carries the same warning")
 
     def test_a4_d10_days_with_sheets_but_none_confirmed_are_listed_in_date_order(self):
         self.reviewed_day(date(2026, 12, 3))
@@ -259,7 +303,7 @@ class A4A5Book(Days, unittest.TestCase):
         self.reviewed_day(date(2026, 11, 30))
         sheet, photo = self.sheet(date(2027, 1, 1), status="needs_review")
         wb = self.book(date(2026, 12, 1), date(2026, 12, 31))
-        self.assertEqual(wb.sheetnames, ["03-12"])
+        self.assertEqual(wb.sheetnames, ["Tổng hợp", "03-12"])
         self.assertIsNone(self.warning_of(wb["03-12"]))
 
     def test_a4_each_sheet_is_the_clean_daily_of_its_day(self):
@@ -297,13 +341,13 @@ class A4A5Book(Days, unittest.TestCase):
             self.reviewed_day(date(2026, 12, day))
         week = week_of(date(2026, 12, 16))
         wb = self.book(week.first, week.last)
-        self.assertEqual(wb.sheetnames, ["14-12", "16-12", "20-12"])
+        self.assertEqual(wb.sheetnames, ["Tổng hợp", "14-12", "16-12", "20-12"])
 
     def test_a5_a_week_across_the_new_year_names_its_sheets_by_day_and_month(self):
         for day in (date(2026, 12, 31), date(2027, 1, 3)):
             self.reviewed_day(day)
         week = week_of(date(2027, 1, 1))
-        self.assertEqual(self.book(week.first, week.last).sheetnames, ["31-12", "03-01"])
+        self.assertEqual(self.book(week.first, week.last).sheetnames, ["Tổng hợp", "31-12", "03-01"])
 
     def test_a5_a_month_runs_from_day_1_to_the_last_day_and_february_knows_leap_years(self):
         for year, month, last in ((2028, 2, 29), (2027, 2, 28), (2100, 2, 28), (2000, 2, 29), (2026, 12, 31), (2026, 11, 30)):
@@ -314,7 +358,7 @@ class A4A5Book(Days, unittest.TestCase):
         for day in (date(2028, 1, 31), date(2028, 2, 1), date(2028, 2, 29), date(2028, 3, 1)):
             self.reviewed_day(day)
         period = month_of(2028, 2)
-        self.assertEqual(self.book(period.first, period.last).sheetnames, ["01-02", "29-02"])
+        self.assertEqual(self.book(period.first, period.last).sheetnames, ["Tổng hợp", "01-02", "29-02"])
 
     def test_a5_the_file_names(self):
         self.assertEqual(week_of(date(2026, 12, 16)).filename, "bao-cao-tuan-2026-12-14-ban-in.xlsx")
@@ -351,9 +395,12 @@ class A7PrintFit(Days, unittest.TestCase):
         for ws in wb:
             self.assertEqual((ws.page_setup.fitToWidth, ws.page_setup.fitToHeight), (1, 1))
 
-    def test_a7_the_working_daily_still_fits_one_page_wide_and_as_many_tall_as_it_needs(self):
-        ws = build_daily_report(self.conn, date(2026, 12, 1)).active
-        self.assertEqual((ws.page_setup.fitToWidth, ws.page_setup.fitToHeight), (1, 0))
+    def test_a7_the_working_daily_fits_one_page_wide_and_tall_like_every_book_day(self):
+        # v2.1.5 (R1.7): the daily download is one A4 page, as the book's days were since v2.1.2.
+        for clean in (False, True):
+            ws = build_daily_report(self.conn, date(2026, 12, 1), clean=clean).active
+            self.assertEqual((ws.page_setup.fitToWidth, ws.page_setup.fitToHeight), (1, 1))
+            self.assertTrue(ws.sheet_properties.pageSetUpPr.fitToPage)
 
     def test_a7_the_committed_print_proofs_are_one_a4_page_each(self):
         for name in ("book-day-libreoffice.pdf", "book-day.pdf"):

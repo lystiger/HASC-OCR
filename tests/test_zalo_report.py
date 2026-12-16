@@ -53,8 +53,8 @@ class ZaloReport(unittest.TestCase):
         self.assertEqual(found[("T1", "Alpha")][4:7:2], [150, 2])
         self.assertEqual(found[("T6", "Beta")][4:7:2], [70, 1])
         self.assertEqual(found[(UNKNOWN_MACHINE, "Gamma")][4:7:2], [5, 1])
-        totals = {ws.cell(r, 1).value: ws.cell(r, 5).value for r in range(1, ws.max_row + 1)}
-        self.assertEqual(totals["TỔNG KHỐI CUỘN MÀNG (KG)"], 225)
+        self.assertEqual(daily.DailyReport.cards(self, ws)["Cuộn màng (kg)"], 225)
+        self.assertEqual(daily.DailyReport.shift_total(self, ws, 1), (225, 4))
 
     def test_a_shift_without_unknown_rows_has_no_unknown_line(self):
         self.seed_zalo()
@@ -73,7 +73,7 @@ class ZaloReport(unittest.TestCase):
         self.roll(second, photo2, 20, None, None, None, None, machine="T1")
         ws = self.build()
         rows = [row for row in self.block(ws, 1)[2:] if row[0] == "T1"]
-        self.assertEqual(sorted((row[1] or "", row[4]) for row in rows), [("", 20), ("Alpha", 10)])
+        self.assertEqual(sorted((row[1], row[4]) for row in rows), [("Alpha", 10), ("—", 20)])  # a missing customer shows "—"
 
     def test_zalo_rows_of_one_sheet_carry_product_details_down(self):
         sheet, photo = self.zalo_sheet()

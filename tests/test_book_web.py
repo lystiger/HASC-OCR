@@ -68,13 +68,13 @@ class A3A8Endpoints(Web):
         self.reviewed_day(date(2026, 12, 20))
         res = self.clients["boss"].get("/api/book?period=week&date=2026-12-16")
         self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-tuan-2026-12-14-ban-in.xlsx"')
-        self.assertEqual(self.workbook(res).sheetnames, ["14-12", "20-12"])
+        self.assertEqual(self.workbook(res).sheetnames, ["Tổng hợp", "14-12", "20-12"])
 
     def test_a3_the_month_book_endpoint_names_the_file_by_month(self):
         self.reviewed_day(date(2028, 2, 29))
         res = self.clients["admin"].get("/api/book?period=month&month=2028-02")
         self.assertEqual(self.disposition(res), 'attachment; filename="bao-cao-thang-2028-02-ban-in.xlsx"')
-        self.assertEqual(self.workbook(res).sheetnames, ["29-02"])
+        self.assertEqual(self.workbook(res).sheetnames, ["Tổng hợp", "29-02"])
 
     def test_a6_an_empty_period_gives_no_file(self):
         sheet, photo = self.sheet(date(2026, 12, 15), status="needs_review")
@@ -211,7 +211,7 @@ class A6A9Screen(Web):
         res = self.clients["employee"].get("/office/book?period=month&year=2023&month=2", follow_redirects=False)
         self.assertEqual(res.status_code, 303)
         self.assertEqual(res.headers["location"], "/api/book?period=month&month=2023-02")
-        self.assertEqual(self.workbook(self.clients["employee"].get(res.headers["location"])).sheetnames, ["10-02"])
+        self.assertEqual(self.workbook(self.clients["employee"].get(res.headers["location"])).sheetnames, ["Tổng hợp", "10-02"])
 
     def test_a9_f02_a_bad_year_and_month_pair_is_422(self):
         for query in ("year=2023&month=13", "year=2023&month=0", "year=2023&month=ab", "year=2023&month=", "year=2023",
@@ -360,7 +360,7 @@ class TestR2Findings(Web):
         create_sheet(self.conn, form=FORM, machine="T1", production_date="2026-12-2", shift=1, page_no=1,
                      status="received")
         res = self.clients["employee"].get("/api/book?period=month&month=2026-12")
-        self.assertEqual(self.workbook(res).sheetnames, ["05-12"])
+        self.assertEqual(self.workbook(res).sheetnames, ["Tổng hợp", "05-12"])
 
 
 class Migration018(unittest.TestCase):
@@ -398,5 +398,5 @@ class UnpaddedLeftover(Web):
         sheet = create_sheet(self.conn, form=FORM, machine="T1", production_date="2026-12-2", shift=1, page_no=1,
                              status="reviewed")
         wb = self.workbook(self.clients["employee"].get("/api/book?period=month&month=2026-12"))
-        self.assertEqual(wb.sheetnames, ["05-12"])
+        self.assertEqual(wb.sheetnames, ["Tổng hợp", "05-12"])
         self.assertNotIn("02/12", str(wb["05-12"]["A4"].value))

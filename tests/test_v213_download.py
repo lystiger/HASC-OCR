@@ -13,7 +13,9 @@ DAY = date(2026, 12, 14)
 
 
 def values(ws):
-    return [[c.value for c in row] for row in ws.iter_rows()]
+    """Every row's values without trailing empty cells (a saved sheet may report one empty column more than a built one)."""
+    rows = [[c.value for c in row] for row in ws.iter_rows()]
+    return [row[:len(row) - next((i for i, v in enumerate(reversed(row)) if v is not None), len(row))] for row in rows]
 
 
 class OneForm(Web):
@@ -139,7 +141,7 @@ class AllBook(Web):
             res = self.clients["boss"].get(url)
             self.assertEqual(self.disposition(res), f'attachment; filename="{name}"')
             wb = self.workbook(res)
-            self.assertEqual(wb.sheetnames, ["14-12", "16-12"], url)
+            self.assertEqual(wb.sheetnames, ["Tổng hợp", "14-12", "16-12"], url)
             ws = wb["16-12"]
             self.assertEqual(alpha(ws)[4], 25)
             cells = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
@@ -152,7 +154,7 @@ class AllBook(Web):
         sheet, photo = self.sheet(date(2026, 12, 16), status="needs_review")
         self.roll(sheet, photo, 25)
         wb = self.workbook(self.clients["boss"].get("/api/book?period=week&date=2026-12-14"))
-        self.assertEqual(wb.sheetnames, ["14-12"])
+        self.assertEqual(wb.sheetnames, ["Tổng hợp", "14-12"])
         self.assertIn(UNCONFIRMED_WARNING.format(1).splitlines()[0], wb["14-12"]["A4"].value)
         self.assertIn("16/12", wb["14-12"]["A4"].value)
 

@@ -16,7 +16,7 @@ from hasc.db import (
     upsert_cell,
 )
 from hasc.excel import build_daily_report, daily_report_filename
-from hasc.excel.daily_report import HEADINGS, MACHINES, PENDING_NOTE, UNCLEAR_MACHINE_NOTE, UNREAD_NOTE
+from hasc.excel.daily_report import HEADINGS, MACHINES, PENDING_NOTE, TOTAL, UNCLEAR_MACHINE_NOTE, UNREAD_NOTE
 
 DAY = date(2026, 12, 1)
 FORM = "BMMT01-2022/HASC"
@@ -52,16 +52,26 @@ class DailyReport(unittest.TestCase):
             if value is not None:
                 upsert_cell(self.conn, row_id, field, str(value), source_photo_id=photo_id)
 
-    def build(self):
+    def build(self, clean=False):
         path = self.root / "report.xlsx"
-        build_daily_report(self.conn, DAY).save(path)
+        build_daily_report(self.conn, DAY, clean=clean).save(path)
         return load_workbook(path)["Báo cáo"]
 
     def block(self, ws, shift):
-        """Rows from the shift's header down to the blank row that ends the block."""
+        """Rows from the shift's title down to its last line, before the bold total row (v2.1.5: the total row ends it)."""
         start = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == f"Ca sản xuất: {shift}")
-        end = next(r for r in range(start + 1, ws.max_row + 2) if ws.cell(r, 1).value is None)
+        end = next(r for r in range(start + 1, ws.max_row + 2) if ws.cell(r, 1).value in (None, TOTAL))
         return [[ws.cell(r, c).value for c in range(1, 11)] for r in range(start, end)]
+
+    def shift_total(self, ws, shift):
+        """The bold total row under the shift's table: (kg, rolls)."""
+        start = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == f"Ca sản xuất: {shift}")
+        row = next(r for r in range(start + 1, ws.max_row + 1) if ws.cell(r, 1).value == TOTAL)
+        return ws.cell(row, 5).value, ws.cell(row, 7).value
+
+    def cards(self, ws):
+        """The total cards under the title: label -> number (the labels sit on row 5, the numbers on row 6)."""
+        return {ws.cell(5, c).value: ws.cell(6, c).value for c in range(1, ws.max_column + 1) if ws.cell(5, c).value}
 
     def seed(self):
         # Ca 1, T1, reviewed: two customers on one sheet; Alpha's four rolls sum to 345.
@@ -105,23 +115,27 @@ class DailyReport(unittest.TestCase):
     def test_title_date_and_shift_blocks(self):
         self.seed()
         ws = self.build()
-        self.assertEqual(ws["A1"].value, "BÁO CÁO SẢN XUẤT NGÀY")
-        self.assertEqual(ws["A2"].value, "No: HASC281224")
-        self.assertEqual(ws["A3"].value, "Ngày sản xuất: 01/12/2026")
+        self.assertEqual(ws["A1"].value, "HASC (Vietnam.Co.Ltd)")
+        self.assertEqual(ws["A2"].value, "BÁO CÁO SẢN XUẤT NGÀY 01/12/2026")
+        self.assertEqual(ws["H1"].value, "No: HASC281224")
+        self.assertEqual(ws["H2"].value, "Tất cả")
         ca1 = self.block(ws, 1)
         ca2 = self.block(ws, 2)
         self.assertEqual(ca1[0][0], "Ca sản xuất: 1")
         self.assertEqual(ca1[0][3], "Trưởng ca: an")
         self.assertEqual(ca2[0][3], "Trưởng ca: binh")
-        self.assertEqual(ca1[1][:10], list(HEADINGS))
+        self.assertEqual(ca1[1][:10], list(HEADINGS[:-1]) + [None], "tất cả has no signature column")
 
-    def test_machine_sections_in_order_and_empty_ones_still_printed(self):
+    def test_ban_in_keeps_every_machine_and_the_signature_column_and_tat_ca_hides_empty_machines(self):
         self.seed()
-        ws = self.build()
-        machines = [line[0] for line in self.block(ws, 1)[2:]]
-        self.assertEqual(machines, ["T1", "T1", "T6", "T2", "T3", "M1", "M2", "M3"])
-        ca2_machines = [line[0] for line in self.block(ws, 2)[2:]]
-        self.assertEqual(ca2_machines, list(MACHINES))
+        every = self.build()
+        self.assertEqual([line[0] for line in self.block(every, 1)[2:]], ["T1", "T1", "T3"])
+        self.assertEqual([line[0] for line in self.block(every, 2)[2:]], ["T6"])
+        printout = self.build(clean=True)
+        self.assertEqual((printout["I1"].value, printout["I2"].value), ("No: HASC281224", "Bản in"))
+        self.assertEqual(self.block(printout, 1)[1][:10], list(HEADINGS))
+        self.assertEqual([line[0] for line in self.block(printout, 1)[2:]], ["T1", "T1", "T6", "T2", "T3", "M1", "M2", "M3"])
+        self.assertEqual([line[0] for line in self.block(printout, 2)[2:]], list(MACHINES))
 
     def test_one_line_per_customer_and_product_with_summed_weight(self):
         self.seed()
@@ -162,18 +176,27 @@ class DailyReport(unittest.TestCase):
         for line in self.block(ws, 1)[2:] + self.block(ws, 2)[2:]:
             if line[4] is not None:
                 self.assertIsInstance(line[4], int | float)
-        self.assertIsInstance(ws.cell(row=ws.max_row, column=5).value, int | float)
+        for shift in (1, 2):
+            self.assertTrue(all(isinstance(v, int | float) for v in self.shift_total(ws, shift)))
+        self.assertTrue(all(isinstance(v, int | float) for v in self.cards(ws).values()))
 
-    def test_totals_at_the_bottom(self):
+    def test_cards_hold_the_numbers_the_bottom_block_used_to_hold_and_the_shift_totals_add_up_to_them(self):
         self.seed()
         ws = self.build()
-        totals = {ws.cell(r, 1).value: r for r in range(1, ws.max_row + 1) if str(ws.cell(r, 1).value).startswith("TỔNG")}
-        self.assertEqual(set(totals), {"TỔNG KHỐI CUỘN MÀNG (KG)", "TỔNG SỐ CUỘN", "TỔNG SẢN LƯỢNG TÚI (KG)"})
-        # Form A kg: 345 (T1 Ca 1) + 30.75 (T1 Ca 1) + 125 (T6 Ca 2). Rolls: 4 + 2 + 2 form A, 1 back.
-        # Back side kg: 50.
-        self.assertAlmostEqual(ws.cell(totals["TỔNG KHỐI CUỘN MÀNG (KG)"], 5).value, 500.75)
-        self.assertEqual(ws.cell(totals["TỔNG SỐ CUỘN"], 7).value, 9)
-        self.assertEqual(ws.cell(totals["TỔNG SẢN LƯỢNG TÚI (KG)"], 5).value, 50)
+        # Form A kg: 345 (T1 Ca 1) + 30.75 (T1 Ca 1) + 125 (T6 Ca 2). Rolls: 4 + 2 + 2 form A, 1 back. Back side kg: 50.
+        cards = self.cards(ws)
+        self.assertEqual(list(cards), ["Cuộn màng (kg)", "Số cuộn", "Túi (kg)", "Số máy chạy"])
+        self.assertAlmostEqual(cards["Cuộn màng (kg)"], 500.75)
+        self.assertEqual(cards["Số cuộn"], 9)
+        self.assertEqual(cards["Túi (kg)"], 50)
+        self.assertEqual(cards["Số máy chạy"], 3)
+        kg = sum(self.shift_total(ws, shift)[0] for shift in (1, 2))
+        rolls = sum(self.shift_total(ws, shift)[1] for shift in (1, 2))
+        self.assertAlmostEqual(kg, cards["Cuộn màng (kg)"] + cards["Túi (kg)"])
+        self.assertEqual(rolls, cards["Số cuộn"])
+        self.assertEqual((self.shift_total(ws, 1), self.shift_total(ws, 2)), ((425.75, 7), (125, 2)))
+        for text in ("TỔNG KHỐI CUỘN MÀNG (KG)", "TỔNG SỐ CUỘN", "TỔNG SẢN LƯỢNG TÚI (KG)"):
+            self.assertNotIn(text, [ws.cell(r, 1).value for r in range(1, ws.max_row + 1)], "the bottom block is gone")
 
     def test_invalid_rows_and_invalid_photos_are_left_out(self):
         self.seed()
@@ -185,14 +208,21 @@ class DailyReport(unittest.TestCase):
         mark_photo_invalid(self.conn, bad_photo, self.an)
         ws = self.build()
         self.assertEqual(next(line for line in self.block(ws, 1) if line[1] == "Alpha")[4], 345)
-        self.assertEqual([line for line in self.block(ws, 1) if line[0] == "M2"], [["M2"] + [None] * 9])
+        self.assertEqual([line for line in self.block(ws, 1) if line[0] == "M2"], [], "tất cả hides a machine with no roll")
+        self.assertEqual([line for line in self.block(self.build(clean=True), 1) if line[0] == "M2"], [["M2"] + [None] * 9])
 
-    def test_empty_day_prints_every_section_and_zero_totals(self):
+    def test_empty_day_says_there_is_no_roll_and_prints_zero_totals(self):
         ws = self.build()
-        self.assertEqual(ws.cell(row=ws.max_row - 2, column=5).value, 0)
-        self.assertEqual(ws.cell(row=ws.max_row - 1, column=7).value, 0)
-        self.assertEqual(ws.cell(row=ws.max_row, column=5).value, 0)
+        self.assertEqual(self.cards(ws), {"Cuộn màng (kg)": 0, "Số cuộn": 0, "Số máy chạy": 0})
+        for shift in (1, 2):
+            self.assertEqual([line[0] for line in self.block(ws, shift)[2:]], ["Không có cuộn nào"])
+            self.assertEqual(self.shift_total(ws, shift), (0, 0))
+
+    def test_empty_day_in_ban_in_still_lists_every_machine(self):
+        ws = self.build(clean=True)
         self.assertEqual([line[0] for line in self.block(ws, 1)[2:]], list(MACHINES))
+        self.assertEqual(self.cards(ws), {"Cuộn màng (kg)": 0, "Số cuộn": 0, "Số máy chạy": 0, "Lệch cân": 0})
+        self.assertEqual(self.shift_total(ws, 2), (0, 0))
 
     def test_rolls_86_4_86_6_86_86_sum_to_345(self):
         sheet_id, photo_id = self.sheet("T1", 1, self.an)
@@ -292,10 +322,8 @@ class DailyReport(unittest.TestCase):
         self.roll(sheet_id, photo_id, 10, "Alpha", "GT", 40, 500, 1500, machine="T6")
         self.roll(sheet_id, photo_id, 20, "Beta", "PE", 30, 600, 1200, machine="T1")
         ws = self.build()
-        total = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == "TỔNG KHỐI CUỘN MÀNG (KG)")
-        self.assertEqual(ws.cell(total, 5).value, 30)
-        rolls = next(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value == "TỔNG SỐ CUỘN")
-        self.assertEqual(ws.cell(rolls, 7).value, 2)
+        self.assertEqual((self.cards(ws)["Cuộn màng (kg)"], self.cards(ws)["Số cuộn"]), (30, 2))
+        self.assertEqual(self.shift_total(ws, 1), (30, 2))
 
     def test_filename(self):
         self.assertEqual(daily_report_filename(DAY), "HASC_BaoCaoNgay_2026-12-01.xlsx")
