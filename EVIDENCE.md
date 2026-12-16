@@ -925,3 +925,96 @@ Words worth a second look: the working `Kế hoạch 0,0244 kg/m × 3190 m = 77,
 - **Requeue.** The v2.1.4 pass is its own function `requeue_kg_per_m` with its own marker `weight_requeue_kg_per_m_v2_1_4`; v2.1.3's `requeue_no_plan` is unchanged in behaviour (both now go through one helper `_requeue_once`). The worker runs each step on its own: one that fails is retried next pass and never skips the other. The log line says which step: `Weight recheck (kg per metre): N sheets queued once`. A sheet already queued by the v2.1.3 step is counted again by the v2.1.4 step (it is queued once).
 - **`_shadow` is untouched.** It keeps its own copy of the rate maths, as the brief says not to touch it; the live target uses exact `Fraction` arithmetic while the untouched `_shadow` keeps its 28-digit `Decimal` arithmetic, so the two agree for normal inputs and can differ in the last `Decimal` digit at an exact repeating-rate boundary (for example `30/1066 × 1066`).
 - **Not done:** SKU master, Mã lệnh, choosing between lines by metres, any `_shadow` change (out of scope). Acceptance 9 is the orchestrator's PC check. No real network or paid AI call, no real data.
+
+## PR: v2.1.5 gate-turn + report downloads
+
+Branch `feat/v2.1.5` from `e5715d0`. Slice 1 (gate-turn, commits first) then slice 2 (report downloads). `ORCHESTRATOR` rows are not mine to run. Renders: **no LibreOffice in the sandbox**, so the real one-A4-page proof is UNPROVEN here (see slice 2 Acceptance 1).
+
+### Slice 1 gate-turn
+
+| Line | Proof | Result |
+|---|---|---|
+| Acc 1 bad date on the turned read, good on the second | `tests/test_gate_turn.py` `test_a_bad_date_on_the_upside_down_read_is_filed_from_the_second_read` (2 `gate_calls` rows, key 19/10 Ca 1, no `zalo_unsure`, photo turn 180) | PASS |
+| Acc 2 `turn=none` / no turn = one call | `test_no_turn_or_turn_none_is_one_call`, `test_an_unknown_turn_word_is_one_call` | PASS |
+| Acc 3 second reply malformed / error / cap | `test_a_malformed_second_reply_files_from_the_first`, `test_a_failed_second_call_files_from_the_first`, `test_a_cap_that_leaves_one_call_reads_once_and_the_next_photo_waits` | PASS |
+| Acc 4 no third call | `test_a_second_reply_that_is_also_turned_makes_no_third_call` (second reply 180, left, right) | PASS |
+| Acc 5 real gate | ORCHESTRATOR | not run |
+| Acc 6 web | `tests/test_date_confirm.py` (button, open and confirmed sheet, operator 403, same-value save, idempotent); `evidence/v2.1.5/date-warning-1280.png`, `date-warning-390.png`, `date-confirmed-1280.png` (made by `scripts/gate_turn_walkthrough.py`, which also checks the button sits inside the alert and the window) | PASS |
+| Acc 7 `./scripts/check` | see end of this section | see below |
+| Acc 8 PC | ORCHESTRATOR (post release) | not run |
+| P1 F3 corrected key files like a first reply | `SecondReadFilesLikeAFirstRead`: same fingerprint is `resend`, other fingerprint is the next page, a second read that is a back is filed as a back | PASS |
+| P1 F4 cap | fresh `clock()` and `_dispatches_on` before the second dispatch; `test_a_cap_that_leaves_one_call...` (one row, next photo `over_cap`), `test_the_cap_is_counted_again_when_the_vietnam_day_changes_before_the_second_read` | PASS |
+| P1 F5 turns | `test_each_turn_sends_the_second_read_the_photo_turned_that_way` (non-square photo, marked corner: size swap for left/right, corner moves for 180, left, right) | PASS |
+| P1 F6 `date-ok` route | `require_role("move_sheet")`, any status, event `date_confirmed` only when the warning is open, 303 `?date_ok=1`, no sheet change (`test_it_works_on_a_confirmed_sheet`, `test_without_an_open_warning...`) | PASS |
+| P1 F7 same-value save | `test_saving_the_move_form_with_the_same_values_clears_the_warning` (no `sheet_moved`), `test_saving_the_same_values_without_a_warning_records_nothing` | PASS |
+| P2 F13 traces | second call is a normal `_dispatch` (own `gate_calls` row, own `traces.links`); `test_the_second_dispatch_has_its_own_row_and_trace_link` | PASS |
+| P3 r2 F1 banner | `Đã ghi nhận ngày / ca đúng` (`?date_ok=1`), asserted in `test_the_alert_has_the_button...` | PASS |
+| P2 r2 F2 crash after second dispatch | no extra code; row stays `delivered`, the call stays counted | by design |
+
+Changed existing tests (slice 1): `tests/test_zalo_gate.py`, four tests that send a `turn` of `left` or `180` now queue the second reply the photo now gets (`test_agreeing_front_becomes_page_one...`, `test_resend_attaches_to_the_first_sheet...`, `test_back_within_30_minutes...`, `test_full_read_of_a_gated_photo_makes_no_turn_call`). Without it the fake transport ran dry, the second call failed and the test passed by accident. No assertion was loosened.
+
+### Slice 2 report downloads
+
+| Line | Proof | Result |
+|---|---|---|
+| Acc 1 renders | `scripts/report_fixture.py` makes `evidence/v2.1.5/renders/daily-ban-in.xlsx`, `daily-tat-ca.xlsx`, `month-ban-in.xlsx`, `month-tat-ca.xlsx` (invented data). **No `soffice` here: PDF page count UNPROVEN.** I looked at every page of all four files in `*-preview-NN.png` (14 pages), drawn by `scripts/report_preview.py` from the cell data in Chromium, which is **not** a LibreOffice render: it only shows layout and cut text. `contact-daily.png` puts bản in and tất cả side by side. Seen: every sheet one page at 64 to 100 % scale, nothing cut, "chưa rõ máy" fits after widening column A to 13. Orchestrator: render the four files with `soffice --headless --convert-to pdf`, count one page per sheet, put the contact sheet next to the Unigreen PDFs | PARTLY PROVEN, real render ORCHESTRATOR |
+| Acc 2 card totals = shift totals = today's numbers, numeric | `test_cards_hold_the_numbers_the_bottom_block_used_to_hold_and_the_shift_totals_add_up_to_them`, `test_numbers_are_real_numbers`, `test_a1_clean_false_still_counts_every_line_and_total_of_1923b76_for_every_fixture_day` (every line and the three old totals of the frozen v2.1.1 dump, all six fixture days) | PASS |
+| Acc 3 alert font, no data fill | `test_an_over_limit_line_and_a_line_with_no_known_machine_get_the_alert_font_and_no_cell_is_filled` | PASS |
+| Acc 4 Q1 empty machine | `test_ban_in_keeps_every_machine_and_the_signature_column_and_tat_ca_hides_empty_machines`, `test_empty_day_says_there_is_no_roll...`, `test_empty_day_in_ban_in_still_lists_every_machine` | PASS |
+| Acc 5 words listed | table below | DONE |
+| Acc 6 `hasc/zalo/summary.py` output unchanged | `tests/test_report_look.py` `ZaloSummaryIsUntouched` against `tests/golden/zalo_summary_e5715d0.json`, which I made by running `summary_text` on the six fixture days from a `git archive e5715d0` tree and compared with `cmp` to this branch: byte-equal. `_collect`, `summary.py` and the constants it imports are not edited | PASS |
+| Acc 7 `./scripts/check` | see end of this section | see below |
+| Acc 8 Excel on the office PC | ORCHESTRATOR | not run |
+| P1 F1 bản in vs tất cả | `test_ban_in_and_tat_ca_differ_in_type_text_signature_column_and_footer_note`, `test_the_footer_has_three_signature_boxes...` | PASS |
+| P1 F2 `Tổng hợp` | `SummarySheet` (week and month, both scopes, both tables, bold total rows, sort, `Không rõ`, warning line, unclear-machine row) | PASS |
+| R1.2 cards | all five, Túi only above 0, Lệch cân only on bản in and red above 0 (`test_the_off_weight_card_is_red_only_above_zero_and_only_on_the_ban_in`) | PASS |
+| P2 F8 no fill | data cells only; the dark heading row is the one fill, `page.py` and `correction.py` untouched | PASS |
+| P2 F10 every book day uses the R1 look | `write_day` is the only day writer; `test_a4_each_sheet_is_the_clean_daily_of_its_day` | PASS |
+| P2 F11 one page | `test_a_daily_fits_one_a4_page_wide_and_tall`, `test_every_sheet_of_a_book_fits_one_a4_page`, `test_a7_*`; PDF page count UNPROVEN (above) | setup PASS, PDF ORCHESTRATOR |
+| P3 F12 words | table below | DONE |
+| P2 F9 test list | all items covered by the rows above | PASS |
+
+Changed existing tests (slice 2), each for an intended layout change, none weakening a count:
+- `tests/test_daily_report.py`: `build(clean=False)` and `block()` now stop before the bold total row; new helpers `shift_total`, `cards`. `test_title_date_and_shift_blocks` (title moved to `A2`, company in `A1`, type text, no signature column on tất cả). `test_machine_sections_in_order_and_empty_ones_still_printed` became `test_ban_in_keeps_every_machine...` (the old expected lists are the bản in lists; tất cả hides empty machines). `test_numbers_are_real_numbers` (totals are now in cards and total rows). `test_totals_at_the_bottom` became the cards test (same 500,75 / 9 / 50 values, plus the shift totals 425,75 / 7 and 125 / 2). `test_invalid_rows_and_invalid_photos_are_left_out` (M2 hidden on tất cả, still an empty row on bản in). `test_empty_day_prints_every_section_and_zero_totals` split in two (tất cả: `Không có cuộn nào`; bản in: every machine). `test_totals_count_every_row_once_across_machine_changes` (cards instead of the bottom block).
+- `tests/test_book.py`: `test_a1_clean_false_writes_the_same_sheet_as_1923b76...` was a byte-for-byte layout freeze of the old look; replaced by `test_a1_clean_false_still_counts_every_line_and_total_of_1923b76...` (same frozen file, compares every line and the three totals). A2 total checks read the cards (the 298 / 4 / 1347 values are unchanged; bag 0 means no Túi card). Sheet name lists gain `Tổng hợp`. `A3` of a day is now `A2` (title with date). `test_a7_the_working_daily_still_fits_one_page_wide_and_as_many_tall_as_it_needs` is now one page tall (R1.7).
+- `tests/test_zalo_report.py`: total via cards and shift total; an empty customer shows `—`.
+- `tests/test_daily_report_endpoint.py`: title cell `A2`.
+- `tests/test_book_web.py` (5 tests) and `tests/test_v213_download.py` (3 tests): sheet-name lists gain the first sheet `Tổng hợp`; `values()` in `test_v213_download.py` ignores trailing empty cells (a saved sheet reports one empty column more than a built one; the compared values are unchanged).
+
+New visible words (all Vietnamese; Lystiger to pick):
+
+| Word | Where |
+|---|---|
+| `Đã đúng` | button in the yellow date warning on the sheet page (shown to users who can move a sheet, also on confirmed sheets) |
+| `…sửa ở tab Thông tin nếu sai, hoặc bấm Đã đúng` | the warning text; when the sheet is confirmed (no move form) `…bấm Đã đúng nếu đúng` |
+| `Đã ghi nhận ngày / ca đúng` | green banner after pressing it |
+| `Đã kiểm tra ngày / ca` | history label of event `date_confirmed` |
+| `HASC (Vietnam.Co.Ltd)` | company line, top left of every report sheet |
+| `BÁO CÁO SẢN XUẤT NGÀY dd/mm/yyyy` | day title (was `BÁO CÁO SẢN XUẤT NGÀY` plus `Ngày sản xuất:` line, which is gone) |
+| `BÁO CÁO SẢN XUẤT TUẦN dd/mm–dd/mm/yyyy`, `BÁO CÁO SẢN XUẤT THÁNG mm/yyyy` | `Tổng hợp` title (a free range gets no TUẦN or THÁNG word) |
+| `Bản in`, `Tất cả` | download type, top right |
+| `Cuộn màng (kg)`, `Số cuộn`, `Túi (kg)`, `Số máy chạy`, `Lệch cân` | cards |
+| `Tổng cộng` | bold total row of each shift table and of both summary tables |
+| `Không có cuộn nào` | tất cả, a shift with no line |
+| `—` | a customer or film type missing on a line |
+| `Số liệu từ biểu mẫu đã xác nhận`, `Gồm cả biểu mẫu chưa xác nhận` | footer note (bản in, tất cả) |
+| `Người lập`, `Trưởng ca`, `Quản đốc`, `(Ký, ghi rõ họ tên)` | signature boxes |
+| `Tổng hợp`, `Theo máy`, `Theo khách hàng`, `Không rõ` | summary sheet name, table titles, empty customer |
+| Gone | `TỔNG KHỐI CUỘN MÀNG (KG)`, `TỔNG SỐ CUỘN`, `TỔNG SẢN LƯỢNG TÚI (KG)` (now cards) |
+
+`ux_rules.md` check: `Lệch cân`, `Chưa xác nhận`, `Trưởng ca` are the words already on screen and paper; `Tổng hợp` / `Theo máy` / `Theo khách hàng` are one name each; `Bản in` is the download button word. `Đã đúng` is two plain words that say the result. The new button has no tour line yet (rule "new things must be findable"): the alert itself names it, and the tour is out of this build's scope; flagged for Lystiger.
+
+### Choices the specs left open
+- Red alert font also on `Có khối lượng chưa đọc được` notes and on the machine cell of `chưa rõ máy`; one colour per note cell by priority (red over grey), no rich text.
+- Bản in `Hàng chờ xử lý` and `Phế phát sinh` columns stay blank and bordered for handwriting; tất cả keeps them too (only `Ký xác nhận` goes).
+- Shift total row adds film and bag kg together (it is the sum of the kg column); the cards split them.
+- `Tổng hợp` also gets the footer note and signature boxes, no form number, and on tất cả no `Lệch cân` column.
+- Month versus week title is taken from the dates (`build_book` signature unchanged).
+- Date-ok on a user without `move_sheet` is a 403; the operator cannot open sheet pages at all, so "no button" is proved by the 403 plus the template flag.
+- `date_confirmed` stores the slot text (`19/10/2026 · Ca 1 · Trang 1`) in `new_value`.
+- Download type text sits in the cell after the left title block, so its column differs by scope (bản in column I, tất cả column H, summary D or E).
+- Daily `build_daily_report` is now one page (R1.7), including the legacy working daily.
+
+### `./scripts/check`
+
+PASS on the final tree: `==> All checks passed successfully.` (import boundaries 6 tests, full suite 1495 tests, scorer 22 tests; sandbox venv outside the repo). This is the sandbox run; the host run stays the orchestrator's (Acc 7 of both specs).
