@@ -8,6 +8,7 @@ import math
 import sqlite3
 from decimal import Decimal
 
+from hasc.weight_check import parse_positive
 from hasc.weight_runner import current_checks
 
 NO_CHECK = {"key": "none", "tone": "neutral", "icon": "empty", "label": "—", "lines": [], "source": None}
@@ -137,7 +138,24 @@ def _plan_line(check):
     if (rate is None or not math.isfinite(rate) or rate <= 0 or not isinstance(length, (int, float))
             or isinstance(length, bool) or not math.isfinite(length) or length <= 0):
         return f"Kế hoạch {target}"
-    return f"Kế hoạch {kg_per_metre(rate)} kg/m × {metres(check['length'])} m = {target}"
+    return f"Kế hoạch {kg_per_metre(rate)} kg/m × {metres(_display_length(check))} m = {target}"
+
+
+def _display_length(check):
+    """The Dài as `weight_check` calculated with it: the exact decimal written in the record's cells when it agrees with
+    the stored float64 `length`, else the stored `length` (which the caller has already validated)."""
+    cells = _inputs(check).get("cells")
+    raw = cells.get("length_mm") if isinstance(cells, dict) else None
+    if not isinstance(raw, (list, tuple)) or not raw or not isinstance(raw[0], str):
+        return check["length"]
+    exact = parse_positive(raw[0])
+    try:
+        if exact is not None and exact.is_finite() and exact > 0 and math.isclose(
+                float(exact), float(check["length"]), rel_tol=1e-12, abs_tol=0.0):
+            return exact
+    except (TypeError, ValueError, ArithmeticError):  # OverflowError is an ArithmeticError
+        pass
+    return check["length"]
 
 
 def _conflict_line(conn, check):
@@ -185,7 +203,18 @@ def _no_metres_source(conn, check):
     rows = conn.execute(
         f"SELECT id, sheet, row FROM plan_lines WHERE id IN ({', '.join('?' * len(ids))}) ORDER BY row, id", ids
     ).fetchall()
-    return f"{name} · dòng {', '.join(str(r['row']) for r in rows)}" if rows else name
+    if not rows:
+        return name
+    sheets = list(dict.fromkeys(r["sheet"] for r in rows))
+    if len(sheets) > 1:  # the lines span worksheets: say which worksheet each row is on
+        parts = [f"{s} dòng {', '.join(str(r['row']) for r in rows if r['sheet'] == s)}" for s in sheets]
+        return f"{name} · {', '.join(parts)}"
+    numbers = [r["row"] for r in rows]
+    clash = conn.execute(
+        f"SELECT 1 FROM plan_lines WHERE file_id = ? AND row IN ({', '.join('?' * len(numbers))}) "
+        "GROUP BY row HAVING COUNT(DISTINCT sheet) > 1 LIMIT 1", (check["plan_file_id"], *numbers)).fetchone()
+    where = f"{sheets[0]} · " if clash and sheets[0] else ""
+    return f"{name} · {where}dòng {', '.join(str(n) for n in numbers)}"
 
 
 def _file_name(display_name):

@@ -639,6 +639,35 @@ class PopoverGuards(PageDb):
         self.assertEqual(table.labels(), ["KH thiếu số mét"])
         self.assertEqual(table.pop_lines()[0], ["KHSX 12.26 · dòng 31, 47"])
 
+    def no_metres_lines(self, *where):
+        """A plan file with one HD GT line without metres per (worksheet, row) and a sheet checked against it."""
+        file_id, _ = self.plan(name="KHSX 12.26.xlsx")
+        for sheet_name, row in where:
+            self.line(file_id, row, thickness=52, width=520, kl=98.08, metres=None, code="HD-GT", sheet=sheet_name)
+        self.conn.commit()
+        sheet, _ = self.sheet({**HD_ROW, "length_mm": "3190", "net_kg": "78.6"})
+        self.check(sheet)
+        return self.detail(sheet)[0]
+
+    def test_r2_01_two_lines_without_metres_on_two_worksheets_name_both_worksheets(self):
+        table = self.no_metres_lines(("KHSX 12.26", 12), ("khsx song sao", 12))
+        self.assertEqual(table.labels(), ["KH thiếu số mét"])
+        self.assertEqual(table.pop_lines()[0], ["KHSX 12.26 · KHSX 12.26 dòng 12, khsx song sao dòng 12"])
+
+    def test_r2_01_two_lines_on_one_worksheet_name_it_when_the_row_exists_on_another_worksheet(self):
+        file_id, _ = self.plan(name="KHSX 12.26.xlsx")
+        self.line(file_id, 12, thickness=99, width=99, kl=1, metres=1, code="X", sheet="KHSX 12.26")
+        for row in (12, 19):
+            self.line(file_id, row, thickness=52, width=520, kl=98.08, metres=None, code="HD-GT", sheet="khsx song sao")
+        self.conn.commit()
+        sheet, _ = self.sheet({**HD_ROW, "length_mm": "3190", "net_kg": "78.6"})
+        self.check(sheet)
+        self.assertEqual(self.detail(sheet)[0].pop_lines()[0], ["KHSX 12.26 · khsx song sao · dòng 12, 19"])
+
+    def test_r2_01_two_lines_on_one_worksheet_with_unique_rows_keep_the_plain_form(self):
+        table = self.no_metres_lines(("khsx song sao", 31), ("khsx song sao", 47))
+        self.assertEqual(table.pop_lines()[0], ["KHSX 12.26 · dòng 31, 47"])
+
     def test_f03_two_ok_lines_still_say_how_many(self):
         file_id, _ = self.plan(name="KHSX 12.26.xlsx")
         for row in (31, 47):
@@ -695,6 +724,31 @@ class PopoverGuards(PageDb):
         sheet = self.ok_sheet(length="3190,125")
         table, _ = self.detail(sheet)
         self.assertIn("× 3190,125 m =", table.pop_lines()[0][0])
+
+    def test_r2_02_a_dai_with_more_digits_than_a_float_shows_exactly_as_calculated(self):
+        sheet = self.ok_sheet(length="3190,123456789012345678")
+        table, _ = self.detail(sheet)
+        self.assertIn("× 3190,123456789012345678 m =", table.pop_lines()[0][0])
+
+    def test_r2_02_a_corrupted_length_column_still_falls_back_whatever_the_cells_say(self):
+        for bad in (None, 0, -1, "nan", float("inf")):
+            with self.subTest(length=bad):
+                sheet = self.ok_sheet()
+                self.conn.execute("UPDATE weight_checks SET length = ? WHERE sheet_id = ?", (bad, sheet))
+                self.conn.commit()
+                self.assertEqual(json.loads(self.conn.execute(
+                    "SELECT inputs FROM weight_checks WHERE sheet_id = ?", (sheet,)).fetchone()["inputs"]
+                )["cells"]["length_mm"][0], "3190")
+                self.assertEqual(self.detail(sheet)[0].pop_lines()[0][:2], ["Kế hoạch 77,8 kg", "Thực tế 78,6 kg"])
+
+    def test_r2_02_corrupted_cells_fall_back_to_the_length_column(self):
+        for bad in (None, 123, {"length_mm": True}, {"length_mm": ["not-a-number"]}, {"length_mm": ["1e500"]},
+                    {"length_mm": ["9999"]}, {"length_mm": []}, {"length_mm": [None]}):
+            with self.subTest(cells=bad):
+                sheet = self.ok_sheet()
+                self.rewrite_inputs(sheet, cells=bad)
+                table, _ = self.detail(sheet)
+                self.assertEqual(table.pop_lines()[0][:2], ["Kế hoạch 0,0244 kg/m × 3190 m = 77,8 kg", "Thực tế 78,6 kg"])
 
     def test_f05_metres_format(self):
         from hasc.web.weight_view import metres
